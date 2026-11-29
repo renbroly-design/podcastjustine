@@ -1,0 +1,76 @@
+{
+  "name": "acontrecliche-studio",
+  "productName": "A contre cliche Studio",
+  "version": "0.1.0",
+  "description": "Enregistrement de podcast à distance, gratuit et accessible, pour le podcast À contre cliché.",
+  "main": "app/main.js",
+  "author": "renbroly-design",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "build:worker": "node scripts/build-worker.mjs",
+    "start": "npm run build:worker && electron .",
+    "test": "npm run build:worker && node --test test/unit/*.test.js",
+    "test:e2e": "npm run build:worker && node test/e2e/run.mjs",
+    "worker:dev": "npm run build:worker && wrangler dev --config worker/wrangler.toml --port 8787",
+    "dist:mac": "npm run build:worker && electron-builder --mac dmg --arm64 --publish never",
+    "dist:win": "npm run build:worker && electron-builder --win nsis --x64 --publish never",
+    "test:electron": "npm run build:worker && node test/e2e/electron.mjs"
+  },
+  "dependencies": {
+    "@shiguredo/rnnoise-wasm": "2025.1.5"
+  },
+  "devDependencies": {
+    "axe-core": "^4.14.1",
+    "electron": "^45.0.0",
+    "electron-builder": "^26.0.0",
+    "puppeteer-core": "^24.0.0",
+    "wrangler": "^4.0.0"
+  },
+  "build": {
+    "appId": "fr.acontrecliche.studio",
+    "productName": "A contre cliche Studio",
+    "artifactName": "AContreCliche-Studio-${version}-${os}-${arch}.${ext}",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "app/**/*",
+      "shared/**/*",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "app/lib/denoise-worker.js",
+      "node_modules/@shiguredo/rnnoise-wasm/**"
+    ],
+    "afterPack": "build/after-pack.cjs",
+    "mac": {
+      "category": "public.app-category.music",
+      "target": "dmg",
+      "identity": null,
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "extendInfo": {
+        "CFBundleDisplayName": "À contre cliché Studio",
+        "NSMicrophoneUsageDescription": "Le micro sert à enregistrer votre voix pendant le podcast.",
+        "NSCameraUsageDescription": "La caméra n'est pas utilisée par l'animatrice, mais macOS peut la demander."
+      }
+    },
+    "dmg": {
+      "title": "A contre cliche Studio"
+    },
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "installerLanguages": [
+        "fr_FR"
+      ],
+      "language": "1036",
+      "shortcutName": "À contre cliché Studio"
+    }
+  }
+}

@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob: mediastream:; connect-src 'self' https: wss: http://localhost:* ws://localhost:*; worker-src 'self' blob:">
+<title>À contre cliché Studio</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <h1>À contre cliché Studio</h1>
+    <p id="service-state" class="pill">Démarrage…</p>
+  </header>
+
+  <!-- ================= Assistant d'installation ================= -->
+  <main id="setup" hidden aria-labelledby="setup-title">
+    <h2 id="setup-title" tabindex="-1">Installation du service</h2>
+    <p>Pour envoyer des liens d'invitation, l'app installe un petit service gratuit sur votre compte Cloudflare. Collez ici les 4 informations notées en suivant le tutoriel.</p>
+    <form id="setup-form" novalidate>
+      <div class="field">
+        <label for="setup-host">Votre prénom</label>
+        <input id="setup-host" type="text" autocomplete="given-name" maxlength="40" aria-describedby="setup-host-help">
+        <p id="setup-host-help" class="help">Il sert à nommer votre piste audio.</p>
+      </div>
+      <div class="field">
+        <label for="setup-account">Information 1 : identifiant du compte (Account ID)</label>
+        <input id="setup-account" type="text" autocomplete="off" spellcheck="false" aria-describedby="setup-account-help">
+        <p id="setup-account-help" class="help">32 lettres et chiffres.</p>
+      </div>
+      <div class="field">
+        <label for="setup-token">Information 2 : jeton d'installation</label>
+        <input id="setup-token" type="password" autocomplete="off" spellcheck="false" aria-describedby="setup-keep-help">
+      </div>
+      <div class="field">
+        <label for="setup-turn-id">Information 3 : identifiant TURN</label>
+        <input id="setup-turn-id" type="text" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="field">
+        <label for="setup-turn-token">Information 4 : jeton TURN</label>
+        <input id="setup-turn-token" type="password" autocomplete="off" spellcheck="false" aria-describedby="setup-keep-help">
+      </div>
+      <p id="setup-keep-help" class="help" hidden>Laissez les jetons vides pour conserver ceux déjà enregistrés.</p>
+      <div class="field check">
+        <input id="setup-show" type="checkbox">
+        <label for="setup-show">Afficher les jetons en clair</label>
+      </div>
+      <p id="setup-error" class="error" role="alert" hidden></p>
+      <div class="actions">
+        <button type="submit" id="setup-submit" class="primary">Installer le service</button>
+        <button type="button" id="setup-cancel" hidden>Annuler</button>
+      </div>
+      <ol id="setup-steps" class="steps" aria-label="Étapes de l'installation"></ol>
+    </form>
+  </main>
+
+  <!-- ================= Studio ================= -->
+  <main id="studio" hidden>
+    <div class="columns">
+      <div class="col-main">
+        <section aria-labelledby="invite-title" class="card">
+          <h2 id="invite-title">Invitation</h2>
+          <label for="invite-link">Lien d'invitation à envoyer aux invités</label>
+          <input id="invite-link" type="text" readonly>
+          <div class="actions">
+            <button type="button" id="copy-link" class="primary">Copier le lien</button>
+            <button type="button" id="new-link">Générer un nouveau lien</button>
+          </div>
+        </section>
+
+        <section aria-labelledby="rec-title" class="card">
+          <h2 id="rec-title">Enregistrement</h2>
+          <div class="actions">
+            <button type="button" id="rec-btn" class="record">Démarrer l'enregistrement</button>
+            <button type="button" id="open-folder">Ouvrir le dossier des enregistrements</button>
+          </div>
+          <p id="timer" class="timer">Durée : 00:00:00</p>
+          <p id="rec-status" class="help"></p>
+          <div id="denoise-wrap" hidden>
+            <label for="denoise-progress">Création des versions filtrées</label>
+            <progress id="denoise-progress" max="100" value="0"></progress>
+          </div>
+        </section>
+
+        <section aria-labelledby="videos-title" class="card">
+          <h2 id="videos-title">Vidéos des invités</h2>
+          <p id="videos-empty" class="help">Aucun invité pour le moment.</p>
+          <div id="videos" class="videos"></div>
+        </section>
+      </div>
+
+      <div class="col-side">
+        <section aria-labelledby="people-title" class="card">
+          <h2 id="people-title">Participants</h2>
+          <ul id="people" class="people"></ul>
+        </section>
+
+        <section aria-labelledby="sound-title" class="card">
+          <h2 id="sound-title">Son</h2>
+          <div class="field">
+            <label for="volume">Volume de sortie</label>
+            <input id="volume" type="range" min="0" max="100" step="5" value="80" aria-valuetext="80 %">
+            <output id="volume-out" for="volume" aria-hidden="true">80 %</output>
+          </div>
+          <div class="actions">
+            <button type="button" id="mute-btn" aria-pressed="false">Couper mon micro</button>
+          </div>
+          <div class="field">
+            <label for="mic-select">Mon micro</label>
+            <select id="mic-select"></select>
+          </div>
+          <div class="field">
+            <label for="out-select">Sortie audio (casque ou haut-parleurs)</label>
+            <select id="out-select"></select>
+          </div>
+          <p class="help">Un casque évite que le son des invités soit capté par votre micro.</p>
+        </section>
+
+        <section aria-labelledby="settings-title" class="card">
+          <h2 id="settings-title">Réglages</h2>
+          <div class="field">
+            <label for="host-name">Votre prénom (nom de votre piste)</label>
+            <input id="host-name" type="text" maxlength="40" autocomplete="given-name">
+          </div>
+          <div class="field">
+            <label for="rec-dir">Dossier des enregistrements</label>
+            <input id="rec-dir" type="text" readonly>
+            <div class="actions">
+              <button type="button" id="choose-dir">Choisir un autre dossier…</button>
+            </div>
+          </div>
+          <div class="actions">
+            <button type="button" id="reconfigure">Reconfigurer le service Cloudflare…</button>
+            <button type="button" id="show-shortcuts">Raccourcis clavier</button>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <dialog id="shortcuts-dialog" aria-labelledby="shortcuts-title">
+    <h2 id="shortcuts-title">Raccourcis clavier</h2>
+    <p>Toutes ces actions existent aussi sous forme de boutons et dans les menus.</p>
+    <ul id="shortcuts-list"></ul>
+    <form method="dialog"><button class="primary">Fermer</button></form>
+  </dialog>
+
+  <div id="announcer" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
+  <div id="alerter" class="visually-hidden" role="alert" aria-atomic="true"></div>
+  <div id="audio-sink" hidden></div>
+</div>
+<script src="../../shared/sdp.js"></script>
+<script src="../../shared/mesh.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
