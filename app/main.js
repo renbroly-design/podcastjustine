@@ -8,6 +8,7 @@ const {
 const { Config } = require('./lib/config');
 const { RecordingSession, denoiseFiles } = require('./lib/session');
 const cloudflare = require('./lib/cloudflare');
+const updater = require('./lib/updater');
 
 let bundle;
 try { bundle = require('./generated/worker-bundle.cjs'); } catch (e) { bundle = null; }
@@ -40,6 +41,7 @@ function buildMenu() {
       label: 'À contre cliché Studio',
       submenu: [
         { role: 'about', label: 'À propos de À contre cliché Studio' },
+        { label: 'Rechercher les mises à jour…', click: () => checkForUpdates(true) },
         { type: 'separator' },
         { label: 'Réglages…', accelerator: 'Cmd+,', click: menuAction('settings') },
         { type: 'separator' },
@@ -108,6 +110,9 @@ function buildMenu() {
     label: 'Aide',
     submenu: [
       { label: 'Liste des raccourcis clavier', click: menuAction('shortcuts') },
+      { type: 'separator' },
+      { label: 'Rechercher les mises à jour…', click: () => checkForUpdates(true) },
+      { label: `Version installée : ${app.getVersion()}`, enabled: false },
     ],
   });
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
@@ -161,6 +166,63 @@ function createWindow() {
     if (response === 0) send('menu', 'stop-and-quit');
   });
   win.on('closed', () => { win = null; });
+}
+
+// ---------- Mises à jour ----------
+let updateBusy = false;
+
+async function checkForUpdates(interactive) {
+  if (updateBusy) return;
+  updateBusy = true;
+  const current = app.getVersion();
+  const info = (type, message, detail) => dialog.showMessageBox(win, { type, message, detail, buttons: ['OK'] });
+  try {
+    const rel = await updater.latestRelease();
+    if (!rel || !updater.isNewer(rel.version, current)) {
+      if (interactive) await info('info', 'Vous avez la dernière version.', `Version installée : ${current}.`);
+      return;
+    }
+    if (!interactive) {
+      send('update:status', { kind: 'available', version: rel.version });
+      return;
+    }
+    if (!rel.url) {
+      await info('info', `La version ${rel.version} existe, mais pas encore pour cet ordinateur.`, 'Réessayez dans quelques minutes.');
+      return;
+    }
+    if (isRecording) {
+      await info('warning', "Un enregistrement est en cours.", "Arrêtez l'enregistrement avant d'installer la mise à jour.");
+      return;
+    }
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'question',
+      buttons: ['Télécharger et installer', 'Plus tard'],
+      defaultId: 0,
+      cancelId: 1,
+      message: `La version ${rel.version} est disponible.`,
+      detail: `Version installée : ${current}. L'app va télécharger la mise à jour (environ ${Math.max(1, Math.round(rel.size / 1e6))} Mo), puis se fermer et se rouvrir toute seule. Vos réglages et vos enregistrements sont conservés.`,
+    });
+    if (response !== 0) return;
+    send('update:status', { kind: 'downloading', version: rel.version });
+    const file = await updater.download(rel, app.getPath('downloads'), (ratio) => {
+      send('update:status', { kind: 'progress', percent: Math.round(ratio * 100) });
+    });
+    const plan = await updater.prepareInstall(file);
+    if (plan.manual) {
+      await shell.openPath(file);
+      await info('info', 'Mise à jour téléchargée.', `Le fichier ${path.basename(file)} est ouvert. Quittez l'app, glissez la nouvelle version dans le dossier Applications en remplaçant l'ancienne, puis relancez-la.`);
+      return;
+    }
+    send('update:status', { kind: 'installing', version: rel.version });
+    await new Promise((r) => setTimeout(r, 2500));
+    plan.launch();
+    quitting = true;
+    app.quit();
+  } catch (err) {
+    if (interactive) await info('error', 'Impossible de mettre à jour.', String((err && err.message) || err));
+  } finally {
+    updateBusy = false;
+  }
 }
 
 // ---------- Échanges avec la fenêtre ----------
@@ -293,6 +355,9 @@ function registerIpc() {
   });
 
   ipcMain.handle('app:quit', () => { quitting = true; app.quit(); });
+
+  ipcMain.handle('update:check', () => checkForUpdates(true));
+  ipcMain.handle('app:version', () => app.getVersion());
 }
 
 // ---------- Démarrage ----------
@@ -319,6 +384,8 @@ if (!app.requestSingleInstanceLock()) {
     buildMenu();
     registerIpc();
     createWindow();
+    // Vérification discrète au démarrage (versions installées uniquement).
+    if (app.isPackaged) setTimeout(() => checkForUpdates(false), 8000);
   });
 
   app.on('window-all-closed', () => app.quit());

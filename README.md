@@ -9,7 +9,7 @@ Logiciel gratuit pour enregistrer le podcast **À contre cliché** à distance, 
 
 ## Installer
 
-Téléchargez la dernière version dans la page [Releases](../../releases) (ou, en attendant la première version, dans l'onglet **Actions** › dernière fabrication réussie › **Artifacts**) :
+Téléchargez la dernière version dans la page [Releases](../../releases) (une nouvelle version y est publiée automatiquement à chaque amélioration) :
 
 - Mac (puce Apple M1, M2…) : fichier `.dmg` — voir le [guide d'installation Mac](docs/installation-mac.md).
 - Windows : fichier `.exe` — voir le [guide d'installation Windows](docs/installation-windows.md).
@@ -34,6 +34,10 @@ Fichiers d'une séance :
 | `…_mosaique.mp4` | Tous les invités côte à côte, avec le son de tout le monde |
 
 Toutes les pistes WAV démarrent au même instant et ont la même durée : il suffit de les glisser dans GarageBand, elles sont alignées. Un invité arrivé en cours de route commence par du silence.
+
+## Mises à jour
+
+Menu **Aide › Rechercher les mises à jour…** (sur Mac, aussi dans le menu de l'app). L'app télécharge la dernière version, se ferme, s'installe et se rouvre toute seule. Au démarrage, elle signale aussi qu'une nouvelle version existe.
 
 ## Raccourcis clavier (app de l'animatrice)
 
@@ -69,4 +73,4 @@ npm run dist:mac        # fabrique le .dmg (sur un Mac)
 npm run dist:win        # fabrique le .exe (sur Windows)
 ```
 
-Les fabrications Mac et Windows sont faites automatiquement par GitHub Actions à chaque envoi sur `main`. Pour publier une version : créer une étiquette `v0.1.0` (par exemple) ; une page Release est créée avec les fichiers d'installation.
+Les fabrications Mac et Windows sont faites automatiquement par GitHub Actions à chaque envoi sur `main`, puis publiées comme version `v0.1.<numéro>` dans Releases.

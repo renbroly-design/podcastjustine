@@ -132,3 +132,11 @@ test('SDP : réglages Opus haute qualité ajoutés ou fusionnés', () => {
   const noFmtp = tuneOpusSdp('m=audio 9 X 109\r\na=rtpmap:109 opus/48000/2\r\n');
   assert.match(noFmtp, /a=rtpmap:109 opus\/48000\/2\r\na=fmtp:109 /);
 });
+
+test('Mises à jour : comparaison des versions', () => {
+  const { isNewer } = require('../../app/lib/updater');
+  assert.ok(isNewer('v0.1.12', '0.1.9'));
+  assert.ok(isNewer('0.2.0', '0.1.99'));
+  assert.ok(!isNewer('v0.1.3', '0.1.3'));
+  assert.ok(!isNewer('0.1.2', '0.1.10'));
+});

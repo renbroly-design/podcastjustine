@@ -773,6 +773,26 @@
       $('setup-steps').appendChild(li);
       announce(step);
     });
+    studio.onUpdateStatus((u) => {
+      if (u.kind === 'available') {
+        $('update-text').textContent = `Une nouvelle version (${u.version}) est disponible.`;
+        $('update-banner').hidden = false;
+        $('update-btn').hidden = false;
+        announce(`Une nouvelle version ${u.version} est disponible. Pour l'installer : bouton « Installer la mise à jour », ou menu Aide, Rechercher les mises à jour.`);
+      } else if (u.kind === 'downloading') {
+        $('update-text').textContent = 'Téléchargement de la mise à jour…';
+        $('update-banner').hidden = false;
+        $('update-btn').hidden = true;
+        announce('Téléchargement de la mise à jour…');
+      } else if (u.kind === 'progress') {
+        $('update-text').textContent = `Téléchargement de la mise à jour : ${u.percent} %`;
+        announce(`Téléchargement : ${u.percent} %`);
+      } else if (u.kind === 'installing') {
+        $('update-text').textContent = "Installation de la mise à jour. L'app va se fermer et se rouvrir.";
+        announce("Installation de la mise à jour. L'app va se fermer et se rouvrir toute seule.", true);
+      }
+    });
+    $('update-btn').addEventListener('click', () => studio.checkUpdates());
     studio.onDenoiseProgress((p) => {
       const pct = Math.round(((p.file + p.ratio) / p.files) * 100);
       $('denoise-progress').value = pct;

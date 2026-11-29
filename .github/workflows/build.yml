@@ -1,12 +1,12 @@
 # Fabrication automatique de l'app pour Mac (puce Apple) et Windows.
-# - À chaque envoi sur « main » : les fichiers d'installation sont disponibles dans l'onglet Actions.
-# - À chaque version marquée « v… » (ex. v0.1.0) : une page « Release » est créée avec les fichiers à télécharger.
+# À chaque envoi sur « main » : tests, fabrication, puis publication d'une version
+# numérotée (v0.1.<numéro de fabrication>) dans la page Releases.
+# Le bouton « Rechercher les mises à jour » de l'app récupère la dernière de ces versions.
 name: Fabrication
 
 on:
   push:
     branches: [main]
-    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -51,17 +51,41 @@ jobs:
       - run: npm ci
         env:
           PUPPETEER_SKIP_DOWNLOAD: '1'
+      - name: Numéro de version
+        shell: bash
+        run: |
+          BASE=$(node -p "require('./package.json').version.split('.').slice(0,2).join('.')")
+          npm version "$BASE.${{ github.run_number }}" --no-git-tag-version
       - run: npm run ${{ matrix.script }}
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - uses: actions/upload-artifact@v4
         with:
           name: AContreCliche-Studio-${{ matrix.name }}
           path: ${{ matrix.pattern }}
           if-no-files-found: error
-      - name: Publier la version
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Numéro de version
+        id: v
+        run: echo "version=$(node -p "require('./package.json').version.split('.').slice(0,2).join('.')").${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
         with:
-          files: ${{ matrix.pattern }}
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.v.outputs.version }}
+          name: Version ${{ steps.v.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          make_latest: 'true'
+          body: |
+            ${{ github.event.head_commit.message }}
+
+            - **Mac (puce Apple)** : fichier `-mac-arm64.dmg` (guide : docs/installation-mac.md)
+            - **Windows** : fichier `-win-x64.exe` (guide : docs/installation-windows.md)
+          files: dist/*
