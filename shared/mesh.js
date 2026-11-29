@@ -1,0 +1,293 @@
+// Connexion audio/vidéo entre participants (partagé entre la page invités et l'app).
+// Chaque participant est relié directement à chacun des autres (maillage, 4 personnes maximum).
+//  - un invité envoie son micro à tout le monde, et sa caméra uniquement à l'animatrice ;
+//  - l'animatrice envoie uniquement son micro.
+// Le nouvel arrivant envoie l'offre à ceux déjà présents : il n'y a jamais deux offres croisées.
+
+/* global tuneOpusSdp */
+
+const FATAL_ERRORS = ['unauthorized', 'full', 'invalid-room', 'replaced', 'room-closed'];
+const AUDIO_MAX_BITRATE = 256000;
+const VIDEO_MAX_BITRATE = 4000000;
+
+class PodcastMesh extends EventTarget {
+  /**
+   * @param {object} opts
+   * @param {string} opts.baseUrl  adresse https du service (ex. https://podcast.xxx.workers.dev)
+   * @param {string} opts.roomId
+   * @param {'host'|'guest'} opts.role
+   * @param {string} opts.name
+   * @param {string} [opts.key]     clé de l'animatrice
+   * @param {MediaStream} opts.localStream
+   */
+  constructor(opts) {
+    super();
+    this.baseUrl = opts.baseUrl.replace(/\/+$/, '');
+    this.roomId = opts.roomId;
+    this.role = opts.role;
+    this.name = opts.name;
+    this.key = opts.key;
+    this.localStream = opts.localStream;
+    this.peers = new Map();
+    this.id = null;
+    this.ws = null;
+    this.leaving = false;
+    this.retry = 0;
+    this.iceServers = [{ urls: ['stun:stun.cloudflare.com:3478'] }];
+    this.pingTimer = null;
+    this.reconnectTimer = null;
+  }
+
+  emit(type, detail) {
+    this.dispatchEvent(new CustomEvent(type, { detail }));
+  }
+
+  async start() {
+    this.leaving = false;
+    await this.loadIceServers();
+    this.openSocket();
+  }
+
+  async loadIceServers() {
+    try {
+      const r = await fetch(this.baseUrl + '/ice?room=' + encodeURIComponent(this.roomId), { cache: 'no-store' });
+      if (r.ok) {
+        const data = await r.json();
+        if (Array.isArray(data.iceServers) && data.iceServers.length) this.iceServers = data.iceServers;
+      }
+    } catch (e) {
+      // Le STUN gratuit suffit dans la plupart des cas.
+    }
+  }
+
+  openSocket() {
+    const wsUrl = this.baseUrl.replace(/^http/, 'ws') + '/ws/' + encodeURIComponent(this.roomId);
+    this.emit('status', { state: this.retry ? 'reconnecting' : 'connecting' });
+    const ws = new WebSocket(wsUrl);
+    this.ws = ws;
+    ws.onopen = () => {
+      this.send({ type: 'join', role: this.role, name: this.name, key: this.key });
+    };
+    ws.onmessage = (ev) => {
+      let msg;
+      try { msg = JSON.parse(ev.data); } catch (e) { return; }
+      this.onMessage(msg).catch((err) => this.emit('warning', { message: String(err && err.message || err) }));
+    };
+    ws.onclose = () => {
+      if (this.ws !== ws) return;
+      clearInterval(this.pingTimer);
+      this.closeAllPeers();
+      this.id = null;
+      if (this.leaving) {
+        this.emit('status', { state: 'closed' });
+        return;
+      }
+      this.emit('status', { state: 'reconnecting' });
+      const delays = [1000, 2000, 3000, 5000, 10000];
+      const delay = delays[Math.min(this.retry, delays.length - 1)];
+      this.retry++;
+      this.reconnectTimer = setTimeout(() => { if (!this.leaving) this.openSocket(); }, delay);
+    };
+    ws.onerror = () => { /* onclose suit */ };
+  }
+
+  send(obj) {
+    if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(obj));
+  }
+
+  async onMessage(msg) {
+    switch (msg.type) {
+      case 'welcome': {
+        this.id = msg.id;
+        this.retry = 0;
+        clearInterval(this.pingTimer);
+        this.pingTimer = setInterval(() => this.send({ type: 'ping' }), 25000);
+        this.emit('status', { state: 'connected', peers: msg.peers, recording: !!msg.recording });
+        for (const p of msg.peers) this.addPeer(p, true);
+        break;
+      }
+      case 'peer-joined':
+        this.addPeer(msg.peer, false);
+        this.emit('peer-joined', { peer: msg.peer });
+        break;
+      case 'peer-left':
+        this.removePeer(msg.id);
+        break;
+      case 'signal':
+        await this.onSignal(msg.from, msg.data);
+        break;
+      case 'recording':
+        this.emit('recording', { active: !!msg.active });
+        break;
+      case 'room-closed':
+        this.emit('error', { code: 'room-closed' });
+        this.stop();
+        break;
+      case 'error':
+        this.emit('error', { code: msg.code });
+        if (FATAL_ERRORS.includes(msg.code)) this.stop();
+        break;
+      default:
+        break;
+    }
+  }
+
+  // Ce que l'on envoie et reçoit selon le rôle de l'autre participant.
+  plan(remoteRole) {
+    const audio = this.localStream && this.localStream.getAudioTracks()[0];
+    const video = this.localStream && this.localStream.getVideoTracks()[0];
+    return {
+      audio,
+      video: this.role === 'guest' && remoteRole === 'host' ? video : null,
+      recvVideo: this.role === 'host' && remoteRole === 'guest',
+    };
+  }
+
+  addPeer(info, initiator) {
+    if (this.peers.has(info.id)) return;
+    const pc = new RTCPeerConnection({ iceServers: this.iceServers, bundlePolicy: 'max-bundle' });
+    const entry = { info, pc, initiator, pending: [], stream: new MediaStream(), state: 'new' };
+    this.peers.set(info.id, entry);
+    const plan = this.plan(info.role);
+
+    if (initiator) {
+      pc.addTransceiver(plan.audio || 'audio', {
+        direction: plan.audio ? 'sendrecv' : 'recvonly',
+        streams: this.localStream ? [this.localStream] : [],
+      });
+      if (plan.video || plan.recvVideo) {
+        pc.addTransceiver(plan.video || 'video', {
+          direction: plan.video ? (plan.recvVideo ? 'sendrecv' : 'sendonly') : 'recvonly',
+          streams: this.localStream ? [this.localStream] : [],
+        });
+      }
+      pc.onnegotiationneeded = () => this.makeOffer(entry).catch(() => {});
+    }
+
+    pc.onicecandidate = (ev) => {
+      if (ev.candidate) this.send({ type: 'signal', to: info.id, data: { candidate: ev.candidate.toJSON() } });
+    };
+    pc.ontrack = (ev) => {
+      entry.stream.addTrack(ev.track);
+      this.emit('track', { peer: info, track: ev.track, stream: entry.stream });
+      ev.track.addEventListener('ended', () => entry.stream.removeTrack(ev.track));
+    };
+    pc.onconnectionstatechange = () => {
+      entry.state = pc.connectionState;
+      this.emit('peer-state', { peer: info, state: pc.connectionState });
+      if (pc.connectionState === 'connected') this.tuneSenders(entry);
+      if (pc.connectionState === 'failed' && initiator) {
+        try { pc.restartIce(); } catch (e) { /* ignore */ }
+      }
+    };
+    this.emit('peer-added', { peer: info });
+  }
+
+  async makeOffer(entry) {
+    const { pc } = entry;
+    const offer = await pc.createOffer();
+    offer.sdp = tuneOpusSdp(offer.sdp);
+    await pc.setLocalDescription(offer);
+    this.send({ type: 'signal', to: entry.info.id, data: { sdp: pc.localDescription.toJSON() } });
+  }
+
+  async onSignal(from, data) {
+    const entry = this.peers.get(from);
+    if (!entry || !data) return;
+    const { pc } = entry;
+    if (data.sdp) {
+      await pc.setRemoteDescription(data.sdp);
+      if (data.sdp.type === 'offer') {
+        await this.attachAnswerTracks(entry);
+        const answer = await pc.createAnswer();
+        answer.sdp = tuneOpusSdp(answer.sdp);
+        await pc.setLocalDescription(answer);
+        this.send({ type: 'signal', to: from, data: { sdp: pc.localDescription.toJSON() } });
+      }
+      for (const c of entry.pending.splice(0)) {
+        try { await pc.addIceCandidate(c); } catch (e) { /* ignore */ }
+      }
+    } else if (data.candidate) {
+      if (!pc.remoteDescription) entry.pending.push(data.candidate);
+      else {
+        try { await pc.addIceCandidate(data.candidate); } catch (e) { /* ignore */ }
+      }
+    }
+  }
+
+  async attachAnswerTracks(entry) {
+    const plan = this.plan(entry.info.role);
+    for (const t of entry.pc.getTransceivers()) {
+      if (t.stopped || t.currentDirection === 'stopped') continue;
+      const kind = t.receiver.track && t.receiver.track.kind;
+      if (kind === 'audio') {
+        if (plan.audio && t.sender.track !== plan.audio) {
+          await t.sender.replaceTrack(plan.audio);
+          if (t.sender.setStreams && this.localStream) t.sender.setStreams(this.localStream);
+        }
+        t.direction = plan.audio ? 'sendrecv' : 'recvonly';
+      } else if (kind === 'video') {
+        if (plan.video && t.sender.track !== plan.video) {
+          await t.sender.replaceTrack(plan.video);
+          if (t.sender.setStreams && this.localStream) t.sender.setStreams(this.localStream);
+        }
+        t.direction = plan.video ? (plan.recvVideo ? 'sendrecv' : 'sendonly') : (plan.recvVideo ? 'recvonly' : 'inactive');
+      }
+    }
+  }
+
+  async tuneSenders(entry) {
+    for (const sender of entry.pc.getSenders()) {
+      if (!sender.track) continue;
+      try {
+        const params = sender.getParameters();
+        if (!params.encodings || !params.encodings.length) params.encodings = [{}];
+        if (sender.track.kind === 'audio') {
+          params.encodings[0].maxBitrate = AUDIO_MAX_BITRATE;
+          params.encodings[0].priority = 'high';
+          params.encodings[0].networkPriority = 'high';
+        } else {
+          params.encodings[0].maxBitrate = VIDEO_MAX_BITRATE;
+          params.encodings[0].maxFramerate = 30;
+          params.degradationPreference = 'maintain-resolution';
+        }
+        await sender.setParameters(params);
+      } catch (e) {
+        // Paramètre non pris en charge par ce navigateur : on garde les valeurs par défaut.
+      }
+    }
+  }
+
+  removePeer(id) {
+    const entry = this.peers.get(id);
+    if (!entry) return;
+    this.peers.delete(id);
+    try { entry.pc.close(); } catch (e) { /* ignore */ }
+    this.emit('peer-left', { peer: entry.info });
+  }
+
+  closeAllPeers() {
+    for (const id of [...this.peers.keys()]) this.removePeer(id);
+  }
+
+  setRecording(active) {
+    this.send({ type: 'recording', active: !!active });
+  }
+
+  closeRoom() {
+    this.send({ type: 'close-room' });
+  }
+
+  stop() {
+    this.leaving = true;
+    clearTimeout(this.reconnectTimer);
+    clearInterval(this.pingTimer);
+    this.closeAllPeers();
+    if (this.ws) {
+      try { this.ws.close(1000, 'bye'); } catch (e) { /* ignore */ }
+    }
+    this.emit('status', { state: 'closed' });
+  }
+}
+
+if (typeof module !== 'undefined' && module.exports) module.exports = { PodcastMesh };

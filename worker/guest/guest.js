@@ -1,0 +1,298 @@
+// Page des invités du podcast « À contre cliché ».
+/* global PodcastMesh */
+(function () {
+  'use strict';
+
+  const $ = (id) => document.getElementById(id);
+  const roomId = location.pathname.split('/').filter(Boolean)[1];
+  const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+
+  let mesh = null;
+  let localStream = null;
+  let wakeLock = null;
+  let recording = false;
+  let hostPresent = false;
+  let lastState = '';
+  const people = new Map(); // id -> { name, role, state }
+  const audioEls = new Map();
+
+  // ---------- Annonces pour les lecteurs d'écran ----------
+  function announce(message, urgent) {
+    const el = urgent ? $('alerter') : $('announcer');
+    el.textContent = '';
+    setTimeout(() => { el.textContent = message; }, 60);
+  }
+
+  function show(step) {
+    for (const id of ['step-form', 'step-live', 'step-end']) $(id).hidden = id !== step;
+  }
+
+  function setState(text, kind, speak) {
+    const el = $('state');
+    el.textContent = text;
+    el.className = 'state' + (kind ? ' ' + kind : '');
+    if (speak !== false && text !== lastState) announce(text);
+    lastState = text;
+  }
+
+  function renderPeople() {
+    const ul = $('people');
+    ul.textContent = '';
+    const me = document.createElement('li');
+    me.textContent = ($('name').value.trim() || 'Vous') + ' (vous)';
+    ul.appendChild(me);
+    for (const p of people.values()) {
+      const li = document.createElement('li');
+      const role = p.role === 'host' ? ' (animatrice)' : '';
+      const st = p.state === 'connected' ? 'connecté(e)' : p.state === 'failed' ? 'connexion difficile' : 'connexion en cours';
+      li.textContent = p.name + role + ' : ' + st;
+      ul.appendChild(li);
+    }
+  }
+
+  function refreshMainState() {
+    const host = [...people.values()].find((p) => p.role === 'host');
+    if (!host) {
+      setState("En attente de l'animatrice…", 'warn');
+    } else if (host.state === 'connected') {
+      setState('Connexion active : vous êtes en ligne avec le podcast À contre cliché.', 'ok');
+    } else if (host.state === 'failed' || host.state === 'disconnected') {
+      setState('Connexion difficile avec l\'animatrice, nouvelle tentative en cours…', 'warn');
+    } else {
+      setState('Connexion en cours…', '');
+    }
+  }
+
+  function setRecording(active, speak) {
+    recording = active;
+    $('recording-state').hidden = !active;
+    if (speak) announce(active ? "L'enregistrement a commencé." : "L'enregistrement est arrêté.");
+  }
+
+  // ---------- Micro et caméra ----------
+  async function getMedia() {
+    const audio = {
+      echoCancellation: true,
+      noiseSuppression: false,
+      autoGainControl: false,
+      channelCount: 1,
+      sampleRate: 48000,
+    };
+    const video = {
+      width: { ideal: 1280 },
+      height: { ideal: 720 },
+      frameRate: { ideal: 30, max: 30 },
+      facingMode: 'user',
+    };
+    try {
+      return { stream: await navigator.mediaDevices.getUserMedia({ audio, video }), videoOk: true };
+    } catch (err) {
+      // Pas de caméra ou caméra refusée : on tente l'audio seul.
+      const stream = await navigator.mediaDevices.getUserMedia({ audio, video: false });
+      return { stream, videoOk: false };
+    }
+  }
+
+  async function keepAwake() {
+    try {
+      if ('wakeLock' in navigator && document.visibilityState === 'visible') {
+        wakeLock = await navigator.wakeLock.request('screen');
+      }
+    } catch (e) { /* non pris en charge */ }
+  }
+
+  // ---------- Son des autres participants ----------
+  function playStream(peer, stream) {
+    let el = audioEls.get(peer.id);
+    if (!el) {
+      el = document.createElement('audio');
+      el.autoplay = true;
+      el.setAttribute('playsinline', '');
+      $('audio-sink').appendChild(el);
+      audioEls.set(peer.id, el);
+    }
+    if (el.srcObject !== stream) el.srcObject = stream;
+    el.play().catch(() => {
+      $('sound-btn').hidden = false;
+      announce('Le son est bloqué par votre navigateur. Activez le bouton « Activer le son ».', true);
+    });
+  }
+
+  function stopAudio(id) {
+    const el = audioEls.get(id);
+    if (el) { el.srcObject = null; el.remove(); audioEls.delete(id); }
+  }
+
+  // ---------- Connexion ----------
+  async function join(event) {
+    event.preventDefault();
+    const name = $('name').value.trim();
+    const err = $('name-error');
+    if (!name) {
+      err.textContent = 'Veuillez indiquer votre prénom.';
+      err.hidden = false;
+      $('name').setAttribute('aria-invalid', 'true');
+      $('name').focus();
+      return;
+    }
+    err.hidden = true;
+    $('name').removeAttribute('aria-invalid');
+    $('join-btn').disabled = true;
+    $('join-btn').textContent = 'Connexion…';
+    announce('Demande d\'accès au micro et à la caméra…');
+
+    let videoOk = false;
+    try {
+      const media = await getMedia();
+      localStream = media.stream;
+      videoOk = media.videoOk;
+    } catch (e) {
+      $('join-btn').disabled = false;
+      $('join-btn').textContent = 'Rejoindre';
+      err.textContent = "Impossible d'accéder à votre micro. Autorisez le micro pour ce site dans les réglages de votre navigateur, puis réessayez.";
+      err.hidden = false;
+      announce(err.textContent, true);
+      return;
+    }
+
+    try { localStorage.setItem('acc-name', name); } catch (e) { /* ignore */ }
+    show('step-live');
+    $('live-title').focus();
+    if (videoOk) {
+      $('preview').srcObject = localStream;
+      $('preview-wrap').hidden = false;
+    } else {
+      announce('Caméra indisponible : vous participez en audio seulement.', true);
+    }
+    keepAwake();
+    people.clear();
+    renderPeople();
+    setState('Connexion en cours…', '');
+
+    mesh = new PodcastMesh({ baseUrl: location.origin, roomId, role: 'guest', name, localStream });
+    mesh.addEventListener('status', (e) => {
+      const { state } = e.detail;
+      if (state === 'connected') {
+        people.clear();
+        for (const p of e.detail.peers) people.set(p.id, { ...p, state: 'new' });
+        setRecording(!!e.detail.recording, !!e.detail.recording);
+        renderPeople();
+        refreshMainState();
+      } else if (state === 'reconnecting') {
+        people.clear();
+        renderPeople();
+        setState('Connexion perdue, reconnexion en cours…', 'warn');
+      }
+    });
+    mesh.addEventListener('peer-added', (e) => {
+      const p = e.detail.peer;
+      if (!people.has(p.id)) people.set(p.id, { ...p, state: 'new' });
+      renderPeople();
+      refreshMainState();
+    });
+    mesh.addEventListener('peer-joined', (e) => {
+      const p = e.detail.peer;
+      announce(p.role === 'host' ? "L'animatrice a rejoint le canal." : p.name + ' a rejoint le canal.');
+    });
+    mesh.addEventListener('peer-left', (e) => {
+      const p = e.detail.peer;
+      people.delete(p.id);
+      stopAudio(p.id);
+      renderPeople();
+      if (!mesh.leaving) {
+        announce(p.role === 'host' ? "L'animatrice s'est déconnectée." : p.name + ' a quitté le canal.');
+        refreshMainState();
+      }
+    });
+    mesh.addEventListener('peer-state', (e) => {
+      const p = people.get(e.detail.peer.id);
+      if (!p) return;
+      p.state = e.detail.state;
+      renderPeople();
+      refreshMainState();
+    });
+    mesh.addEventListener('track', (e) => {
+      if (e.detail.track.kind === 'audio') playStream(e.detail.peer, e.detail.stream);
+    });
+    mesh.addEventListener('recording', (e) => setRecording(e.detail.active, true));
+    mesh.addEventListener('error', (e) => {
+      const messages = {
+        full: 'Le canal est complet : 4 participants au maximum.',
+        'invalid-room': "Ce lien n'est plus valide. Demandez un nouveau lien à l'animatrice.",
+        'room-closed': "L'animatrice a fermé ce canal. Merci pour votre participation !",
+      };
+      const msg = messages[e.detail.code];
+      if (msg) end(msg);
+    });
+    mesh.start();
+  }
+
+  function cleanup() {
+    if (mesh) { mesh.stop(); mesh = null; }
+    for (const id of [...audioEls.keys()]) stopAudio(id);
+    if (localStream) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; }
+    $('preview').srcObject = null;
+    if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+    people.clear();
+    setRecording(false, false);
+  }
+
+  function end(message) {
+    cleanup();
+    $('end-msg').textContent = message || 'Merci pour votre participation !';
+    show('step-end');
+    $('end-title').focus();
+    announce($('end-title').textContent + '. ' + $('end-msg').textContent);
+  }
+
+  function leave() {
+    if (recording && !window.confirm("L'enregistrement est en cours. Voulez-vous vraiment quitter le canal ?")) return;
+    end('Merci pour votre participation !');
+  }
+
+  function toggleMute() {
+    if (!localStream) return;
+    const track = localStream.getAudioTracks()[0];
+    if (!track) return;
+    track.enabled = !track.enabled;
+    const muted = !track.enabled;
+    const btn = $('mute-btn');
+    btn.setAttribute('aria-pressed', String(muted));
+    btn.textContent = muted ? 'Réactiver le micro' : 'Couper le micro';
+    announce(muted ? 'Micro coupé.' : 'Micro réactivé.');
+  }
+
+  // ---------- Initialisation ----------
+  try { $('name').value = localStorage.getItem('acc-name') || ''; } catch (e) { /* ignore */ }
+  const mod = isMac ? 'Option + Maj' : 'Alt + Maj';
+  $('shortcuts').textContent = 'Raccourcis clavier : ' + mod + ' + M pour couper ou réactiver le micro, ' + mod + ' + Q pour quitter.';
+
+  $('join-form').addEventListener('submit', join);
+  $('mute-btn').addEventListener('click', toggleMute);
+  $('leave-btn').addEventListener('click', leave);
+  $('rejoin-btn').addEventListener('click', () => {
+    $('join-btn').disabled = false;
+    $('join-btn').textContent = 'Rejoindre';
+    show('step-form');
+    $('name').focus();
+  });
+  $('sound-btn').addEventListener('click', () => {
+    for (const el of audioEls.values()) el.play().catch(() => {});
+    $('sound-btn').hidden = true;
+    announce('Son activé.');
+  });
+  document.addEventListener('keydown', (e) => {
+    if (!mesh || !e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey) return;
+    if (e.code === 'KeyM') { e.preventDefault(); toggleMute(); }
+    if (e.code === 'KeyQ') { e.preventDefault(); leave(); }
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (mesh && document.visibilityState === 'visible') keepAwake();
+  });
+  window.addEventListener('pagehide', () => { if (mesh) mesh.stop(); });
+  if (!window.RTCPeerConnection || !navigator.mediaDevices) {
+    $('join-btn').disabled = true;
+    $('name-error').textContent = "Ce navigateur ne permet pas de participer. Utilisez une version récente de Safari, Chrome, Edge ou Firefox.";
+    $('name-error').hidden = false;
+  }
+})();

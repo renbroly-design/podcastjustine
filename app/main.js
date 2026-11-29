@@ -1,0 +1,325 @@
+// Processus principal de l'app « À contre cliché Studio ».
+'use strict';
+const path = require('node:path');
+const crypto = require('node:crypto');
+const {
+  app, BrowserWindow, Menu, ipcMain, dialog, shell, clipboard, session, safeStorage, systemPreferences,
+} = require('electron');
+const { Config } = require('./lib/config');
+const { RecordingSession, denoiseFiles } = require('./lib/session');
+const cloudflare = require('./lib/cloudflare');
+
+let bundle;
+try { bundle = require('./generated/worker-bundle.cjs'); } catch (e) { bundle = null; }
+
+const isMac = process.platform === 'darwin';
+let win = null;
+let config = null;
+let recSession = null;
+let isRecording = false;
+let quitting = false;
+
+const SIZES = {
+  small: [960, 640],
+  medium: [1280, 820],
+  large: [1600, 1000],
+};
+
+function send(channel, ...args) {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
+}
+
+function menuAction(action) {
+  return () => send('menu', action);
+}
+
+function buildMenu() {
+  const template = [];
+  if (isMac) {
+    template.push({
+      label: 'À contre cliché Studio',
+      submenu: [
+        { role: 'about', label: 'À propos de À contre cliché Studio' },
+        { type: 'separator' },
+        { label: 'Réglages…', accelerator: 'Cmd+,', click: menuAction('settings') },
+        { type: 'separator' },
+        { role: 'hide', label: 'Masquer' },
+        { role: 'hideOthers', label: 'Masquer les autres' },
+        { role: 'unhide', label: 'Tout afficher' },
+        { type: 'separator' },
+        { role: 'quit', label: 'Quitter' },
+      ],
+    });
+  }
+  template.push({
+    label: 'Fichier',
+    submenu: [
+      { label: "Générer un nouveau lien d'invitation", accelerator: 'CmdOrCtrl+Shift+L', click: menuAction('new-link') },
+      { label: "Copier le lien d'invitation", accelerator: 'CmdOrCtrl+Shift+C', click: menuAction('copy-link') },
+      { type: 'separator' },
+      { label: "Démarrer ou arrêter l'enregistrement", accelerator: 'CmdOrCtrl+Shift+R', click: menuAction('toggle-record') },
+      { label: 'Couper ou réactiver mon micro', accelerator: 'CmdOrCtrl+Shift+M', click: menuAction('toggle-mute') },
+      { label: 'Annoncer l\'état actuel', accelerator: 'CmdOrCtrl+Shift+E', click: menuAction('announce-state') },
+      { type: 'separator' },
+      { label: 'Ouvrir le dossier des enregistrements', accelerator: 'CmdOrCtrl+Shift+O', click: menuAction('open-folder') },
+      ...(isMac ? [] : [
+        { type: 'separator' },
+        { label: 'Réglages…', accelerator: 'Ctrl+,', click: menuAction('settings') },
+        { type: 'separator' },
+        { role: 'quit', label: 'Quitter' },
+      ]),
+    ],
+  });
+  template.push({
+    label: 'Édition',
+    submenu: [
+      { role: 'undo', label: 'Annuler' },
+      { role: 'redo', label: 'Rétablir' },
+      { type: 'separator' },
+      { role: 'cut', label: 'Couper' },
+      { role: 'copy', label: 'Copier' },
+      { role: 'paste', label: 'Coller' },
+      { role: 'selectAll', label: 'Tout sélectionner' },
+    ],
+  });
+  template.push({
+    label: 'Affichage',
+    submenu: [
+      { label: 'Petite fenêtre', click: () => setSize('small') },
+      { label: 'Fenêtre moyenne', click: () => setSize('medium') },
+      { label: 'Grande fenêtre', click: () => setSize('large') },
+      { type: 'separator' },
+      { role: 'togglefullscreen', label: 'Plein écran' },
+      { type: 'separator' },
+      { role: 'zoomIn', label: 'Agrandir le texte' },
+      { role: 'zoomOut', label: 'Réduire le texte' },
+      { role: 'resetZoom', label: 'Taille du texte normale' },
+    ],
+  });
+  template.push({
+    label: 'Fenêtre',
+    submenu: [
+      { role: 'minimize', label: 'Réduire' },
+      ...(isMac ? [{ role: 'zoom', label: 'Agrandir' }] : []),
+      { role: 'close', label: 'Fermer' },
+    ],
+  });
+  template.push({
+    label: 'Aide',
+    submenu: [
+      { label: 'Liste des raccourcis clavier', click: menuAction('shortcuts') },
+    ],
+  });
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+function setSize(preset) {
+  if (!win) return;
+  if (win.isFullScreen()) win.setFullScreen(false);
+  if (win.isMaximized()) win.unmaximize();
+  const [w, h] = SIZES[preset];
+  win.setSize(w, h, true);
+  win.center();
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: SIZES.medium[0],
+    height: SIZES.medium[1],
+    minWidth: 760,
+    minHeight: 540,
+    title: 'À contre cliché Studio',
+    backgroundColor: '#161514',
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+      spellcheck: false,
+    },
+  });
+  win.once('ready-to-show', () => win.show());
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https:\/\//.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.on('close', async (e) => {
+    if (!isRecording || quitting) return;
+    e.preventDefault();
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'warning',
+      buttons: ["Arrêter l'enregistrement et quitter", 'Annuler'],
+      defaultId: 1,
+      cancelId: 1,
+      message: 'Un enregistrement est en cours.',
+      detail: "Si vous quittez, l'enregistrement sera arrêté et les fichiers seront enregistrés.",
+    });
+    if (response === 0) send('menu', 'stop-and-quit');
+  });
+  win.on('closed', () => { win = null; });
+}
+
+// ---------- Échanges avec la fenêtre ----------
+function registerIpc() {
+  ipcMain.handle('config:get', () => config.publicView());
+
+  ipcMain.handle('config:set', (_e, values) => {
+    const allowed = ['hostName', 'recordingsDir', 'volume', 'micId', 'outputId'];
+    const clean = {};
+    for (const k of allowed) if (values && k in values) clean[k] = values[k];
+    config.set(clean);
+    return config.publicView();
+  });
+
+  ipcMain.handle('session:credentials', () => ({
+    workerUrl: config.get('workerUrl', ''),
+    hostKey: config.get('hostKey', ''),
+    roomId: config.get('roomId', ''),
+    hostName: config.get('hostName', 'Justine'),
+  }));
+
+  ipcMain.handle('room:new', () => {
+    const roomId = crypto.randomBytes(16).toString('base64url');
+    config.set({ roomId });
+    return roomId;
+  });
+
+  ipcMain.handle('cloudflare:deploy', async (_e, form) => {
+    if (!bundle) throw new Error('Service introuvable dans cette version de l\'app.');
+    const values = {
+      accountId: form.accountId,
+      apiToken: form.apiToken || config.get('apiToken', ''),
+      turnKeyId: form.turnKeyId,
+      turnApiToken: form.turnApiToken || config.get('turnApiToken', ''),
+    };
+    try {
+      const res = await cloudflare.deploy({ ...values, hostKey: config.get('hostKey', '') }, bundle, (step) => send('cloudflare:step', step));
+      config.set({
+        accountId: values.accountId.trim(),
+        apiToken: values.apiToken.trim(),
+        turnKeyId: values.turnKeyId.trim(),
+        turnApiToken: values.turnApiToken.trim(),
+        hostKey: res.hostKey,
+        workerUrl: res.workerUrl,
+        hostName: form.hostName || config.get('hostName', 'Justine'),
+        roomId: config.get('roomId', '') || crypto.randomBytes(16).toString('base64url'),
+      });
+      return { ok: true, ready: res.ready, workerUrl: res.workerUrl };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  // Met le service à jour automatiquement si l'app contient une version plus récente.
+  ipcMain.handle('cloudflare:check', async () => {
+    const workerUrl = config.get('workerUrl', '');
+    if (!workerUrl || !bundle) return { ok: false };
+    const version = await cloudflare.remoteVersion(workerUrl);
+    if (version === bundle.version) return { ok: true, updated: false };
+    if (!config.get('apiToken', '') || !config.get('turnApiToken', '')) return { ok: version !== null, updated: false, outdated: true };
+    try {
+      await cloudflare.deploy({
+        accountId: config.get('accountId', ''),
+        apiToken: config.get('apiToken', ''),
+        turnKeyId: config.get('turnKeyId', ''),
+        turnApiToken: config.get('turnApiToken', ''),
+        hostKey: config.get('hostKey', ''),
+      }, bundle, () => {});
+      return { ok: true, updated: true };
+    } catch (err) {
+      return { ok: version !== null, updated: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('clipboard:write', (_e, text) => { clipboard.writeText(String(text)); return true; });
+
+  ipcMain.handle('dialog:chooseDir', async (_e, current) => {
+    const res = await dialog.showOpenDialog(win, {
+      title: 'Choisir le dossier des enregistrements',
+      defaultPath: current || undefined,
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    return res.canceled ? null : res.filePaths[0];
+  });
+
+  ipcMain.handle('shell:openPath', async (_e, p) => {
+    const target = p || config.publicView().recordingsDir;
+    require('node:fs').mkdirSync(target, { recursive: true });
+    return shell.openPath(target);
+  });
+
+  // ---- Enregistrement ----
+  ipcMain.handle('rec:start', (_e, { sampleRate }) => {
+    recSession = new RecordingSession(config.publicView().recordingsDir, sampleRate || 48000);
+    isRecording = true;
+    return { dir: recSession.dir };
+  });
+
+  ipcMain.handle('rec:openAudio', (_e, key, displayName) => {
+    if (!recSession) return null;
+    return recSession.openAudio(key, displayName);
+  });
+
+  ipcMain.on('rec:audio', (_e, key, offset, samples) => {
+    if (recSession) recSession.writeAudio(key, offset, samples instanceof Float32Array ? samples : new Float32Array(samples));
+  });
+
+  ipcMain.handle('rec:openFile', (_e, suffix, ext, name) => (recSession ? recSession.openFile(suffix, ext, name) : null));
+
+  ipcMain.on('rec:file', (_e, id, data) => { if (recSession) recSession.appendFile(id, data); });
+
+  ipcMain.handle('rec:closeFile', (_e, id) => { if (recSession) recSession.closeFile(id); });
+
+  ipcMain.handle('rec:stop', (_e, totalFrames) => {
+    if (!recSession) return null;
+    const s = recSession;
+    const raw = s.finish(totalFrames);
+    recSession = null;
+    isRecording = false;
+    return { dir: s.dir, raw };
+  });
+
+  ipcMain.handle('rec:denoise', async (_e, raw) => {
+    try {
+      const files = await denoiseFiles(raw, (p) => send('rec:progress', p));
+      return { ok: true, files };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('app:quit', () => { quitting = true; app.quit(); });
+}
+
+// ---------- Démarrage ----------
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
+  });
+
+  app.whenReady().then(async () => {
+    app.setAboutPanelOptions({
+      applicationName: 'À contre cliché Studio',
+      applicationVersion: app.getVersion(),
+      copyright: 'Logiciel libre et gratuit pour le podcast À contre cliché',
+    });
+    config = new Config(app, safeStorage);
+    const allowed = new Set(['media', 'clipboard-sanitized-write', 'fullscreen', 'speaker-selection']);
+    session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(allowed.has(permission)));
+    session.defaultSession.setPermissionCheckHandler((_wc, permission) => allowed.has(permission));
+    if (isMac) {
+      try { await systemPreferences.askForMediaAccess('microphone'); } catch (e) { /* ignore */ }
+    }
+    buildMenu();
+    registerIpc();
+    createWindow();
+  });
+
+  app.on('window-all-closed', () => app.quit());
+}

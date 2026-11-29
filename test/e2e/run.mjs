@@ -1,0 +1,212 @@
+// Test de bout en bout : service local (wrangler) + app de l'animatrice (dans Chrome, avec un faux
+// « studio ») + deux invités. Vérifie la connexion, l'enregistrement de chaque piste, les vidéos,
+// et l'accessibilité des pages (axe-core).
+// Usage : CHROME=/chemin/vers/chrome npm run test:e2e
+import { spawn } from 'node:child_process';
+import http from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { join, dirname, extname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import puppeteer from 'puppeteer-core';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
+const CHROME = process.env.CHROME || '/usr/bin/google-chrome';
+const WORKER = 'http://localhost:8787';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let failures = 0;
+const check = (ok, label) => {
+  console.log(`${ok ? 'OK  ' : 'ÉCHEC'} ${label}`);
+  if (!ok) failures++;
+};
+
+// ---- Service local ----
+const wr = spawn('npx', ['wrangler', 'dev', '--config', 'worker/wrangler.toml', '--port', '8787'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+let wrLog = '';
+wr.stdout.on('data', (d) => { wrLog += d; });
+wr.stderr.on('data', (d) => { wrLog += d; });
+for (let i = 0; i < 60; i++) {
+  try { if ((await fetch(WORKER + '/health')).ok) break; } catch (e) { /* attente */ }
+  await sleep(1000);
+}
+
+// ---- Serveur des fichiers de l'app (sans la politique CSP, pour joindre le service local en http) ----
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
+const server = http.createServer(async (req, res) => {
+  try {
+    const p = join(root, decodeURIComponent(new URL(req.url, 'http://x').pathname));
+    let body = await readFile(p);
+    if (p.endsWith('index.html')) body = Buffer.from(body.toString().replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, ''));
+    res.writeHead(200, { 'content-type': types[extname(p)] || 'application/octet-stream' });
+    res.end(body);
+  } catch (e) {
+    res.writeHead(404); res.end();
+  }
+}).listen(8090);
+
+const browser = await puppeteer.launch({
+  executablePath: CHROME,
+  headless: true,
+  args: ['--no-sandbox', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-media-suspend'],
+});
+
+async function axe(page, label) {
+  await page.addScriptTag({ path: join(root, 'node_modules/axe-core/axe.min.js') });
+  const res = await page.evaluate(async () => {
+    const r = await window.axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'best-practice'] });
+    return r.violations.map((v) => `${v.id} (${v.nodes.length}) : ${v.help}`);
+  });
+  check(res.length === 0, `Accessibilité ${label}${res.length ? ' → ' + res.join(' | ') : ''}`);
+}
+
+const press = (page, sel) => page.$eval(sel, (el) => el.click());
+const waitText = (page, sel, re, timeout = 20000) => page.waitForFunction(
+  (s, src) => { const el = document.querySelector(s); return el && new RegExp(src).test(el.textContent || el.value); },
+  { timeout, polling: 300 }, sel, re.source,
+);
+
+try {
+  // ---- App de l'animatrice ----
+  const host = await browser.newPage();
+  host.on('console', (m) => { if (m.type() === 'error') console.log('[hôte]', m.text()); });
+  host.on('pageerror', (e) => console.log('[hôte] erreur :', e.message));
+  host.on('response', (r) => { if (r.status() >= 400) console.log('[hôte] ' + r.status() + ' ' + r.url()); });
+  await host.evaluateOnNewDocument(() => {
+    const st = { audio: {}, files: {}, opened: [], stopped: null, nextFile: 1 };
+    window.__rec = st;
+    window.studio = {
+      platform: 'linux',
+      getConfig: async () => ({ configured: true, workerUrl: 'http://localhost:8787', hostName: 'Justine', recordingsDir: '/tmp/test', volume: 80, micId: '', outputId: '', hasTokens: true }),
+      setConfig: async (v) => ({ configured: true, workerUrl: 'http://localhost:8787', hostName: 'Justine', recordingsDir: '/tmp/test', volume: 80, ...v }),
+      credentials: async () => ({ workerUrl: 'http://localhost:8787', hostKey: 'cle-de-test-locale', roomId: 'salon-de-test-' + Math.random().toString(36).slice(2, 10), hostName: 'Justine' }),
+      newRoom: async () => 'salon-de-test-' + Math.random().toString(36).slice(2, 10),
+      deploy: async () => ({ ok: true }),
+      checkService: async () => ({ ok: true }),
+      copy: async (t) => { st.copied = t; },
+      chooseDir: async () => null,
+      openPath: async () => '',
+      rec: {
+        start: async () => ({ dir: '/tmp/test/seance' }),
+        openAudio: async (key, name) => { st.opened.push(key); st.audio[key] = st.audio[key] || { name, samples: 0, end: 0, energy: 0 }; return { key, name }; },
+        audio: (key, offset, data) => {
+          const a = st.audio[key]; if (!a) return;
+          a.samples += data.length; a.end = Math.max(a.end, offset + data.length);
+          for (let i = 0; i < data.length; i += 16) a.energy += Math.abs(data[i]);
+        },
+        openFile: async (suffix, ext, name) => { const id = st.nextFile++; st.files[id] = { suffix, ext, name, bytes: 0, closed: false }; return id; },
+        file: (id, buf) => { st.files[id].bytes += buf.byteLength; },
+        closeFile: async (id) => { st.files[id].closed = true; },
+        stop: async (total) => { st.stopped = total; return { dir: '/tmp/test/seance', raw: Object.keys(st.audio) }; },
+        denoise: async () => ({ ok: true, files: [] }),
+      },
+      quit: async () => {},
+      onMenu: (cb) => { window.__menu = cb; },
+      onDeployStep: () => {},
+      onDenoiseProgress: () => {},
+    };
+  });
+  await host.goto('http://localhost:8090/app/renderer/index.html');
+  await waitText(host, '#service-state', /Service connecté/);
+  check(true, "L'app se connecte au service");
+  const link = await host.$eval('#invite-link', (el) => el.value);
+  check(/\/r\/salon-de-test-/.test(link), "Lien d'invitation affiché : " + link);
+
+  // ---- Premier invité ----
+  const marc = await browser.newPage();
+  marc.on('pageerror', (e) => console.log('[Marc] erreur :', e.message));
+  await marc.goto(link);
+  await axe(marc, 'page invité (formulaire)');
+  await press(marc, '#join-btn');
+  await waitText(marc, '#name-error', /prénom/);
+  check(await marc.$eval('#name', (el) => el.getAttribute('aria-invalid') === 'true' && document.activeElement === el), 'Prénom manquant : erreur annoncée et focus sur le champ');
+  await marc.type('#name', 'Marc');
+  await press(marc, '#join-btn');
+  await waitText(marc, '#state', /Connexion active/);
+  check(true, 'Invité 1 : « Connexion active » affiché');
+  await waitText(host, '#people', /Marc : connecté/);
+  check(true, "L'app voit Marc connecté");
+  await host.waitForFunction(() => document.querySelectorAll('#videos video').length === 1 && document.querySelector('#videos video').videoWidth > 0, { timeout: 40000, polling: 300 });
+  check(true, 'La vidéo de Marc arrive dans l\'app');
+  await axe(marc, 'page invité (en ligne)');
+  await axe(host, "app de l'animatrice");
+
+  // ---- Enregistrement ----
+  await press(host, '#rec-btn');
+  await waitText(host, '#rec-btn', /Arrêter/);
+  await waitText(marc, '#recording-state', /Enregistrement en cours/);
+  check(await marc.$eval('#recording-state', (el) => !el.hidden), "L'invité est prévenu que l'enregistrement a commencé");
+  await sleep(3000);
+
+  // ---- Deuxième invité pendant l'enregistrement ----
+  const lea = await browser.newPage();
+  await lea.goto(link);
+  await lea.$eval('#name', (el) => { el.value = ''; });
+  await lea.type('#name', 'Léa');
+  await press(lea, '#join-btn');
+  await waitText(lea, '#state', /Connexion active/);
+  await waitText(host, '#people', /Léa : connecté/);
+  check(await lea.$eval('#recording-state', (el) => !el.hidden), 'Léa arrive pendant l\'enregistrement et en est informée');
+  await lea.waitForFunction(() => document.querySelectorAll('#audio-sink audio').length === 2, { timeout: 15000, polling: 300 });
+  check(true, 'Léa entend l\'animatrice et Marc (2 sources audio)');
+  await sleep(4000);
+
+  // Marc coupe son micro avec le raccourci clavier
+  await marc.bringToFront();
+  await marc.keyboard.down('Alt'); await marc.keyboard.down('Shift'); await marc.keyboard.press('KeyM');
+  await marc.keyboard.up('Shift'); await marc.keyboard.up('Alt');
+  check(await marc.$eval('#mute-btn', (el) => el.getAttribute('aria-pressed') === 'true' && /Réactiver/.test(el.textContent)), 'Raccourci Alt+Maj+M : micro coupé, bouton mis à jour');
+
+  await press(host, '#rec-btn');
+  await waitText(host, '#rec-status', /Enregistrement terminé/, 30000);
+  const st = await host.evaluate(() => window.__rec);
+  const sr = 48000;
+  console.log('  Pistes :', JSON.stringify(st.audio));
+  console.log('  Fichiers :', JSON.stringify(st.files));
+  console.log('  Durée totale (échantillons) :', st.stopped);
+  check(st.stopped > 6.5 * sr && st.stopped < 12 * sr, 'Durée totale cohérente');
+  for (const key of ['animatrice', 'invite:marc', 'invite:léa']) {
+    const a = st.audio[key];
+    check(a && a.samples > sr * 2 && a.energy > 1, `Piste ${key} enregistrée avec du son (${a ? (a.samples / sr).toFixed(1) : 0} s)`);
+  }
+  check(st.audio['invite:léa'].end - st.audio['invite:léa'].samples > sr * 2, 'Piste de Léa décalée de son heure d\'arrivée (alignement)');
+  const vids = Object.values(st.files);
+  check(vids.some((f) => f.suffix === 'video' && f.name === 'Marc' && f.bytes > 10000 && f.closed), 'Vidéo de Marc enregistrée');
+  check(vids.some((f) => f.suffix === 'video' && f.name === 'Léa' && f.bytes > 10000 && f.closed), 'Vidéo de Léa enregistrée');
+  check(vids.some((f) => f.suffix === 'mosaique' && f.bytes > 10000 && f.closed), 'Mosaïque enregistrée');
+  console.log('  Format vidéo :', vids[0] && vids[0].ext);
+
+  // ---- Départ d'un invité ----
+  await press(lea, '#leave-btn');
+  await waitText(lea, '#end-title', /quitté/);
+  await waitText(host, '#people', /^(?![\s\S]*Léa)/);
+  check(true, "Léa quitte : l'app la retire de la liste");
+
+  // ---- Nouveau lien : l'ancien ne fonctionne plus ----
+  host.on('dialog', (d) => d.accept());
+  await press(host, '#new-link');
+  await waitText(marc, '#end-msg', /fermé ce canal/);
+  check(true, 'Nouveau lien : Marc est prévenu que le canal est fermé');
+  const old = await browser.newPage();
+  await old.goto(link);
+  await old.$eval('#name', (el) => { el.value = ''; });
+  await old.type('#name', 'Tom');
+  await press(old, '#join-btn');
+  await waitText(old, '#end-msg', /plus valide/);
+  check(true, "L'ancien lien affiche « Ce lien n'est plus valide »");
+} catch (e) {
+  failures++;
+  console.log('ÉCHEC', e.message);
+  try {
+    const pages = await browser.pages();
+    for (const pg of pages) console.log('  [état]', pg.url(), await pg.evaluate(() => JSON.stringify({
+      videos: [...document.querySelectorAll('video')].map((v) => [v.id, v.videoWidth, v.readyState, v.paused, v.srcObject && v.srcObject.getTracks().map((t) => t.kind + ':' + t.readyState + ':' + t.muted)]),
+      people: (document.querySelector('#people') || {}).textContent,
+      state: (document.querySelector('#state') || document.querySelector('#service-state') || {}).textContent,
+    })));
+  } catch (e2) { console.log('  (état indisponible)', e2.message); }
+} finally {
+  await browser.close();
+  server.close();
+  wr.kill();
+}
+console.log(failures ? `\n${failures} échec(s).` : '\nTous les tests de bout en bout sont passés.');
+process.exit(failures ? 1 : 0);

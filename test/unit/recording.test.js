@@ -1,0 +1,134 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { WavWriter, readWavInfo, BYTES } = require('../../app/lib/wav');
+const { safeName, uniqueName, fileBase } = require('../../app/lib/naming');
+const { RecordingSession, denoiseFiles } = require('../../app/lib/session');
+const { tuneOpusSdp } = require('../../shared/sdp');
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'acc-'));
+
+function readSamples(file) {
+  const fd = fs.openSync(file, 'r');
+  const info = readWavInfo(fd);
+  const buf = Buffer.alloc(info.dataBytes);
+  fs.readSync(fd, buf, 0, info.dataBytes, info.dataOffset);
+  fs.closeSync(fd);
+  const out = new Float32Array(info.dataBytes / BYTES);
+  for (let i = 0; i < out.length; i++) out[i] = buf.readIntLE(i * BYTES, BYTES) / 8388607;
+  return { info, samples: out };
+}
+
+test('WAV 24 bits : en-tête, silence ajouté dans les trous, chevauchement ignoré', () => {
+  const file = path.join(tmp(), 'a.wav');
+  const w = new WavWriter(file, 48000);
+  w.write(0, new Float32Array([0.5, -0.5]));
+  w.write(5, new Float32Array([1, 1])); // trou de 3 échantillons
+  w.write(6, new Float32Array([0.25, 0.25])); // chevauche 1 échantillon
+  w.padTo(10);
+  w.close();
+  const { info, samples } = readSamples(file);
+  assert.deepStrictEqual([info.format, info.channels, info.sampleRate, info.bits], [1, 1, 48000, 24]);
+  assert.strictEqual(samples.length, 10);
+  const r = Array.from(samples, (v) => Math.round(v * 100) / 100);
+  assert.deepStrictEqual(r, [0.5, -0.5, 0, 0, 0, 1, 1, 0.25, 0, 0]);
+});
+
+test('WAV : valeurs hors limites et NaN écrêtées sans erreur', () => {
+  const file = path.join(tmp(), 'b.wav');
+  const w = new WavWriter(file);
+  w.write(0, new Float32Array([2, -3, NaN]));
+  w.close();
+  const { samples } = readSamples(file);
+  assert.ok(Math.abs(samples[0] - 1) < 1e-6);
+  assert.ok(samples[1] < -0.9999);
+  assert.strictEqual(samples[2], 0);
+});
+
+test('Noms de fichiers sûrs et uniques', () => {
+  assert.strictEqual(safeName('  Marie Ève '), 'Marie-Ève');
+  assert.strictEqual(safeName('a/b:c*?'), 'abc');
+  assert.strictEqual(safeName('...'), 'Invite');
+  const used = new Set();
+  assert.strictEqual(uniqueName('Marc', used), 'Marc');
+  assert.strictEqual(uniqueName('marc', used), 'marc-2');
+  assert.match(fileBase(new Date(2026, 10, 29), 'Justine'), /^2026-11-29_AContreCliche_Justine$/);
+});
+
+test('Séance : pistes alignées, reconnexion sur la même piste, vidéos numérotées', () => {
+  const s = new RecordingSession(tmp());
+  assert.deepStrictEqual(s.openAudio('animatrice', 'Justine'), { key: 'animatrice', name: 'Justine' });
+  s.openAudio('invite:marc', 'Marc');
+  s.writeAudio('animatrice', 0, new Float32Array(100).fill(0.1));
+  s.writeAudio('invite:marc', 40, new Float32Array(10).fill(0.2));
+  // Marc se reconnecte : même clé, même fichier
+  assert.strictEqual(s.openAudio('invite:marc', 'Marc').name, 'Marc');
+  const v1 = s.openFile('video', 'mp4', 'Marc');
+  const v2 = s.openFile('video', 'mp4', 'Marc');
+  const m = s.openFile('mosaique', 'mp4', '');
+  s.appendFile(v1, new Uint8Array([1, 2, 3]).buffer);
+  const raw = s.finish(200);
+  assert.strictEqual(raw.length, 2);
+  for (const f of raw) assert.strictEqual(readSamples(f).samples.length, 200);
+  const names = fs.readdirSync(s.dir).sort();
+  assert.ok(names.some((n) => /_Justine_brut\.wav$/.test(n)));
+  assert.ok(names.some((n) => /_Marc_brut\.wav$/.test(n)));
+  assert.ok(names.some((n) => /_Marc_video\.mp4$/.test(n)));
+  assert.ok(names.some((n) => /_Marc_video-2\.mp4$/.test(n)));
+  assert.ok(names.some((n) => /_AContreCliche_mosaique\.mp4$/.test(n)));
+  assert.ok(v1 !== v2 && m);
+});
+
+test('Filtre RNNoise : même durée que la piste brute, bruit réduit, voix alignée', async () => {
+  const s = new RecordingSession(tmp());
+  s.openAudio('x', 'Test');
+  const N = 48000 * 4;
+  const x = new Float32Array(N);
+  let ph = 0;
+  let seed = 7;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 - 0.5; };
+  for (let i = 0; i < N; i++) {
+    const t = i / 48000;
+    const f0 = 110 + 70 * Math.sin(2 * Math.PI * 0.37 * t) + 30 * Math.sin(2 * Math.PI * 1.9 * t);
+    ph += (2 * Math.PI * f0) / 48000;
+    const env = Math.max(0, Math.sin(2 * Math.PI * 2.1 * t + 1));
+    let v = 0;
+    for (let h = 1; h < 20; h++) v += Math.sin(h * ph + h * h) / h;
+    x[i] = 0.5 * env * v + 0.03 * rnd(); // voix + souffle permanent
+  }
+  s.writeAudio('x', 0, x);
+  const [raw] = s.finish(N);
+  const [filtered] = await denoiseFiles([raw]);
+  assert.match(filtered, /_Test_filtre\.wav$/);
+  const a = readSamples(raw).samples;
+  const b = readSamples(filtered).samples;
+  assert.strictEqual(b.length, a.length);
+  // Le souffle seul (passages sans voix) doit être nettement atténué.
+  let noiseIn = 0; let noiseOut = 0;
+  for (let i = 0; i < N; i++) {
+    const t = i / 48000;
+    if (Math.sin(2 * Math.PI * 2.1 * t + 1) < -0.5) { noiseIn += a[i] * a[i]; noiseOut += b[i] * b[i]; }
+  }
+  assert.ok(noiseOut < noiseIn * 0.5, `bruit ${noiseOut} vs ${noiseIn}`);
+  // Alignement : la corrélation maximale doit être à moins de 1 ms (48 échantillons).
+  let best = -Infinity; let bestD = 0;
+  for (let d = -600; d <= 600; d += 2) {
+    let sum = 0;
+    for (let i = 48000; i < N - 48000; i += 3) sum += a[i] * b[i + d];
+    if (sum > best) { best = sum; bestD = d; }
+  }
+  assert.ok(Math.abs(bestD) <= 48, 'décalage ' + bestD);
+});
+
+test('SDP : réglages Opus haute qualité ajoutés ou fusionnés', () => {
+  const sdp = 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=10;useinbandfec=1;usedtx=1\r\n';
+  const out = tuneOpusSdp(sdp);
+  assert.match(out, /a=fmtp:111 [^\r]*usedtx=0/);
+  assert.match(out, /maxaveragebitrate=256000/);
+  assert.strictEqual(out.match(/a=fmtp:111/g).length, 1);
+  const noFmtp = tuneOpusSdp('m=audio 9 X 109\r\na=rtpmap:109 opus/48000/2\r\n');
+  assert.match(noFmtp, /a=rtpmap:109 opus\/48000\/2\r\na=fmtp:109 /);
+});

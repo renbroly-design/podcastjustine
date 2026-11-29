@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>À contre cliché — Rejoindre l'enregistrement</title>
+<style>/*__CSS__*/</style>
+</head>
+<body>
+<main id="main">
+  <h1>À contre cliché</h1>
+  <p class="intro">Vous êtes invité(e) par le podcast <strong>À contre cliché</strong> à rejoindre le canal audio et vidéo pour l'enregistrement.</p>
+
+  <section id="step-form" aria-labelledby="form-title">
+    <h2 id="form-title">Rejoindre l'enregistrement</h2>
+    <form id="join-form" novalidate>
+      <label for="name">Votre prénom</label>
+      <input id="name" name="name" type="text" autocomplete="given-name" maxlength="40" required aria-describedby="name-help name-error">
+      <p id="name-help" class="help">Votre prénom sert à nommer votre piste audio.</p>
+      <p id="name-error" class="error" hidden></p>
+      <p class="note">Votre navigateur va vous demander l'autorisation d'utiliser votre micro et votre caméra. Acceptez pour pouvoir participer.</p>
+      <button type="submit" id="join-btn">Rejoindre</button>
+    </form>
+  </section>
+
+  <section id="step-live" aria-labelledby="live-title" hidden>
+    <h2 id="live-title" tabindex="-1">Vous êtes dans le canal</h2>
+    <p id="state" class="state">Connexion en cours…</p>
+    <p id="recording-state" class="recording" hidden>Enregistrement en cours</p>
+    <p class="note">Un filtre audio est appliqué à votre micro pour éviter les bruits parasites.</p>
+    <div class="controls">
+      <button type="button" id="mute-btn" aria-pressed="false">Couper le micro</button>
+      <button type="button" id="leave-btn" class="danger">Quitter</button>
+    </div>
+    <button type="button" id="sound-btn" hidden>Activer le son</button>
+    <p class="help" id="shortcuts"></p>
+    <h3>Participants</h3>
+    <ul id="people"></ul>
+    <figure id="preview-wrap" hidden>
+      <video id="preview" muted playsinline autoplay aria-label="Aperçu de votre caméra"></video>
+      <figcaption>Votre image, telle que l'animatrice la voit.</figcaption>
+    </figure>
+  </section>
+
+  <section id="step-end" aria-labelledby="end-title" hidden>
+    <h2 id="end-title" tabindex="-1">Vous avez quitté le canal</h2>
+    <p id="end-msg">Merci pour votre participation !</p>
+    <button type="button" id="rejoin-btn">Rejoindre à nouveau</button>
+  </section>
+
+  <div id="announcer" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
+  <div id="alerter" class="visually-hidden" role="alert" aria-atomic="true"></div>
+  <div id="audio-sink" hidden></div>
+</main>
+<script>/*__SCRIPTS__*/</script>
+</body>
+</html>

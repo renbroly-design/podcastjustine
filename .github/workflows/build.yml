@@ -1,0 +1,67 @@
+# Fabrication automatique de l'app pour Mac (puce Apple) et Windows.
+# - À chaque envoi sur « main » : les fichiers d'installation sont disponibles dans l'onglet Actions.
+# - À chaque version marquée « v… » (ex. v0.1.0) : une page « Release » est créée avec les fichiers à télécharger.
+name: Fabrication
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+          PUPPETEER_SKIP_DOWNLOAD: '1'
+      - run: npm test
+
+  build:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            script: dist:mac
+            pattern: dist/*.dmg
+            name: Mac
+          - os: windows-latest
+            script: dist:win
+            pattern: dist/*.exe
+            name: Windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: '1'
+      - run: npm run ${{ matrix.script }}
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AContreCliche-Studio-${{ matrix.name }}
+          path: ${{ matrix.pattern }}
+          if-no-files-found: error
+      - name: Publier la version
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ matrix.pattern }}

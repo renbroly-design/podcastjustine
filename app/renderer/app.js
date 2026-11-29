@@ -1,0 +1,826 @@
+// Fenêtre principale de « À contre cliché Studio ».
+/* global PodcastMesh, studio */
+(function () {
+  'use strict';
+
+  const $ = (id) => document.getElementById(id);
+  const isMac = studio.platform === 'darwin';
+  const SAMPLE_RATE = 48000;
+
+  let config = null;
+  let creds = null;
+  let mesh = null;
+  let ctx = null;
+  let masterGain = null;
+  let mixDest = null;
+  let localStream = null;
+  let local = null; // capture du micro de l'animatrice
+  let serviceState = 'connecting';
+  let reconfiguring = false;
+  const participants = new Map(); // id du pair -> participant
+  let joinOrder = 0;
+
+  const rec = {
+    active: false,
+    busy: false,
+    startFrame: 0,
+    startedAt: 0,
+    dir: '',
+    timer: null,
+    mosaic: null,
+    usedKeys: new Set(),
+  };
+
+  // ======================= Annonces =======================
+  function announce(message, urgent) {
+    const el = urgent ? $('alerter') : $('announcer');
+    el.textContent = '';
+    setTimeout(() => { el.textContent = message; }, 60);
+  }
+
+  function setPill(text, kind) {
+    const el = $('service-state');
+    el.textContent = text;
+    el.className = 'pill' + (kind ? ' ' + kind : '');
+  }
+
+  function plural(n, one, many) { return n + ' ' + (n > 1 ? many : one); }
+
+  function formatDuration(ms, spoken) {
+    const s = Math.floor(ms / 1000);
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = s % 60;
+    if (spoken) {
+      const parts = [];
+      if (h) parts.push(plural(h, 'heure', 'heures'));
+      if (m || h) parts.push(plural(m, 'minute', 'minutes'));
+      parts.push(plural(sec, 'seconde', 'secondes'));
+      return parts.join(' ');
+    }
+    const p = (n) => String(n).padStart(2, '0');
+    return `${p(h)}:${p(m)}:${p(sec)}`;
+  }
+
+  function guests() {
+    return [...participants.values()].filter((p) => p.info.role === 'guest');
+  }
+
+  function stateSummary() {
+    const parts = [];
+    parts.push(serviceState === 'connected' ? 'Service connecté.' : 'Service non connecté.');
+    const g = guests();
+    if (!g.length) parts.push('Aucun invité.');
+    else parts.push(plural(g.length, 'invité', 'invités') + ' : ' + g.map((p) => p.info.name + (p.state === 'connected' ? '' : ', connexion en cours')).join(' ; ') + '.');
+    if (rec.active) parts.push('Enregistrement en cours depuis ' + formatDuration(Date.now() - rec.startedAt, true) + '.');
+    else parts.push("Pas d'enregistrement en cours.");
+    const t = localStream && localStream.getAudioTracks()[0];
+    if (t && !t.enabled) parts.push('Votre micro est coupé.');
+    return parts.join(' ');
+  }
+
+  // ======================= Assistant d'installation =======================
+  function showSetup(isReconfigure) {
+    reconfiguring = !!isReconfigure;
+    $('studio').hidden = true;
+    $('setup').hidden = false;
+    $('setup-host').value = (config && config.hostName) || 'Justine';
+    $('setup-account').value = (config && config.accountId) || '';
+    $('setup-turn-id').value = (config && config.turnKeyId) || '';
+    $('setup-token').value = '';
+    $('setup-turn-token').value = '';
+    $('setup-keep-help').hidden = !(isReconfigure && config && config.hasTokens);
+    $('setup-cancel').hidden = !isReconfigure;
+    $('setup-submit').textContent = isReconfigure ? 'Réinstaller le service' : 'Installer le service';
+    $('setup-error').hidden = true;
+    $('setup-steps').textContent = '';
+    setPill(isReconfigure ? 'Réglages du service' : 'Installation nécessaire', 'warn');
+    $('setup-title').focus();
+  }
+
+  async function submitSetup(e) {
+    e.preventDefault();
+    const err = $('setup-error');
+    err.hidden = true;
+    const keep = reconfiguring && config && config.hasTokens;
+    const form = {
+      hostName: $('setup-host').value.trim() || 'Justine',
+      accountId: $('setup-account').value.trim(),
+      apiToken: $('setup-token').value.trim(),
+      turnKeyId: $('setup-turn-id').value.trim(),
+      turnApiToken: $('setup-turn-token').value.trim(),
+    };
+    const missing = [];
+    if (!form.accountId) missing.push(['setup-account', "l'identifiant du compte"]);
+    if (!form.apiToken && !keep) missing.push(['setup-token', "le jeton d'installation"]);
+    if (!form.turnKeyId) missing.push(['setup-turn-id', "l'identifiant TURN"]);
+    if (!form.turnApiToken && !keep) missing.push(['setup-turn-token', 'le jeton TURN']);
+    for (const id of ['setup-account', 'setup-token', 'setup-turn-id', 'setup-turn-token']) $(id).removeAttribute('aria-invalid');
+    if (missing.length) {
+      for (const [id] of missing) $(id).setAttribute('aria-invalid', 'true');
+      err.textContent = 'Il manque : ' + missing.map((m) => m[1]).join(', ') + '.';
+      err.hidden = false;
+      $(missing[0][0]).focus();
+      return;
+    }
+    $('setup-submit').disabled = true;
+    $('setup-steps').textContent = '';
+    const res = await studio.deploy(form);
+    $('setup-submit').disabled = false;
+    if (!res.ok) {
+      err.textContent = res.message;
+      err.hidden = false;
+      $('setup-submit').focus();
+      return;
+    }
+    config = await studio.getConfig();
+    announce(res.ready
+      ? 'Le service est installé et fonctionne.'
+      : 'Le service est installé. Il peut mettre encore quelques minutes à répondre.');
+    if (mesh) { mesh.stop(); mesh = null; }
+    await startStudio();
+  }
+
+  // ======================= Audio =======================
+  async function setupAudio() {
+    if (ctx) return;
+    ctx = new AudioContext({ sampleRate: SAMPLE_RATE, latencyHint: 'interactive' });
+    await ctx.audioWorklet.addModule('capture-worklet.js');
+    masterGain = ctx.createGain();
+    masterGain.gain.value = config.volume / 100;
+    masterGain.connect(ctx.destination);
+    mixDest = ctx.createMediaStreamDestination();
+    if (config.outputId && ctx.setSinkId) {
+      try { await ctx.setSinkId(config.outputId); } catch (e) { /* périphérique absent */ }
+    }
+    if (ctx.state === 'suspended') await ctx.resume();
+  }
+
+  async function openMic(deviceId) {
+    const audio = {
+      echoCancellation: true,
+      noiseSuppression: false,
+      autoGainControl: false,
+      channelCount: 1,
+      sampleRate: SAMPLE_RATE,
+    };
+    if (deviceId) audio.deviceId = { exact: deviceId };
+    try {
+      return await navigator.mediaDevices.getUserMedia({ audio, video: false });
+    } catch (e) {
+      if (deviceId) return navigator.mediaDevices.getUserMedia({ audio: { ...audio, deviceId: undefined }, video: false });
+      throw e;
+    }
+  }
+
+  // Crée la chaîne : son -> (lecture) -> capture sans perte -> mixage pour la mosaïque.
+  function createCapture(track, { playback }) {
+    const stream = new MediaStream([track]);
+    // Chromium ne transmet le son distant à l'audio web que s'il est aussi lu par un élément.
+    const el = document.createElement('audio');
+    el.muted = true;
+    el.srcObject = stream;
+    $('audio-sink').appendChild(el);
+    el.play().catch(() => {});
+    const source = ctx.createMediaStreamSource(stream);
+    const node = new AudioWorkletNode(ctx, 'capture', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
+    const sink = ctx.createGain();
+    sink.gain.value = 0;
+    source.connect(node);
+    node.connect(sink);
+    sink.connect(ctx.destination);
+    if (playback) source.connect(masterGain);
+    source.connect(mixDest);
+    const cap = { track, el, source, node, sink, key: null, pending: [] };
+    node.port.onmessage = (e) => {
+      if (!rec.active) return;
+      const offset = e.data.frame - rec.startFrame;
+      if (offset + e.data.data.length <= 0) return;
+      if (cap.key) studio.rec.audio(cap.key, offset, e.data.data);
+      else cap.pending.push([offset, e.data.data]);
+    };
+    return cap;
+  }
+
+  function destroyCapture(cap) {
+    if (!cap) return;
+    try { cap.node.port.postMessage('flush'); } catch (e) { /* ignore */ }
+    setTimeout(() => {
+      try { cap.source.disconnect(); } catch (e) { /* ignore */ }
+      try { cap.node.disconnect(); } catch (e) { /* ignore */ }
+      try { cap.sink.disconnect(); } catch (e) { /* ignore */ }
+    }, 200);
+    cap.el.srcObject = null;
+    cap.el.remove();
+  }
+
+  // Associe une capture à son fichier WAV (une piste par prénom).
+  async function attachTrackFile(cap, key, name) {
+    cap.key = null;
+    const res = await studio.rec.openAudio(key, name);
+    if (!res || !rec.active) return null;
+    cap.key = key;
+    for (const [offset, data] of cap.pending.splice(0)) studio.rec.audio(key, offset, data);
+    return res.name;
+  }
+
+  function guestKey(p) {
+    const base = 'invite:' + p.info.name.toLowerCase();
+    for (const other of participants.values()) {
+      if (other !== p && other.trackKey === base) return base + '#' + p.info.id;
+    }
+    return base;
+  }
+
+  // ======================= Vidéo =======================
+  // MP4 (H.264) en priorité : lisible par QuickTime, iMovie et YouTube. Sinon WebM (YouTube).
+  function pickMime(withAudio) {
+    const list = withAudio
+      ? ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4;codecs=avc1.640028,opus', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
+      : ['video/mp4;codecs=avc1.640028', 'video/mp4;codecs=avc1', 'video/webm;codecs=vp9', 'video/webm'];
+    for (const m of list) if (MediaRecorder.isTypeSupported(m)) return m;
+    return '';
+  }
+
+  // Enregistre un flux vidéo dans un fichier, au fil de l'eau.
+  async function startFileRecorder(stream, suffix, name, bitrate) {
+    const mimeType = pickMime(stream.getAudioTracks().length > 0);
+    const ext = mimeType.startsWith('video/mp4') ? 'mp4' : 'webm';
+    const fileId = await studio.rec.openFile(suffix, ext, name);
+    if (fileId === null || fileId === undefined) return null;
+    const recorder = new MediaRecorder(stream, {
+      mimeType: mimeType || undefined,
+      videoBitsPerSecond: bitrate,
+      audioBitsPerSecond: 192000,
+    });
+    let chain = Promise.resolve();
+    const handle = { recorder, fileId, done: null };
+    handle.done = new Promise((resolve) => {
+      recorder.ondataavailable = (e) => {
+        if (!e.data || !e.data.size) return;
+        chain = chain.then(() => e.data.arrayBuffer()).then((buf) => studio.rec.file(fileId, buf));
+      };
+      recorder.onstop = () => { chain.then(() => studio.rec.closeFile(fileId)).then(resolve, resolve); };
+      recorder.onerror = () => { try { recorder.stop(); } catch (e) { resolve(); } };
+    });
+    recorder.start(1000);
+    return handle;
+  }
+
+  async function stopFileRecorder(handle) {
+    if (!handle) return;
+    try {
+      if (handle.recorder.state !== 'inactive') handle.recorder.stop();
+    } catch (e) { /* ignore */ }
+    await Promise.race([handle.done, new Promise((r) => setTimeout(r, 5000))]);
+  }
+
+  async function startGuestVideo(p) {
+    if (!rec.active || p.videoRec || !p.videoTrack || p.videoTrack.readyState !== 'live') return;
+    const tracks = [p.videoTrack];
+    if (p.audioTrack && p.audioTrack.readyState === 'live') tracks.push(p.audioTrack);
+    p.videoRec = 'starting';
+    const handle = await startFileRecorder(new MediaStream(tracks), 'video', p.trackName || p.info.name, 6000000);
+    if (p.videoRec === 'starting') p.videoRec = handle;
+    else await stopFileRecorder(handle);
+  }
+
+  // Mosaïque 1280×720 des invités, avec le son de tout le monde.
+  function mosaicLayout(n) {
+    const W = 1280; const H = 720;
+    if (n <= 1) return [[0, 0, W, H]];
+    if (n === 2) return [[0, H / 4, W / 2, H / 2], [W / 2, H / 4, W / 2, H / 2]];
+    return [[0, 0, W / 2, H / 2], [W / 2, 0, W / 2, H / 2], [0, H / 2, W / 2, H / 2], [W / 2, H / 2, W / 2, H / 2]];
+  }
+
+  function drawMosaic(c2d) {
+    c2d.fillStyle = '#000';
+    c2d.fillRect(0, 0, 1280, 720);
+    const vids = guests().filter((p) => p.videoEl && p.videoEl.videoWidth > 0).sort((a, b) => a.order - b.order);
+    if (!vids.length) {
+      c2d.fillStyle = '#ffb59b';
+      c2d.font = 'bold 54px system-ui, sans-serif';
+      c2d.textAlign = 'center';
+      c2d.textBaseline = 'middle';
+      c2d.fillText('À contre cliché', 640, 360);
+      return;
+    }
+    const cells = mosaicLayout(vids.length);
+    vids.slice(0, 4).forEach((p, i) => {
+      const [x, y, w, h] = cells[i];
+      const vw = p.videoEl.videoWidth; const vh = p.videoEl.videoHeight;
+      const scale = Math.min(w / vw, h / vh);
+      const dw = vw * scale; const dh = vh * scale;
+      c2d.drawImage(p.videoEl, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+    });
+  }
+
+  async function startMosaic() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1280;
+    canvas.height = 720;
+    const c2d = canvas.getContext('2d');
+    drawMosaic(c2d);
+    const timer = setInterval(() => drawMosaic(c2d), 1000 / 30);
+    const stream = canvas.captureStream(30);
+    for (const t of mixDest.stream.getAudioTracks()) stream.addTrack(t);
+    const handle = await startFileRecorder(stream, 'mosaique', '', 6000000);
+    rec.mosaic = { timer, handle, canvas };
+  }
+
+  async function stopMosaic() {
+    if (!rec.mosaic) return;
+    const m = rec.mosaic;
+    rec.mosaic = null;
+    await stopFileRecorder(m.handle);
+    clearInterval(m.timer);
+  }
+
+  // ======================= Participants =======================
+  function participantFor(info) {
+    let p = participants.get(info.id);
+    if (!p) {
+      p = { info, state: 'new', order: joinOrder++, cap: null, audioTrack: null, videoTrack: null, videoEl: null, figure: null, videoRec: null, trackKey: null, trackName: null };
+      participants.set(info.id, p);
+    }
+    return p;
+  }
+
+  async function onTrack(peer, track) {
+    const p = participantFor(peer);
+    if (track.kind === 'audio') {
+      if (p.cap) destroyCapture(p.cap);
+      p.audioTrack = track;
+      p.cap = createCapture(track, { playback: true });
+      if (rec.active && peer.role === 'guest') {
+        p.trackKey = p.trackKey || guestKey(p);
+        p.trackName = await attachTrackFile(p.cap, p.trackKey, peer.name);
+      }
+    } else if (track.kind === 'video' && peer.role === 'guest') {
+      p.videoTrack = track;
+      showVideo(p, track);
+      if (rec.active) startGuestVideo(p);
+    }
+    renderPeople();
+  }
+
+  function showVideo(p, track) {
+    if (!p.figure) {
+      const fig = document.createElement('figure');
+      const video = document.createElement('video');
+      video.autoplay = true;
+      video.muted = true;
+      video.playsInline = true;
+      video.setAttribute('aria-label', 'Vidéo de ' + p.info.name);
+      const cap = document.createElement('figcaption');
+      const name = document.createElement('span');
+      name.textContent = p.info.name;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = 'Plein écran';
+      btn.setAttribute('aria-label', 'Afficher la vidéo de ' + p.info.name + ' en plein écran');
+      btn.addEventListener('click', () => {
+        video.requestFullscreen().catch(() => announce('Plein écran impossible.', true));
+      });
+      cap.append(name, btn);
+      fig.append(video, cap);
+      $('videos').appendChild(fig);
+      p.figure = fig;
+      p.videoEl = video;
+    }
+    p.videoEl.srcObject = new MediaStream([track]);
+    p.videoEl.play().catch(() => {});
+    $('videos-empty').hidden = true;
+  }
+
+  async function removeParticipant(info) {
+    const p = participants.get(info.id);
+    if (!p) return;
+    participants.delete(info.id);
+    destroyCapture(p.cap);
+    const vr = p.videoRec;
+    p.videoRec = null;
+    if (vr && vr !== 'starting') stopFileRecorder(vr);
+    if (p.figure) p.figure.remove();
+    $('videos-empty').hidden = guests().some((g) => g.figure);
+    renderPeople();
+  }
+
+  function renderPeople() {
+    const ul = $('people');
+    ul.textContent = '';
+    const me = document.createElement('li');
+    const muted = localStream && localStream.getAudioTracks()[0] && !localStream.getAudioTracks()[0].enabled;
+    me.textContent = (config ? config.hostName : 'Vous') + ' (vous)' + (muted ? ' : micro coupé' : '');
+    ul.appendChild(me);
+    for (const p of [...participants.values()].sort((a, b) => a.order - b.order)) {
+      const li = document.createElement('li');
+      const st = p.state === 'connected' ? 'connecté(e)' : (p.state === 'failed' || p.state === 'disconnected') ? 'connexion difficile' : 'connexion en cours';
+      const extra = p.info.role === 'guest' && !p.videoTrack && p.state === 'connected' ? ', sans vidéo' : '';
+      li.textContent = `${p.info.name} : ${st}${extra}`;
+      ul.appendChild(li);
+    }
+    if (!participants.size) {
+      const li = document.createElement('li');
+      li.className = 'help';
+      li.textContent = "En attente d'invités. Envoyez-leur le lien d'invitation.";
+      ul.appendChild(li);
+    }
+  }
+
+  // ======================= Connexion =======================
+  function inviteLink() {
+    return creds.workerUrl.replace(/\/+$/, '') + '/r/' + creds.roomId;
+  }
+
+  function startMesh() {
+    $('invite-link').value = inviteLink();
+    mesh = new PodcastMesh({
+      baseUrl: creds.workerUrl,
+      roomId: creds.roomId,
+      role: 'host',
+      name: config.hostName,
+      key: creds.hostKey,
+      localStream,
+    });
+    mesh.addEventListener('status', (e) => {
+      const { state } = e.detail;
+      const before = serviceState;
+      serviceState = state;
+      if (state === 'connected') {
+        setPill('Service connecté', 'ok');
+        if (before !== 'connected') announce('Service connecté : les invités peuvent rejoindre avec le lien.');
+        if (rec.active) mesh.setRecording(true);
+      } else if (state === 'reconnecting') {
+        setPill('Reconnexion au service…', 'warn');
+        if (before === 'connected') announce('Connexion au service perdue, reconnexion en cours…', true);
+      } else if (state === 'connecting') {
+        setPill('Connexion au service…', '');
+      }
+    });
+    mesh.addEventListener('peer-joined', (e) => {
+      announce(e.detail.peer.name + ' a rejoint le canal.');
+    });
+    mesh.addEventListener('peer-added', (e) => { participantFor(e.detail.peer); renderPeople(); });
+    mesh.addEventListener('peer-left', (e) => {
+      if (!mesh || mesh.leaving) { removeParticipant(e.detail.peer); return; }
+      announce(e.detail.peer.name + ' a quitté le canal.');
+      removeParticipant(e.detail.peer);
+    });
+    mesh.addEventListener('peer-state', (e) => {
+      const p = participants.get(e.detail.peer.id);
+      if (!p) return;
+      const prev = p.state;
+      p.state = e.detail.state;
+      if (p.state === 'connected' && prev !== 'connected') announce('Connexion établie avec ' + p.info.name + '.');
+      if (p.state === 'failed' && prev !== 'failed') announce('Connexion difficile avec ' + p.info.name + '.', true);
+      renderPeople();
+    });
+    mesh.addEventListener('track', (e) => onTrack(e.detail.peer, e.detail.track));
+    mesh.addEventListener('error', (e) => {
+      const msgs = {
+        unauthorized: "Le service a refusé la clé de l'app. Reconfigurez le service Cloudflare dans les réglages.",
+        replaced: "L'app a été ouverte sur un autre ordinateur avec ce même lien. Celle-ci est déconnectée.",
+      };
+      const msg = msgs[e.detail.code];
+      if (msg) {
+        setPill('Service déconnecté', 'warn');
+        announce(msg, true);
+      }
+    });
+    mesh.start();
+  }
+
+  async function startStudio() {
+    $('setup').hidden = true;
+    $('studio').hidden = false;
+    config = await studio.getConfig();
+    creds = await studio.credentials();
+    if (!creds.roomId) creds.roomId = await studio.newRoom();
+    $('host-name').value = config.hostName;
+    $('rec-dir').value = config.recordingsDir;
+    setVolume(config.volume, false);
+    renderPeople();
+    try {
+      await setupAudio();
+      if (!localStream) {
+        localStream = await openMic(config.micId);
+        local = createCapture(localStream.getAudioTracks()[0], { playback: false });
+      }
+    } catch (e) {
+      announce("Impossible d'accéder à votre micro. Autorisez le micro pour cette app dans les réglages du système, puis relancez-la.", true);
+    }
+    await refreshDevices();
+    startMesh();
+    // Mise à jour silencieuse du service si l'app en contient une version plus récente.
+    studio.checkService().then((r) => {
+      if (r && r.updated) announce('Le service de mise en relation a été mis à jour.');
+    });
+  }
+
+  async function newLink() {
+    if (rec.active) {
+      announce("Arrêtez d'abord l'enregistrement pour générer un nouveau lien.", true);
+      return;
+    }
+    if (guests().length && !window.confirm('Les invités connectés seront déconnectés et l\'ancien lien ne fonctionnera plus. Continuer ?')) return;
+    if (mesh) {
+      mesh.closeRoom();
+      await new Promise((r) => setTimeout(r, 300));
+      mesh.stop();
+      mesh = null;
+    }
+    for (const p of [...participants.values()]) await removeParticipant(p.info);
+    creds.roomId = await studio.newRoom();
+    startMesh();
+    announce("Nouveau lien d'invitation créé. L'ancien lien ne fonctionne plus.");
+    $('invite-link').focus();
+  }
+
+  async function copyLink() {
+    await studio.copy(inviteLink());
+    announce("Lien d'invitation copié. Collez-le dans un message pour vos invités.");
+  }
+
+  // ======================= Enregistrement =======================
+  function updateRecUi() {
+    const btn = $('rec-btn');
+    btn.dataset.active = String(rec.active);
+    btn.textContent = rec.active ? "Arrêter l'enregistrement" : "Démarrer l'enregistrement";
+    btn.disabled = rec.busy;
+    $('timer').classList.toggle('live', rec.active);
+  }
+
+  function tick() {
+    $('timer').textContent = 'Durée : ' + formatDuration(rec.active ? Date.now() - rec.startedAt : 0);
+  }
+
+  async function startRecording() {
+    if (rec.active || rec.busy || !ctx) return;
+    rec.busy = true;
+    updateRecUi();
+    try {
+      if (ctx.state === 'suspended') await ctx.resume();
+      const res = await studio.rec.start({ sampleRate: ctx.sampleRate });
+      rec.dir = res.dir;
+      rec.startFrame = Math.round(ctx.currentTime * ctx.sampleRate);
+      rec.startedAt = Date.now();
+      rec.active = true;
+      if (local) await attachTrackFile(local, 'animatrice', config.hostName);
+      for (const p of guests()) {
+        if (p.cap) {
+          p.trackKey = guestKey(p);
+          p.trackName = await attachTrackFile(p.cap, p.trackKey, p.info.name);
+        }
+        startGuestVideo(p);
+      }
+      await startMosaic();
+      if (mesh) mesh.setRecording(true);
+      rec.timer = setInterval(tick, 1000);
+      tick();
+      $('rec-status').textContent = 'Enregistrement dans : ' + rec.dir;
+      $('denoise-wrap').hidden = true;
+      announce("L'enregistrement a commencé.");
+    } catch (e) {
+      rec.active = false;
+      announce("Impossible de démarrer l'enregistrement : " + (e.message || e), true);
+    }
+    rec.busy = false;
+    updateRecUi();
+  }
+
+  async function stopRecording() {
+    if (!rec.active || rec.busy) return;
+    rec.busy = true;
+    const totalFrames = Math.round(ctx.currentTime * ctx.sampleRate) - rec.startFrame;
+    const duration = Date.now() - rec.startedAt;
+    // Vide les derniers échantillons en attente dans chaque capture.
+    for (const cap of [local, ...guests().map((p) => p.cap)]) if (cap) cap.node.port.postMessage('flush');
+    await new Promise((r) => setTimeout(r, 150));
+    rec.active = false;
+    clearInterval(rec.timer);
+    updateRecUi();
+    if (mesh) mesh.setRecording(false);
+    announce('Enregistrement arrêté. Finalisation des fichiers…');
+    const videoStops = [];
+    for (const p of guests()) {
+      const vr = p.videoRec;
+      p.videoRec = null;
+      if (vr && vr !== 'starting') videoStops.push(stopFileRecorder(vr));
+    }
+    videoStops.push(stopMosaic());
+    await Promise.all(videoStops);
+    for (const cap of [local, ...guests().map((p) => p.cap)]) if (cap) { cap.key = null; cap.pending = []; }
+    for (const p of guests()) { p.trackKey = null; p.trackName = null; }
+    const res = await studio.rec.stop(totalFrames);
+    $('timer').textContent = 'Durée : ' + formatDuration(duration);
+
+    if (res && res.raw && res.raw.length) {
+      $('denoise-wrap').hidden = false;
+      $('denoise-progress').value = 0;
+      $('rec-status').textContent = 'Création des versions filtrées en cours…';
+      announce('Création des versions filtrées en cours. Vous pouvez continuer à utiliser l\'app.');
+      const dn = await studio.rec.denoise(res.raw);
+      $('denoise-progress').value = 100;
+      if (dn.ok) {
+        $('rec-status').textContent = `Enregistrement terminé (${formatDuration(duration, true)}). Fichiers dans : ${res.dir}`;
+        announce(`Enregistrement terminé : ${plural(res.raw.length, 'piste', 'pistes')}, en versions brute et filtrée. Utilisez « Ouvrir le dossier des enregistrements » pour y accéder.`);
+      } else {
+        $('rec-status').textContent = 'Pistes brutes enregistrées dans : ' + res.dir + '. Le filtre a échoué : ' + dn.message;
+        announce('Les pistes brutes sont enregistrées, mais la création des versions filtrées a échoué.', true);
+      }
+    }
+    rec.lastDir = res && res.dir;
+    rec.busy = false;
+    updateRecUi();
+  }
+
+  function toggleRecording() {
+    if (rec.active) stopRecording();
+    else startRecording();
+  }
+
+  // ======================= Son =======================
+  function setVolume(v, save) {
+    const value = Math.max(0, Math.min(100, Number(v)));
+    $('volume').value = String(value);
+    $('volume').setAttribute('aria-valuetext', value + ' %');
+    $('volume-out').textContent = value + ' %';
+    if (masterGain) masterGain.gain.setTargetAtTime(value / 100, ctx.currentTime, 0.02);
+    if (save) studio.setConfig({ volume: value });
+  }
+
+  function toggleMute() {
+    const t = localStream && localStream.getAudioTracks()[0];
+    if (!t) return;
+    t.enabled = !t.enabled;
+    const muted = !t.enabled;
+    $('mute-btn').setAttribute('aria-pressed', String(muted));
+    $('mute-btn').textContent = muted ? 'Réactiver mon micro' : 'Couper mon micro';
+    announce(muted ? 'Votre micro est coupé.' : 'Votre micro est réactivé.');
+    renderPeople();
+  }
+
+  async function refreshDevices() {
+    let devices = [];
+    try { devices = await navigator.mediaDevices.enumerateDevices(); } catch (e) { return; }
+    const fill = (select, kind, current) => {
+      select.textContent = '';
+      const def = document.createElement('option');
+      def.value = '';
+      def.textContent = 'Par défaut du système';
+      select.appendChild(def);
+      devices.filter((d) => d.kind === kind && d.deviceId && d.deviceId !== 'default').forEach((d, i) => {
+        const o = document.createElement('option');
+        o.value = d.deviceId;
+        o.textContent = d.label || `${kind === 'audioinput' ? 'Micro' : 'Sortie'} ${i + 1}`;
+        select.appendChild(o);
+      });
+      select.value = [...select.options].some((o) => o.value === current) ? current : '';
+    };
+    fill($('mic-select'), 'audioinput', config.micId);
+    fill($('out-select'), 'audiooutput', config.outputId);
+  }
+
+  async function changeMic() {
+    const id = $('mic-select').value;
+    try {
+      const stream = await openMic(id);
+      const track = stream.getAudioTracks()[0];
+      const old = localStream && localStream.getAudioTracks()[0];
+      if (old) track.enabled = old.enabled;
+      if (mesh) {
+        for (const entry of mesh.peers.values()) {
+          for (const s of entry.pc.getSenders()) if (s.track && s.track.kind === 'audio') await s.replaceTrack(track);
+        }
+      }
+      const key = local && local.key;
+      destroyCapture(local);
+      if (old) { localStream.removeTrack(old); old.stop(); }
+      if (!localStream) localStream = new MediaStream();
+      localStream.addTrack(track);
+      local = createCapture(track, { playback: false });
+      if (rec.active && key) await attachTrackFile(local, key, config.hostName);
+      await studio.setConfig({ micId: id });
+      config.micId = id;
+      announce('Micro changé.');
+    } catch (e) {
+      announce('Impossible d\'utiliser ce micro.', true);
+    }
+  }
+
+  async function changeOutput() {
+    const id = $('out-select').value;
+    try {
+      if (ctx && ctx.setSinkId) await ctx.setSinkId(id);
+      await studio.setConfig({ outputId: id });
+      config.outputId = id;
+      announce('Sortie audio changée.');
+    } catch (e) {
+      announce('Impossible d\'utiliser cette sortie audio.', true);
+    }
+  }
+
+  // ======================= Raccourcis =======================
+  const mod = isMac ? 'Cmd' : 'Ctrl';
+  const SHORTCUTS = [
+    [`${mod} + Maj + R`, "Démarrer ou arrêter l'enregistrement"],
+    [`${mod} + Maj + M`, 'Couper ou réactiver mon micro'],
+    [`${mod} + Maj + C`, "Copier le lien d'invitation"],
+    [`${mod} + Maj + L`, "Générer un nouveau lien d'invitation"],
+    [`${mod} + Maj + E`, "Annoncer l'état : service, invités, enregistrement"],
+    [`${mod} + Maj + O`, 'Ouvrir le dossier des enregistrements'],
+    [`${mod} + ,`, 'Réglages du service Cloudflare'],
+  ];
+
+  function showShortcuts() {
+    const ul = $('shortcuts-list');
+    ul.textContent = '';
+    for (const [keys, label] of SHORTCUTS) {
+      const li = document.createElement('li');
+      const k = document.createElement('kbd');
+      k.textContent = keys;
+      li.append(k, ' : ' + label);
+      ul.appendChild(li);
+    }
+    $('shortcuts-dialog').showModal();
+  }
+
+  function onMenu(action) {
+    switch (action) {
+      case 'new-link': if (creds) newLink(); break;
+      case 'copy-link': if (creds) copyLink(); break;
+      case 'toggle-record': toggleRecording(); break;
+      case 'toggle-mute': toggleMute(); break;
+      case 'announce-state': announce(stateSummary()); break;
+      case 'open-folder': studio.openPath(rec.lastDir || null); break;
+      case 'settings': showSetup(true); break;
+      case 'shortcuts': showShortcuts(); break;
+      case 'stop-and-quit':
+        (async () => { await stopRecording(); await studio.quit(); })();
+        break;
+      default: break;
+    }
+  }
+
+  // ======================= Initialisation =======================
+  async function init() {
+    config = await studio.getConfig();
+    studio.onMenu(onMenu);
+    studio.onDeployStep((step) => {
+      const li = document.createElement('li');
+      li.textContent = step;
+      $('setup-steps').appendChild(li);
+      announce(step);
+    });
+    studio.onDenoiseProgress((p) => {
+      const pct = Math.round(((p.file + p.ratio) / p.files) * 100);
+      $('denoise-progress').value = pct;
+    });
+
+    $('setup-form').addEventListener('submit', submitSetup);
+    $('setup-show').addEventListener('change', () => {
+      const type = $('setup-show').checked ? 'text' : 'password';
+      $('setup-token').type = type;
+      $('setup-turn-token').type = type;
+    });
+    $('setup-cancel').addEventListener('click', () => {
+      $('setup').hidden = true;
+      $('studio').hidden = false;
+      setPill(serviceState === 'connected' ? 'Service connecté' : 'Connexion au service…', serviceState === 'connected' ? 'ok' : '');
+      $('reconfigure').focus();
+    });
+    $('copy-link').addEventListener('click', copyLink);
+    $('new-link').addEventListener('click', newLink);
+    $('rec-btn').addEventListener('click', toggleRecording);
+    $('open-folder').addEventListener('click', () => studio.openPath(rec.lastDir || null));
+    $('volume').addEventListener('input', () => setVolume($('volume').value, false));
+    $('volume').addEventListener('change', () => setVolume($('volume').value, true));
+    $('mute-btn').addEventListener('click', toggleMute);
+    $('mic-select').addEventListener('change', changeMic);
+    $('out-select').addEventListener('change', changeOutput);
+    $('host-name').addEventListener('change', async () => {
+      const name = $('host-name').value.trim() || 'Justine';
+      $('host-name').value = name;
+      config = await studio.setConfig({ hostName: name });
+      renderPeople();
+      announce('Prénom enregistré. Il sera utilisé pour le prochain enregistrement.');
+    });
+    $('choose-dir').addEventListener('click', async () => {
+      const dir = await studio.chooseDir(config.recordingsDir);
+      if (!dir) return;
+      config = await studio.setConfig({ recordingsDir: dir });
+      $('rec-dir').value = dir;
+      announce('Dossier des enregistrements changé.');
+    });
+    $('reconfigure').addEventListener('click', () => showSetup(true));
+    $('show-shortcuts').addEventListener('click', showShortcuts);
+    navigator.mediaDevices.addEventListener('devicechange', () => { if (config && config.configured) refreshDevices(); });
+    updateRecUi();
+
+    if (!config.configured) showSetup(false);
+    else await startStudio();
+  }
+
+  init();
+})();
