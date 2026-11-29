@@ -1,0 +1,9 @@
+node_modules/
+dist/
+worker/dist/
+worker/.wrangler/
+.wrangler/
+app/generated/
+test/e2e/out/
+*.log
+.DS_Store
