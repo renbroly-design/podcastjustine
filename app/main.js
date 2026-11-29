@@ -256,7 +256,7 @@ function registerIpc() {
       accountId: form.accountId,
       apiToken: form.apiToken || config.get('apiToken', ''),
       turnKeyId: form.turnKeyId,
-      turnApiToken: form.turnApiToken || config.get('turnApiToken', ''),
+      turnApiToken: form.turnKeyId ? (form.turnApiToken || config.get('turnApiToken', '')) : '',
     };
     try {
       const res = await cloudflare.deploy({ ...values, hostKey: config.get('hostKey', '') }, bundle, (step) => send('cloudflare:step', step));
@@ -282,7 +282,7 @@ function registerIpc() {
     if (!workerUrl || !bundle) return { ok: false };
     const version = await cloudflare.remoteVersion(workerUrl);
     if (version === bundle.version) return { ok: true, updated: false };
-    if (!config.get('apiToken', '') || !config.get('turnApiToken', '')) return { ok: version !== null, updated: false, outdated: true };
+    if (!config.get('apiToken', '')) return { ok: version !== null, updated: false, outdated: true };
     try {
       await cloudflare.deploy({
         accountId: config.get('accountId', ''),

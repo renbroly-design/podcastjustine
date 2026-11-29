@@ -33,7 +33,7 @@ function cleanName(value) {
 }
 
 async function iceServers(env) {
-  const fallback = [{ urls: ['stun:stun.cloudflare.com:3478'] }];
+  const fallback = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
   if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) return json({ iceServers: fallback });
   try {
     const r = await fetch(

@@ -113,8 +113,9 @@
     const missing = [];
     if (!form.accountId) missing.push(['setup-account', "l'identifiant du compte"]);
     if (!form.apiToken && !keep) missing.push(['setup-token', "le jeton d'installation"]);
-    if (!form.turnKeyId) missing.push(['setup-turn-id', "l'identifiant TURN"]);
-    if (!form.turnApiToken && !keep) missing.push(['setup-turn-token', 'le jeton TURN']);
+    const keepTurn = keep && config.hasTurn;
+    if (form.turnApiToken && !form.turnKeyId) missing.push(['setup-turn-id', "l'identifiant TURN (ou videz aussi le jeton TURN)"]);
+    if (form.turnKeyId && !form.turnApiToken && !keepTurn) missing.push(['setup-turn-token', "le jeton TURN (ou videz aussi l'identifiant TURN)"]);
     for (const id of ['setup-account', 'setup-token', 'setup-turn-id', 'setup-turn-token']) $(id).removeAttribute('aria-invalid');
     if (missing.length) {
       for (const [id] of missing) $(id).setAttribute('aria-invalid', 'true');
