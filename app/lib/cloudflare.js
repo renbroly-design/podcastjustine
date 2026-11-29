@@ -56,10 +56,14 @@ async function uploadScript({ accountId, apiToken, turnKeyId, turnApiToken, host
     bindings: [
       { type: 'durable_object_namespace', name: 'ROOMS', class_name: 'Room' },
       { type: 'secret_text', name: 'HOST_KEY', text: hostKey },
-      { type: 'secret_text', name: 'TURN_KEY_ID', text: turnKeyId },
-      { type: 'secret_text', name: 'TURN_KEY_API_TOKEN', text: turnApiToken },
     ],
   };
+  if (turnKeyId && turnApiToken) {
+    metadata.bindings.push(
+      { type: 'secret_text', name: 'TURN_KEY_ID', text: turnKeyId },
+      { type: 'secret_text', name: 'TURN_KEY_API_TOKEN', text: turnApiToken },
+    );
+  }
   if (withMigration) metadata.migrations = { new_tag: 'v1', new_sqlite_classes: ['Room'] };
   const form = new FormData();
   form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
@@ -94,7 +98,11 @@ async function deploy({ accountId, apiToken, turnKeyId, turnApiToken, hostKey },
   if (!/^[0-9a-f]{32}$/i.test(accountId)) {
     throw new CloudflareError("L'identifiant du compte (information 1) doit comporter 32 lettres et chiffres.");
   }
-  if (!apiToken || !turnKeyId || !turnApiToken) throw new CloudflareError('Les 4 informations sont nécessaires.');
+  if (!apiToken) throw new CloudflareError("Le jeton d'installation (information 2) est nécessaire.");
+  // Le relais TURN est facultatif : sans lui, les connexions directes (STUN) suffisent dans la plupart des cas.
+  if (!turnKeyId !== !turnApiToken) {
+    throw new CloudflareError('Pour le relais de secours, il faut les deux informations 3 et 4, ou aucune des deux.');
+  }
   hostKey = hostKey || crypto.randomBytes(32).toString('base64url');
 
   onStep('Vérification du compte Cloudflare…');
