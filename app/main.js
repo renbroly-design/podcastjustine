@@ -258,6 +258,9 @@ function registerIpc() {
       turnKeyId: form.turnKeyId,
       turnApiToken: form.turnKeyId ? (form.turnApiToken || config.get('turnApiToken', '')) : '',
       turnUrl: form.removeTurnUrl ? '' : (form.turnUrl || config.get('turnUrl', '')),
+      staticServer: form.removeStatic ? '' : (form.staticServer || ''),
+      staticUser: form.removeStatic ? '' : (form.staticUser || ''),
+      staticPass: form.removeStatic ? '' : (form.staticPass || (form.staticServer ? config.get('staticPass', '') : '')),
     };
     try {
       const res = await cloudflare.deploy({ ...values, hostKey: config.get('hostKey', '') }, bundle, (step) => send('cloudflare:step', step));
@@ -267,6 +270,9 @@ function registerIpc() {
         turnKeyId: values.turnKeyId.trim(),
         turnApiToken: values.turnApiToken.trim(),
         turnUrl: values.turnUrl.trim(),
+        staticServer: values.staticServer.trim(),
+        staticUser: values.staticUser.trim(),
+        staticPass: values.staticPass.trim(),
         hostKey: res.hostKey,
         workerUrl: res.workerUrl,
         hostName: form.hostName || config.get('hostName', 'Justine'),
@@ -292,6 +298,9 @@ function registerIpc() {
         turnKeyId: config.get('turnKeyId', ''),
         turnApiToken: config.get('turnApiToken', ''),
         turnUrl: config.get('turnUrl', ''),
+        staticServer: config.get('staticServer', ''),
+        staticUser: config.get('staticUser', ''),
+        staticPass: config.get('staticPass', ''),
         hostKey: config.get('hostKey', ''),
       }, bundle, () => {});
       return { ok: true, updated: true };

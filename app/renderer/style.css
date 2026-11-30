@@ -95,3 +95,6 @@ kbd { font: inherit; font-weight: 700; padding: 0 .3rem; border: 1px solid var(-
 }
 .banner { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem; margin: 0; padding: .6rem 1.25rem; border-bottom: 2px solid var(--accent); }
 .banner p { margin: 0; font-weight: 600; }
+fieldset.relays { border: 1px solid var(--border); border-radius: .6rem; padding: .8rem 1rem; margin: 1rem 0; }
+fieldset.relays legend { font-weight: 700; padding: 0 .4rem; }
+fieldset.relays h3 { font-size: 1rem; margin: 1rem 0 .5rem; }

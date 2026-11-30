@@ -183,6 +183,24 @@ try {
   check(vids.some((f) => f.suffix === 'mosaique' && f.bytes > 10000 && f.closed), 'Mosaïque enregistrée');
   console.log('  Format vidéo :', vids[0] && vids[0].ext);
 
+  // ---- Relais de secours : la bascule fonctionne dans le navigateur ----
+  const relay = await lea.evaluate(async () => {
+    const m = new PodcastMesh({ baseUrl: location.origin, roomId: 'x'.repeat(20), role: 'guest', name: 'T', localStream: new MediaStream() });
+    m.iceServers = [{ urls: ['stun:stun.l.google.com:19302'] }, { urls: ['turn:turn.exemple.fr:3478?transport=udp'], username: 'u', credential: 'p' }];
+    m.directServers = [m.iceServers[0]];
+    m.hasRelay = true;
+    m.send = () => {};
+    m.addPeer({ id: 'p1', role: 'host', name: 'H' }, true);
+    const e = m.peers.get('p1');
+    const before = JSON.stringify(e.pc.getConfiguration().iceServers);
+    m.escalate(e, true);
+    const after = JSON.stringify(e.pc.getConfiguration().iceServers);
+    const diag = await m.diagnostics();
+    m.stop();
+    return { before, after, diag };
+  });
+  check(!/turn:/.test(relay.before) && /turn:/.test(relay.after) && /relais tenté : oui/.test(relay.diag), 'Relais de secours : absent au départ, ajouté lors de la bascule');
+
   // ---- Départ d'un invité ----
   await press(lea, '#leave-btn');
   await waitText(lea, '#end-title', /quitté/);

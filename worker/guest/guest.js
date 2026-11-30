@@ -44,7 +44,7 @@
     for (const p of people.values()) {
       const li = document.createElement('li');
       const role = p.role === 'host' ? ' (animatrice)' : '';
-      const st = p.state === 'connected' ? 'connecté(e)' : p.state === 'stuck' ? 'connexion bloquée' : p.state === 'failed' ? 'connexion difficile' : 'connexion en cours';
+      const st = p.state === 'connected' ? 'connecté(e)' : p.state === 'stuck' ? 'connexion bloquée' : p.state === 'relay-attempt' ? 'essai par le relais' : p.state === 'failed' ? 'connexion difficile' : 'connexion en cours';
       li.textContent = p.name + role + ' : ' + st;
       ul.appendChild(li);
     }
@@ -56,6 +56,8 @@
       setState("En attente de l'animatrice…", 'warn');
     } else if (host.state === 'connected') {
       setState('Connexion active : vous êtes en ligne avec le podcast À contre cliché.', 'ok');
+    } else if (host.state === 'relay-attempt') {
+      setState('Connexion directe impossible : passage par le relais de secours…', '');
     } else if (host.state === 'stuck') {
       setState("La connexion avec l'animatrice n'arrive pas à s'établir. Votre réseau la bloque peut-être : essayez un autre réseau (par exemple le partage de connexion de votre téléphone).", 'warn');
     } else if (host.state === 'failed' || host.state === 'disconnected') {

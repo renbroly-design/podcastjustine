@@ -92,6 +92,11 @@
     $('setup-turn-url').value = '';
     $('setup-remove-turn-url').checked = false;
     $('setup-remove-turn-url-wrap').hidden = !(isReconfigure && config && config.hasTurnUrl);
+    $('setup-static-server').value = (config && config.staticServer) || '';
+    $('setup-static-user').value = (config && config.staticUser) || '';
+    $('setup-static-pass').value = '';
+    $('setup-remove-static').checked = false;
+    $('setup-remove-static-wrap').hidden = !(isReconfigure && config && config.hasStatic);
     $('setup-keep-help').hidden = !(isReconfigure && config && config.hasTokens);
     $('setup-cancel').hidden = !isReconfigure;
     $('setup-submit').textContent = isReconfigure ? 'Réinstaller le service' : 'Installer le service';
@@ -114,14 +119,32 @@
       turnApiToken: $('setup-turn-token').value.trim(),
       turnUrl: $('setup-turn-url').value.trim(),
       removeTurnUrl: $('setup-remove-turn-url').checked,
+      staticServer: $('setup-static-server').value.trim(),
+      staticUser: $('setup-static-user').value.trim(),
+      staticPass: $('setup-static-pass').value.trim(),
+      removeStatic: $('setup-remove-static').checked,
     };
+    if (!form.removeStatic && (form.staticServer || form.staticUser || form.staticPass)) {
+      const hasStoredPass = keep && config.hasStatic;
+      const parts = [];
+      if (!form.staticServer) parts.push(['setup-static-server', 'le serveur ExpressTURN']);
+      if (!form.staticUser) parts.push(['setup-static-user', "le nom d'utilisateur ExpressTURN"]);
+      if (!form.staticPass && !hasStoredPass) parts.push(['setup-static-pass', 'le mot de passe ExpressTURN']);
+      if (parts.length) {
+        for (const [id] of parts) $(id).setAttribute('aria-invalid', 'true');
+        err.textContent = 'Pour le relais ExpressTURN, il manque : ' + parts.map((m) => m[1]).join(', ') + '.';
+        err.hidden = false;
+        $(parts[0][0]).focus();
+        return;
+      }
+    }
     const missing = [];
     if (!form.accountId) missing.push(['setup-account', "l'identifiant du compte"]);
     if (!form.apiToken && !keep) missing.push(['setup-token', "le jeton d'installation"]);
     const keepTurn = keep && config.hasTurn;
     if (form.turnApiToken && !form.turnKeyId) missing.push(['setup-turn-id', "l'identifiant TURN (ou videz aussi le jeton TURN)"]);
     if (form.turnKeyId && !form.turnApiToken && !keepTurn) missing.push(['setup-turn-token', "le jeton TURN (ou videz aussi l'identifiant TURN)"]);
-    for (const id of ['setup-account', 'setup-token', 'setup-turn-id', 'setup-turn-token']) $(id).removeAttribute('aria-invalid');
+    for (const id of ['setup-account', 'setup-token', 'setup-turn-id', 'setup-turn-token', 'setup-static-server', 'setup-static-user', 'setup-static-pass']) $(id).removeAttribute('aria-invalid');
     if (missing.length) {
       for (const [id] of missing) $(id).setAttribute('aria-invalid', 'true');
       err.textContent = 'Il manque : ' + missing.map((m) => m[1]).join(', ') + '.';
@@ -421,7 +444,7 @@
     ul.appendChild(me);
     for (const p of [...participants.values()].sort((a, b) => a.order - b.order)) {
       const li = document.createElement('li');
-      const st = p.state === 'connected' ? 'connecté(e)' : p.state === 'stuck' ? 'connexion bloquée' : (p.state === 'failed' || p.state === 'disconnected') ? 'connexion difficile' : 'connexion en cours';
+      const st = p.state === 'connected' ? 'connecté(e)' : p.state === 'stuck' ? 'connexion bloquée' : p.state === 'relay-attempt' ? 'essai par le relais de secours' : (p.state === 'failed' || p.state === 'disconnected') ? 'connexion difficile' : 'connexion en cours';
       const extra = p.info.role === 'guest' && !p.videoTrack && p.state === 'connected' ? ', sans vidéo' : '';
       li.textContent = `${p.info.name} : ${st}${extra}`;
       ul.appendChild(li);
@@ -480,6 +503,7 @@
       p.state = e.detail.state;
       if (p.state === 'connected' && prev !== 'connected') announce('Connexion établie avec ' + p.info.name + '.');
       if (p.state === 'failed' && prev !== 'failed') announce('Connexion difficile avec ' + p.info.name + '.', true);
+      if (p.state === 'relay-attempt') announce(`Connexion directe impossible avec ${p.info.name} : passage par le relais de secours…`);
       if (p.state === 'stuck') announce(`La connexion avec ${p.info.name} n'arrive pas à s'établir. Utilisez « Copier le diagnostic de connexion » pour en savoir plus.`, true);
       renderPeople();
     });
@@ -811,6 +835,7 @@
       $('setup-token').type = type;
       $('setup-turn-token').type = type;
       $('setup-turn-url').type = type;
+      $('setup-static-pass').type = type;
     });
     $('setup-cancel').addEventListener('click', () => {
       $('setup').hidden = true;
