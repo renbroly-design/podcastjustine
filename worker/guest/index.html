@@ -42,6 +42,15 @@
     <figure id="mosaic-wrap" hidden>
       <video id="mosaic" muted playsinline autoplay aria-label="Vidéo de tous les participants"></video>
       <figcaption>Tous les participants, en qualité réduite pour économiser les données.</figcaption>
+      <div class="controls">
+        <label for="mosaic-size" class="inline">Taille de la vidéo</label>
+        <select id="mosaic-size">
+          <option value="small">Petite</option>
+          <option value="medium" selected>Moyenne</option>
+          <option value="large">Grande</option>
+        </select>
+        <button type="button" id="mosaic-full" class="secondary">Plein écran</button>
+      </div>
     </figure>
     <figure id="preview-wrap" hidden>
       <video id="preview" muted playsinline autoplay aria-label="Aperçu de votre caméra"></video>

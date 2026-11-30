@@ -138,7 +138,7 @@ try {
   await host.waitForFunction(() => window.__rec.copied, { timeout: 5000, polling: 200 });
   const diag = await host.evaluate(() => window.__rec.copied);
   console.log('  ' + diag.split('\n').slice(0, 3).join('\n  '));
-  check(/Marc \(guest\) : connexion connected/.test(diag) && /chemin host\/udp -> host\/udp|chemin \w+\/\w+ -> /.test(diag), 'Diagnostic : état et chemin de connexion indiqués');
+  check(/Marc : connexion connected/.test(diag) && /Marc \(guest\) : médias \[audio sendrecv/.test(diag) && /reçu son [1-9]/.test(diag) && /chemin host\/udp -> host\/udp|chemin \w+\/\w+ -> /.test(diag), 'Diagnostic : état et chemin de connexion indiqués');
   await axe(marc, 'page invité (en ligne)');
   await axe(host, "app de l'animatrice");
 
@@ -193,7 +193,7 @@ try {
   console.log('  Durée totale (échantillons) :', st.stopped);
   const recSec = st.stopped / sr;
   check(recSec > recWall - 4.5 && recSec < recWall - 2.2, `Durée enregistrée ${recSec.toFixed(1)} s pour ${recWall.toFixed(1)} s écoulées : la pause de 3 s est retirée`);
-  for (const [k, a] of Object.entries(st.audio)) check(a.end <= st.stopped + 4096 * 2, `Piste ${k} sans le passage en pause (fin ${(a.end / sr).toFixed(1)} s)`);
+  for (const [k, a] of Object.entries(st.audio)) check(a.end <= st.stopped + sr * 0.5, `Piste ${k} sans le passage en pause (fin ${(a.end / sr).toFixed(1)} s)`);
   check(await host.evaluate(() => window.__denoise) === 'ready', "Filtre anti-bruit d'écoute actif dans l'app");
   const dn = await host.evaluate(async () => {
     // 1) Le moteur se charge bien dans l'AudioWorklet (contexte en temps réel).

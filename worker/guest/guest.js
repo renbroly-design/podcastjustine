@@ -127,16 +127,25 @@
   let ducker = null;
   const denoiseNodes = new Map();
 
+  // Firefox ne mélange pas correctement les sons WebRTC dans l'audio web quand les fréquences
+  // d'échantillonnage diffèrent : on y garde la lecture directe (sans filtre d'écoute), plus sûre.
+  const isFirefox = /firefox/i.test(navigator.userAgent);
+
   function createAudioContext() {
+    if (isFirefox) { audioCtx = null; return; }
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
-      audioCtx = new AC({ latencyHint: 'interactive' });
+      try {
+        audioCtx = new AC({ latencyHint: 'interactive', sampleRate: 48000 });
+      } catch (e) {
+        audioCtx = new AC({ latencyHint: 'interactive' });
+      }
       audioCtx.resume().catch(() => {});
     } catch (e) { audioCtx = null; }
   }
 
   async function loadDenoise() {
-    if (!audioCtx || !audioCtx.audioWorklet) return;
+    if (!audioCtx || !audioCtx.audioWorklet) { window.__denoise = 'off'; return; }
     try {
       await audioCtx.audioWorklet.addModule('/w/shim.js');
       await audioCtx.audioWorklet.addModule('/w/denoise.js');
@@ -364,6 +373,21 @@
 
   $('join-form').addEventListener('submit', join);
   $('mute-btn').addEventListener('click', toggleMute);
+  const applyMosaicSize = () => {
+    $('mosaic-wrap').dataset.size = $('mosaic-size').value;
+    try { localStorage.setItem('acc-mosaic-size', $('mosaic-size').value); } catch (e) { /* ignore */ }
+  };
+  try { const saved = localStorage.getItem('acc-mosaic-size'); if (saved) $('mosaic-size').value = saved; } catch (e) { /* ignore */ }
+  applyMosaicSize();
+  $('mosaic-size').addEventListener('change', () => {
+    applyMosaicSize();
+    announce('Taille de la vidéo : ' + $('mosaic-size').selectedOptions[0].textContent + '.');
+  });
+  $('mosaic-full').addEventListener('click', () => {
+    const v = $('mosaic');
+    const req = v.requestFullscreen || v.webkitRequestFullscreen || v.webkitEnterFullscreen;
+    if (req) Promise.resolve(req.call(v)).catch(() => announce('Plein écran impossible sur cet appareil.', true));
+  });
   $('diag-btn').addEventListener('click', async () => {
     const text = mesh ? await mesh.diagnostics() : 'Pas connecté.';
     try {
