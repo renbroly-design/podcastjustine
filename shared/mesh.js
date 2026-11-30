@@ -83,7 +83,7 @@ class PodcastMesh extends EventTarget {
     const ws = new WebSocket(wsUrl);
     this.ws = ws;
     ws.onopen = () => {
-      this.send({ type: 'join', role: this.role, name: this.name, key: this.key });
+      this.send({ type: 'join', role: this.role, name: this.name, key: this.key, muted: !!this.muted });
     };
     ws.onmessage = (ev) => {
       let msg;
@@ -133,6 +133,12 @@ class PodcastMesh extends EventTarget {
       case 'signal':
         await this.onSignal(msg.from, msg.data);
         break;
+      case 'mic': {
+        const entry = this.peers.get(msg.id);
+        if (entry) entry.info.muted = !!msg.muted;
+        this.emit('mic', { id: msg.id, muted: !!msg.muted, peer: entry ? entry.info : null });
+        break;
+      }
       case 'recording':
         this.emit('recording', { active: !!msg.active, paused: !!msg.paused });
         break;
@@ -368,6 +374,12 @@ class PodcastMesh extends EventTarget {
     }
     lines.push('Navigateur : ' + navigator.userAgent);
     return lines.join('\n');
+  }
+
+  // Prévient les autres participants que son micro est coupé ou réactivé.
+  setMic(muted) {
+    this.muted = !!muted;
+    this.send({ type: 'mic', muted: this.muted });
   }
 
   setRecording(active, paused) {

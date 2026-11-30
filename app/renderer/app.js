@@ -1,5 +1,5 @@
 // Fenêtre principale de « À contre clichés Studio ».
-/* global PodcastMesh, studio */
+/* global PodcastMesh, EchoDucker, studio */
 (function () {
   'use strict';
 
@@ -23,6 +23,7 @@
   let joinOrder = 0;
 
   let denoiseReady = false;
+  let ducker = null;
   const rec = {
     active: false,
     paused: false,
@@ -79,7 +80,7 @@
     parts.push(serviceState === 'connected' ? 'Service connecté.' : 'Service non connecté.');
     const g = guests();
     if (!g.length) parts.push('Aucun invité.');
-    else parts.push(plural(g.length, 'invité', 'invités') + ' : ' + g.map((p) => p.info.name + (p.state === 'connected' ? '' : ', connexion en cours')).join(' ; ') + '.');
+    else parts.push(plural(g.length, 'invité', 'invités') + ' : ' + g.map((p) => p.info.name + (p.state === 'connected' ? '' : ', connexion en cours') + (p.info.muted ? ', micro coupé' : '')).join(' ; ') + '.');
     if (rec.active) parts.push((rec.paused ? 'Enregistrement en pause, ' : 'Enregistrement en cours, ') + formatDuration(recordedMs(), true) + ' enregistrées.');
     else parts.push("Pas d'enregistrement en cours.");
     const t = localStream && localStream.getAudioTracks()[0];
@@ -190,6 +191,7 @@
     masterGain.gain.value = config.volume / 100;
     masterGain.connect(ctx.destination);
     mixDest = ctx.createMediaStreamDestination();
+    ducker = new EchoDucker(ctx);
     if (config.outputId && ctx.setSinkId) {
       try { await ctx.setSinkId(config.outputId); } catch (e) { /* périphérique absent */ }
     }
@@ -214,7 +216,7 @@
   }
 
   // Crée la chaîne : son -> (lecture) -> capture sans perte -> mixage pour la mosaïque.
-  function createCapture(track, { playback }) {
+  function createCapture(track, { playback, id }) {
     const stream = new MediaStream([track]);
     // Chromium ne transmet le son distant à l'audio web que s'il est aussi lu par un élément.
     const el = document.createElement('audio');
@@ -239,9 +241,18 @@
         filtered = dn;
       } catch (e) { dn = null; }
     }
-    if (playback) filtered.connect(masterGain);
-    filtered.connect(mixDest);
-    const cap = { track, el, source, node, sink, dn, key: null, pending: [] };
+    // Anti-écho à l'écoute : le son d'un participant est baissé quand il ne renvoie que l'écho d'un autre.
+    let duck = null;
+    if (playback) {
+      duck = ctx.createGain();
+      filtered.connect(duck);
+      duck.connect(masterGain);
+      duck.connect(mixDest);
+    } else {
+      filtered.connect(mixDest);
+    }
+    if (ducker) ducker.add(id, source, duck);
+    const cap = { track, el, source, node, sink, dn, duck, id, key: null, pending: [] };
     node.port.onmessage = (e) => {
       if (!rec.active) return;
       if (cap.key) sendAudio(cap.key, e.data.frame, e.data.data);
@@ -252,12 +263,14 @@
 
   function destroyCapture(cap) {
     if (!cap) return;
+    if (ducker) ducker.remove(cap.id);
     try { cap.node.port.postMessage('flush'); } catch (e) { /* ignore */ }
     setTimeout(() => {
       try { cap.source.disconnect(); } catch (e) { /* ignore */ }
       try { cap.node.disconnect(); } catch (e) { /* ignore */ }
       try { cap.sink.disconnect(); } catch (e) { /* ignore */ }
       if (cap.dn) { try { cap.dn.disconnect(); } catch (e) { /* ignore */ } }
+      if (cap.duck) { try { cap.duck.disconnect(); } catch (e) { /* ignore */ } }
     }, 200);
     cap.el.srcObject = null;
     cap.el.remove();
@@ -526,7 +539,7 @@
     if (track.kind === 'audio') {
       if (p.cap) destroyCapture(p.cap);
       p.audioTrack = track;
-      p.cap = createCapture(track, { playback: true });
+      p.cap = createCapture(track, { playback: true, id: peer.id });
       if (rec.active && peer.role === 'guest') {
         p.trackKey = p.trackKey || guestKey(p);
         p.trackName = await attachTrackFile(p.cap, p.trackKey, peer.name);
@@ -586,13 +599,14 @@
     ul.textContent = '';
     const me = document.createElement('li');
     const muted = localStream && localStream.getAudioTracks()[0] && !localStream.getAudioTracks()[0].enabled;
-    me.textContent = (config ? config.hostName : 'Vous') + ' (vous)' + (muted ? ' : micro coupé' : '');
+    me.textContent = (config ? config.hostName : 'Vous') + ' (vous)' + (muted ? ' : micro coupé' : ' : micro activé');
     ul.appendChild(me);
     for (const p of [...participants.values()].sort((a, b) => a.order - b.order)) {
       const li = document.createElement('li');
       const st = p.state === 'connected' ? 'connecté(e)' : p.state === 'stuck' ? 'connexion bloquée' : p.state === 'relay-attempt' ? 'essai par le relais de secours' : (p.state === 'failed' || p.state === 'disconnected') ? 'connexion difficile' : 'connexion en cours';
       const extra = p.info.role === 'guest' && !p.videoTrack && p.state === 'connected' ? ', sans vidéo' : '';
-      li.textContent = `${p.info.name} : ${st}${extra}`;
+      const mic = p.info.muted ? ', micro coupé' : ', micro activé';
+      li.textContent = `${p.info.name} : ${st}${mic}${extra}`;
       ul.appendChild(li);
     }
     if (!participants.size) {
@@ -654,6 +668,13 @@
       renderPeople();
     });
     mesh.addEventListener('track', (e) => onTrack(e.detail.peer, e.detail.track));
+    mesh.addEventListener('mic', (e) => {
+      const p = participants.get(e.detail.id);
+      if (!p) return;
+      p.info.muted = e.detail.muted;
+      announce(`${p.info.name} a ${e.detail.muted ? 'coupé' : 'réactivé'} son micro.`);
+      renderPeople();
+    });
     mesh.addEventListener('error', (e) => {
       const msgs = {
         unauthorized: "Le service a refusé la clé de l'app. Reconfigurez le service Cloudflare dans les réglages.",
@@ -682,7 +703,7 @@
       await setupAudio();
       if (!localStream) {
         localStream = await openMic(config.micId);
-        local = createCapture(localStream.getAudioTracks()[0], { playback: false });
+        local = createCapture(localStream.getAudioTracks()[0], { playback: false, id: 'local' });
       }
     } catch (e) {
       announce("Impossible d'accéder à votre micro. Autorisez le micro pour cette app dans les réglages du système, puis relancez-la.", true);
@@ -885,6 +906,7 @@
     if (!t) return;
     t.enabled = !t.enabled;
     const muted = !t.enabled;
+    if (mesh) mesh.setMic(muted);
     $('mute-btn').setAttribute('aria-pressed', String(muted));
     $('mute-btn').textContent = muted ? 'Réactiver mon micro' : 'Couper mon micro';
     announce(muted ? 'Votre micro est coupé.' : 'Votre micro est réactivé.');
@@ -950,7 +972,7 @@
       if (old) { localStream.removeTrack(old); old.stop(); }
       if (!localStream) localStream = new MediaStream();
       localStream.addTrack(track);
-      local = createCapture(track, { playback: false });
+      local = createCapture(track, { playback: false, id: 'local' });
       if (rec.active && key) await attachTrackFile(local, key, config.hostName);
       await studio.setConfig({ micId: id });
       config.micId = id;

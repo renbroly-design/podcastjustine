@@ -166,6 +166,13 @@ export class Room extends DurableObject {
         }
         break;
       }
+      case 'mic': {
+        if (!me.joined) return;
+        const muted = !!msg.muted;
+        ws.serializeAttachment({ ...me, muted });
+        for (const m of this.members()) if (m.ws !== ws) this.sendTo(m.ws, { type: 'mic', id: me.id, muted });
+        break;
+      }
       case 'ping':
         this.sendTo(ws, { type: 'pong' });
         break;
@@ -207,7 +214,8 @@ export class Room extends DurableObject {
 
     const name = cleanName(msg.name) || (role === 'host' ? 'Animatrice' : 'Invité');
     const id = crypto.randomUUID();
-    ws.serializeAttachment({ joined: true, id, role, name });
+    const muted = !!msg.muted;
+    ws.serializeAttachment({ joined: true, id, role, name, muted });
     const recording = !!(await this.ctx.storage.get('recording'));
     const paused = recording && !!(await this.ctx.storage.get('paused'));
     this.sendTo(ws, {
@@ -215,9 +223,9 @@ export class Room extends DurableObject {
       id,
       recording,
       paused,
-      peers: current.map((m) => ({ id: m.a.id, role: m.a.role, name: m.a.name })),
+      peers: current.map((m) => ({ id: m.a.id, role: m.a.role, name: m.a.name, muted: !!m.a.muted })),
     });
-    for (const m of current) this.sendTo(m.ws, { type: 'peer-joined', peer: { id, role, name } });
+    for (const m of current) this.sendTo(m.ws, { type: 'peer-joined', peer: { id, role, name, muted } });
   }
 
   leave(ws) {
