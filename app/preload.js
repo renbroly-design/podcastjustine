@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld('studio', {
   },
   quit: () => ipcRenderer.invoke('app:quit'),
   checkUpdates: () => ipcRenderer.invoke('update:check'),
+  setTheme: (value) => ipcRenderer.invoke('theme:set', value),
   version: () => ipcRenderer.invoke('app:version'),
   onUpdateStatus: (cb) => on('update:status', cb),
   onMenu: (cb) => on('menu', cb),

@@ -53,6 +53,11 @@
 
   function refreshMainState() {
     const host = [...people.values()].find((p) => p.role === 'host');
+    // Conseil VPN : seulement quand la connexion avec l'animatrice a du mal à s'établir.
+    const hard = !!host && ['relay-attempt', 'stuck', 'failed', 'disconnected'].includes(host.state);
+    const hint = $('vpn-hint');
+    if (hard && hint.hidden) announce(hint.textContent);
+    hint.hidden = !hard;
     if (!host) {
       setState("En attente de l'animatrice…", 'warn');
     } else if (host.state === 'connected') {

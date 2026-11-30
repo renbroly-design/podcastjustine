@@ -1109,6 +1109,12 @@
       case 'open-folder': studio.openPath(rec.lastDir || null); break;
       case 'settings': showSetup(true); break;
       case 'shortcuts': showShortcuts(); break;
+      case 'theme:system': case 'theme:light': case 'theme:dark': {
+        const v = action.split(':')[1];
+        $('theme-select').value = v;
+        announce('Thème ' + { system: 'automatique', light: 'clair', dark: 'sombre' }[v] + '.');
+        break;
+      }
       case 'stop-and-quit':
         (async () => { await stopRecording(); await studio.quit(); })();
         break;
@@ -1191,6 +1197,11 @@
     });
     $('reconfigure').addEventListener('click', () => showSetup(true));
     $('show-shortcuts').addEventListener('click', showShortcuts);
+    $('theme-select').value = config.theme || 'system';
+    $('theme-select').addEventListener('change', async () => {
+      const r = await studio.setTheme($('theme-select').value);
+      announce('Thème ' + r.name + '.');
+    });
     $('diag-btn').addEventListener('click', async () => {
       const version = await studio.version();
       const text = `À contre clichés Studio ${version} (${studio.platform})\n` + (mesh ? await mesh.diagnostics() : 'Service non démarré.');
