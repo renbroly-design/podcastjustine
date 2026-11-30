@@ -125,7 +125,7 @@ try {
   await press(marc, '#join-btn');
   await waitText(marc, '#state', /Connexion active/);
   check(true, 'Invité 1 : « Connexion active » affiché');
-  await waitText(host, '#people', /Marc : connecté/);
+  await waitText(host, '#people', /Marc : connecté\(e\), micro activé/);
   check(true, "L'app voit Marc connecté");
   await host.waitForFunction(() => [...document.querySelectorAll('#videos figure:not(#host-figure) video')].some((v) => v.videoWidth > 0), { timeout: 40000, polling: 300 });
   check(true, 'La vidéo de Marc arrive dans l\'app');
@@ -176,6 +176,8 @@ try {
   await marc.keyboard.down('Alt'); await marc.keyboard.down('Shift'); await marc.keyboard.press('KeyM');
   await marc.keyboard.up('Shift'); await marc.keyboard.up('Alt');
   check(await marc.$eval('#mute-btn', (el) => el.getAttribute('aria-pressed') === 'true' && /Réactiver/.test(el.textContent)), 'Raccourci Alt+Maj+M : micro coupé, bouton mis à jour');
+  await waitText(host, '#people', /Marc : connecté\(e\), micro coupé/);
+  check(true, "L'app indique que Marc a coupé son micro");
 
   await press(host, '#rec-btn');
   await waitText(host, '#rec-status', /Enregistrement terminé/, 30000);

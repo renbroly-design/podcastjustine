@@ -147,3 +147,61 @@ test('Relais ExpressTURN : adresses construites depuis le serveur', () => {
   assert.deepStrictEqual(staticTurnUrls('turn:relay1.expressturn.com'), ['turn:relay1.expressturn.com:3478?transport=udp', 'turn:relay1.expressturn.com:3478?transport=tcp']);
   assert.strictEqual(staticTurnUrls('pas un serveur'), null);
 });
+
+// Voix de synthèse (eSpeak, 22 050 Hz) rééchantillonnée à 48 kHz.
+function loadVoice(name) {
+  const buf = fs.readFileSync(path.join(__dirname, '..', 'fixtures', name));
+  let pos = 12; let rate = 22050; let data = null;
+  while (pos + 8 <= buf.length) {
+    const id = buf.toString('ascii', pos, pos + 4); const len = buf.readUInt32LE(pos + 4);
+    if (id === 'fmt ') rate = buf.readUInt32LE(pos + 12);
+    if (id === 'data') { data = buf.subarray(pos + 8, pos + 8 + len); break; }
+    pos += 8 + len + (len % 2);
+  }
+  const src = new Float32Array(data.length / 2);
+  for (let i = 0; i < src.length; i++) src[i] = data.readInt16LE(i * 2) / 32768;
+  const out = new Float32Array(Math.floor((src.length * 48000) / rate));
+  for (let i = 0; i < out.length; i++) {
+    const x = (i * rate) / 48000; const k = Math.floor(x); const f = x - k;
+    out[i] = (src[k] || 0) * (1 - f) + (src[k + 1] || 0) * f;
+  }
+  let peak = 0;
+  for (const v of out) peak = Math.max(peak, Math.abs(v));
+  for (let i = 0; i < out.length; i++) out[i] *= 0.5 / (peak || 1); // niveau d'une voix normale
+  return out;
+}
+
+test("Filtre : l'écho d'un participant dans le micro d'un autre est atténué, sa propre voix conservée", async () => {
+  const sr = 48000;
+  const N = sr * 16;
+  const anna = loadVoice('voix-a.wav'); // Anna parle de 0,5 s à ~7,8 s
+  const bob = loadVoice('voix-b.wav'); // Bob parle de 9 s à ~15 s
+  const A0 = sr * 0.5; const B0 = sr * 9;
+  const d = Math.round(0.15 * sr); // l'écho arrive 150 ms plus tard (réseau + pièce)
+  let seed = 11;
+  const noise = () => { seed = (seed * 16807) % 2147483647; return (seed / 2147483647 - 0.5) * 0.006; };
+  const a = new Float32Array(N); const b = new Float32Array(N);
+  for (let i = 0; i < N; i++) {
+    const va = i >= A0 && i - A0 < anna.length ? anna[i - A0] : 0;
+    const vb = i >= B0 && i - B0 < bob.length ? bob[i - B0] : 0;
+    const ea = i - d >= A0 && i - d - A0 < anna.length ? anna[i - d - A0] : 0;
+    const eb = i - d >= B0 && i - d - B0 < bob.length ? bob[i - d - B0] : 0;
+    a[i] = va + 0.12 * eb + noise(); // micro d'Anna : sa voix + écho de Bob (-18 dB)
+    b[i] = vb + 0.12 * ea + noise(); // micro de Bob : sa voix + écho d'Anna (-18 dB)
+  }
+  const s = new RecordingSession(tmp());
+  s.openAudio('a', 'Anna');
+  s.openAudio('b', 'Bob');
+  s.writeAudio('a', 0, a);
+  s.writeAudio('b', 0, b);
+  const raws = s.finish(N);
+  const outs = await denoiseFiles(raws);
+  const fb = readSamples(outs.find((p) => /_Bob_filtre/.test(p))).samples;
+  const rb = readSamples(raws.find((p) => /_Bob_brut/.test(p))).samples;
+  const energy = (x, from, to) => { let e = 0; for (let i = Math.round(from * sr); i < Math.round(to * sr); i++) e += x[i] * x[i]; return e; };
+  const echoDb = 10 * Math.log10(energy(fb, 1, 7.5) / energy(rb, 1, 7.5));
+  const ownDb = 10 * Math.log10(energy(fb, 9.2, 14.8) / energy(rb, 9.2, 14.8));
+  console.log(`    écho d'Anna sur la piste de Bob : ${echoDb.toFixed(1)} dB ; voix de Bob : ${ownDb.toFixed(1)} dB`);
+  assert.ok(echoDb < -12, `écho atténué de ${echoDb.toFixed(1)} dB seulement`);
+  assert.ok(ownDb > -3, `voix de Bob trop atténuée (${ownDb.toFixed(1)} dB)`);
+});

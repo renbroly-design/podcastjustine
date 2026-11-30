@@ -1,5 +1,5 @@
 // Page des invités du podcast « À contre clichés ».
-/* global PodcastMesh */
+/* global PodcastMesh, EchoDucker */
 (function () {
   'use strict';
 
@@ -39,13 +39,14 @@
     const ul = $('people');
     ul.textContent = '';
     const me = document.createElement('li');
-    me.textContent = ($('name').value.trim() || 'Vous') + ' (vous)';
+    const myTrack = localStream && localStream.getAudioTracks()[0];
+    me.textContent = ($('name').value.trim() || 'Vous') + ' (vous)' + (myTrack && !myTrack.enabled ? ' : micro coupé' : ' : micro activé');
     ul.appendChild(me);
     for (const p of people.values()) {
       const li = document.createElement('li');
       const role = p.role === 'host' ? ' (animatrice)' : '';
       const st = p.state === 'connected' ? 'connecté(e)' : p.state === 'stuck' ? 'connexion bloquée' : p.state === 'relay-attempt' ? 'essai par le relais' : p.state === 'failed' ? 'connexion difficile' : 'connexion en cours';
-      li.textContent = p.name + role + ' : ' + st;
+      li.textContent = p.name + role + ' : ' + st + (p.muted ? ', micro coupé' : '');
       ul.appendChild(li);
     }
   }
@@ -118,6 +119,7 @@
   // ---------- Son des autres participants (avec filtre anti-bruit à l'écoute) ----------
   let audioCtx = null;
   let denoiseReady = false;
+  let ducker = null;
   const denoiseNodes = new Map();
 
   function createAudioContext() {
@@ -154,9 +156,12 @@
       try {
         const src = audioCtx.createMediaStreamSource(stream);
         const node = new AudioWorkletNode(audioCtx, 'denoise', { outputChannelCount: [1] });
+        const duck = audioCtx.createGain();
         src.connect(node);
-        node.connect(audioCtx.destination);
-        denoiseNodes.set(peer.id, { src, node });
+        node.connect(duck);
+        duck.connect(audioCtx.destination);
+        if (ducker) ducker.add(peer.id, src, duck);
+        denoiseNodes.set(peer.id, { src, node, duck });
         el.muted = true; // l'élément reste lu (nécessaire au navigateur), le son passe par le filtre
       } catch (e) { el.muted = false; }
     }
@@ -169,7 +174,8 @@
   function stopAudio(id) {
     const dn = denoiseNodes.get(id);
     if (dn) {
-      try { dn.src.disconnect(); dn.node.disconnect(); } catch (e) { /* ignore */ }
+      if (ducker) ducker.remove(id);
+      try { dn.src.disconnect(); dn.node.disconnect(); dn.duck.disconnect(); } catch (e) { /* ignore */ }
       denoiseNodes.delete(id);
     }
     const el = audioEls.get(id);
@@ -225,6 +231,13 @@
     setState('Connexion en cours…', '');
 
     await denoiseLoading;
+    // Anti-écho à l'écoute : on compare la voix des autres à celle de votre propre micro.
+    if (audioCtx && denoiseReady) {
+      try {
+        ducker = new EchoDucker(audioCtx);
+        ducker.add('local', audioCtx.createMediaStreamSource(localStream), null);
+      } catch (e) { ducker = null; }
+    }
     mesh = new PodcastMesh({ baseUrl: location.origin, roomId, role: 'guest', name, localStream });
     mesh.addEventListener('status', (e) => {
       const { state } = e.detail;
@@ -271,6 +284,12 @@
       if (e.detail.track.kind === 'audio') playStream(e.detail.peer, e.detail.stream);
     });
     mesh.addEventListener('recording', (e) => setRecording(e.detail.active, true, e.detail.paused));
+    mesh.addEventListener('mic', (e) => {
+      const p = people.get(e.detail.id);
+      if (!p) return;
+      p.muted = e.detail.muted;
+      renderPeople();
+    });
     mesh.addEventListener('error', (e) => {
       const messages = {
         full: 'Le canal est complet : 4 participants au maximum.',
@@ -289,6 +308,7 @@
     if (localStream) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; }
     $('preview').srcObject = null;
     if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+    if (ducker) { ducker.stop(); ducker = null; }
     people.clear();
     setRecording(false, false, false);
   }
@@ -312,10 +332,12 @@
     if (!track) return;
     track.enabled = !track.enabled;
     const muted = !track.enabled;
+    if (mesh) mesh.setMic(muted);
     const btn = $('mute-btn');
     btn.setAttribute('aria-pressed', String(muted));
     btn.textContent = muted ? 'Réactiver le micro' : 'Couper le micro';
     announce(muted ? 'Micro coupé.' : 'Micro réactivé.');
+    renderPeople();
   }
 
   // ---------- Initialisation ----------

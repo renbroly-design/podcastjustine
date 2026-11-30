@@ -4,6 +4,12 @@
 import { Rnnoise } from '../../app/vendor/rnnoise.js';
 
 const FRAME = 480; // 10 ms à 48 kHz
+// Porte de voix : entre les phrases, le reste de bruit, l'écho et la réverbération sont atténués.
+const GATE_FLOOR = 0.15; // -16 dB
+const VAD_OPEN = 0.6;
+const VAD_CLOSED = 0.2;
+const HOLD_FRAMES = 20; // 200 ms de maintien
+const RELEASE = 0.9;
 let enginePromise = null;
 
 class DenoiseProcessor extends AudioWorkletProcessor {
@@ -17,6 +23,8 @@ class DenoiseProcessor extends AudioWorkletProcessor {
     this.frame = new Float32Array(FRAME);
     this.state = null;
     this.primed = false;
+    this.gain = 1;
+    this.hold = 0;
     if (!enginePromise) enginePromise = Rnnoise.load();
     enginePromise.then((r) => {
       if (r.frameSize !== FRAME) throw new Error('taille de trame inattendue');
@@ -49,8 +57,13 @@ class DenoiseProcessor extends AudioWorkletProcessor {
       this.inBuf[this.inLen++] = v;
       if (this.inLen === FRAME) {
         for (let k = 0; k < FRAME; k++) this.frame[k] = this.inBuf[k] * 32768;
-        this.state.processFrame(this.frame);
-        for (let k = 0; k < FRAME; k++) this.push(this.frame[k] / 32768);
+        const vad = this.state.processFrame(this.frame);
+        const target = vad >= VAD_OPEN ? 1 : vad <= VAD_CLOSED ? GATE_FLOOR : GATE_FLOOR + ((vad - VAD_CLOSED) / (VAD_OPEN - VAD_CLOSED)) * (1 - GATE_FLOOR);
+        const prev = this.gain;
+        if (target >= this.gain) { this.gain = target; this.hold = HOLD_FRAMES; }
+        else if (this.hold > 0) this.hold--;
+        else this.gain = Math.max(target, this.gain * RELEASE);
+        for (let k = 0; k < FRAME; k++) this.push((this.frame[k] / 32768) * (prev + ((this.gain - prev) * k) / FRAME));
         this.inLen = 0;
       }
     }
