@@ -37,6 +37,16 @@
     <button type="button" id="sound-btn" hidden>Activer le son</button>
     <button type="button" id="diag-btn" class="secondary">Copier le diagnostic de connexion</button>
     <p class="help" id="shortcuts"></p>
+    <h3 id="chat-title">Messages</h3>
+    <p id="chat-empty" class="help">Aucun message. En cas de problème, écrivez ici à l'animatrice.</p>
+    <ol id="chat-list" class="chat" aria-labelledby="chat-title"></ol>
+    <label for="chat-input">Votre message</label>
+    <textarea id="chat-input" rows="3" maxlength="5000" aria-describedby="chat-help"></textarea>
+    <p id="chat-help" class="help">Entrée pour envoyer, Maj + Entrée pour aller à la ligne.</p>
+    <div class="controls">
+      <button type="button" id="chat-send">Envoyer</button>
+      <button type="button" id="chat-diag" class="secondary">Envoyer mon diagnostic de connexion</button>
+    </div>
     <h3>Participants</h3>
     <ul id="people"></ul>
     <figure id="mosaic-wrap" hidden>

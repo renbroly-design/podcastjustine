@@ -192,6 +192,23 @@ try {
   await marc.waitForFunction(() => document.querySelector('#mute-btn').getAttribute('aria-pressed') === 'true', { timeout: 10000, polling: 200 });
   await waitText(host, '#people', /Marc : connecté\(e\), micro coupé/);
   check(true, "L'animatrice coupe le micro de Marc à distance");
+  // ---- Messages ----
+  await marc.$eval('#chat-input', (el) => { el.value = "Bonjour, je n'entends rien"; });
+  await press(marc, '#chat-send');
+  await waitText(host, '#chat-list', /Marc, \d\d h \d\d :\s*Bonjour, je n'entends rien/);
+  check(await host.$eval('#announcer', (el) => /Message de Marc/.test(el.textContent)), "Message de l'invité reçu et annoncé dans l'app");
+  await press(host, '#chat-diag');
+  await waitText(marc, '#chat-list', /Diagnostic de connexion :[\s\S]*Rôle : host/);
+  check(true, "Diagnostic de l'animatrice envoyé dans les messages");
+  const late = await browser.newPage();
+  late.on('dialog', (d) => d.accept());
+  await late.goto(link);
+  await late.$eval('#name', (el) => { el.value = ''; });
+  await late.type('#name', 'Zoé');
+  await press(late, '#join-btn');
+  await waitText(late, '#chat-list', /Bonjour, je n'entends rien/);
+  check(true, 'Un invité arrivé après voit les messages précédents');
+  await press(late, '#leave-btn');
 
   await press(host, '#rec-btn');
   const recWall = (Date.now() - recStartWall) / 1000;

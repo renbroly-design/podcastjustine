@@ -126,6 +126,21 @@
           </div>
         </section>
 
+        <section aria-labelledby="chat-title" class="card">
+          <h2 id="chat-title">Messages</h2>
+          <p id="chat-empty" class="help">Aucun message. Le fil est partagé avec tous les invités.</p>
+          <ol id="chat-list" class="chat" aria-label="Messages"></ol>
+          <div class="field">
+            <label for="chat-input">Votre message</label>
+            <textarea id="chat-input" rows="3" maxlength="5000" aria-describedby="chat-help"></textarea>
+            <p id="chat-help" class="help">Entrée pour envoyer, Maj + Entrée pour aller à la ligne.</p>
+          </div>
+          <div class="actions">
+            <button type="button" id="chat-send" class="primary">Envoyer</button>
+            <button type="button" id="chat-diag">Envoyer mon diagnostic de connexion</button>
+          </div>
+        </section>
+
         <section aria-labelledby="sound-title" class="card">
           <h2 id="sound-title">Son et image</h2>
           <div class="field">
@@ -195,6 +210,7 @@
 <script src="../../shared/sdp.js"></script>
 <script src="../../shared/mesh.js"></script>
 <script src="../../shared/ducker.js"></script>
+<script src="../../shared/chat-ui.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

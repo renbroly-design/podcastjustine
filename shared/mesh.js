@@ -123,6 +123,7 @@ class PodcastMesh extends EventTarget {
         clearInterval(this.pingTimer);
         this.pingTimer = setInterval(() => this.send({ type: 'ping' }), 25000);
         this.emit('status', { state: 'connected', peers: msg.peers, recording: !!msg.recording, paused: !!msg.paused });
+        this.emit('chat-history', { messages: Array.isArray(msg.chat) ? msg.chat : [] });
         for (const p of msg.peers) this.addPeer(p, true);
         break;
       }
@@ -142,6 +143,9 @@ class PodcastMesh extends EventTarget {
         this.emit('mic', { id: msg.id, muted: !!msg.muted, peer: entry ? entry.info : null });
         break;
       }
+      case 'chat':
+        if (msg.message) this.emit('chat', { message: msg.message, mine: msg.message.id === this.id });
+        break;
       case 'host-mic':
         this.emit('host-mic', { muted: !!msg.muted });
         break;
@@ -418,6 +422,13 @@ class PodcastMesh extends EventTarget {
   setMic(muted) {
     this.muted = !!muted;
     this.send({ type: 'mic', muted: this.muted });
+  }
+
+  sendChat(text) {
+    const t = String(text || '').trim();
+    if (!t || !this.ws || this.ws.readyState !== 1) return false;
+    this.send({ type: 'chat', text: t.slice(0, 5000) });
+    return true;
   }
 
   // Animatrice : coupe le micro d'un invité, ou lui demande de le réactiver.

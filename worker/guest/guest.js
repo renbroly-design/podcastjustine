@@ -1,5 +1,5 @@
 // Page des invités du podcast « À contre clichés ».
-/* global PodcastMesh, EchoDucker */
+/* global PodcastMesh, EchoDucker, ChatUI */
 (function () {
   'use strict';
 
@@ -308,6 +308,11 @@
       if (e.detail.track.kind === 'video' && e.detail.peer.role === 'host') showMosaic(e.detail.track);
     });
     mesh.addEventListener('recording', (e) => setRecording(e.detail.active, true, e.detail.paused));
+    mesh.addEventListener('chat-history', (e) => {
+      chat.clear();
+      for (const m of e.detail.messages) chat.add(m, { mine: m.id === mesh.id, quiet: true });
+    });
+    mesh.addEventListener('chat', (e) => chat.add(e.detail.message, { mine: e.detail.mine }));
     mesh.addEventListener('host-mic', (e) => {
       const track = localStream && localStream.getAudioTracks()[0];
       if (!track) return;
@@ -383,6 +388,10 @@
 
   $('join-form').addEventListener('submit', join);
   $('mute-btn').addEventListener('click', toggleMute);
+  const chat = new ChatUI({
+    list: $('chat-list'), input: $('chat-input'), sendBtn: $('chat-send'), diagBtn: $('chat-diag'), empty: $('chat-empty'),
+    announce, getMesh: () => mesh, getDiagnostic: () => (mesh ? mesh.diagnostics() : Promise.resolve('Pas connecté.')),
+  });
   const applyMosaicSize = () => {
     $('mosaic-wrap').dataset.size = $('mosaic-size').value;
     try { localStorage.setItem('acc-mosaic-size', $('mosaic-size').value); } catch (e) { /* ignore */ }
