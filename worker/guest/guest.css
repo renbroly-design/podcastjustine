@@ -72,7 +72,8 @@ button[aria-pressed="true"] { background: transparent; color: var(--accent); }
 .recording.paused::before { content: "❚❚ "; }
 #people { padding-left: 1.25rem; }
 figure { margin: 1.5rem 0 0; }
-video { width: 100%; max-width: 40rem; border-radius: .5rem; background: #000; transform: scaleX(-1); }
+video { width: 100%; max-width: 40rem; border-radius: .5rem; background: #000; }
+#preview { transform: scaleX(-1); }
 figcaption { color: var(--muted); font-size: 1rem; }
 .visually-hidden {
   position: absolute !important;

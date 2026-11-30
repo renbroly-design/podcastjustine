@@ -364,6 +364,7 @@
     for (const p of guests()) if (p.videoRec && p.videoRec !== 'starting') list.push(p.videoRec);
     if (rec.hostVideo && rec.hostVideo !== 'starting') list.push(rec.hostVideo);
     if (rec.mosaic && rec.mosaic.handle) list.push(rec.mosaic.handle);
+    if (rec.mosaic && rec.mosaic.speakerHandle) list.push(rec.mosaic.speakerHandle);
     return list;
   }
 
@@ -398,62 +399,132 @@
     else await stopFileRecorder(handle);
   }
 
-  // Mosaïque 1280×720 de TOUS les participants (animatrice comprise), avec le son de tout le monde.
-  function mosaicLayout(n) {
-    const W = 1280; const H = 720;
+  // ---------- Mosaïque et plan de l'orateur ----------
+  // Participants présents : l'animatrice d'abord, puis les invités dans leur ordre d'arrivée.
+  function tiles() {
+    const list = [{ id: 'local', name: config.hostName, video: camVideoEl && camVideoEl.videoWidth > 0 ? camVideoEl : null }];
+    for (const p of guests().sort((a, b) => a.order - b.order)) {
+      list.push({ id: p.info.id, name: p.info.name, video: p.videoEl && p.videoEl.videoWidth > 0 ? p.videoEl : null });
+    }
+    return list.slice(0, 4);
+  }
+
+  // Emplacements uniquement pour les participants présents (pas de case vide).
+  function mosaicLayout(n, W, H) {
     if (n <= 1) return [[0, 0, W, H]];
     if (n === 2) return [[0, H / 4, W / 2, H / 2], [W / 2, H / 4, W / 2, H / 2]];
+    if (n === 3) return [[0, 0, W / 2, H / 2], [W / 2, 0, W / 2, H / 2], [W / 4, H / 2, W / 2, H / 2]];
     return [[0, 0, W / 2, H / 2], [W / 2, 0, W / 2, H / 2], [0, H / 2, W / 2, H / 2], [W / 2, H / 2, W / 2, H / 2]];
   }
 
-  function drawMosaic(c2d) {
-    c2d.fillStyle = '#000';
-    c2d.fillRect(0, 0, 1280, 720);
-    // L'animatrice d'abord, puis les invités dans leur ordre d'arrivée.
-    const tiles = [{ name: config.hostName, video: camVideoEl && camVideoEl.videoWidth > 0 ? camVideoEl : null }];
-    for (const p of guests().sort((a, b) => a.order - b.order)) {
-      tiles.push({ name: p.info.name, video: p.videoEl && p.videoEl.videoWidth > 0 ? p.videoEl : null });
+  function drawTile(c2d, t, x, y, w, h, big) {
+    if (t.video) {
+      const vw = t.video.videoWidth; const vh = t.video.videoHeight;
+      const scale = Math.min(w / vw, h / vh);
+      const dw = vw * scale; const dh = vh * scale;
+      c2d.drawImage(t.video, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+    } else {
+      // Participant sans caméra : une vignette avec son prénom.
+      const m = Math.max(2, w / 160);
+      c2d.fillStyle = '#211f1d';
+      c2d.fillRect(x + m, y + m, w - 2 * m, h - 2 * m);
+      c2d.fillStyle = '#ffb59b';
+      c2d.font = `bold ${Math.round((big ? 0.09 : 0.075) * Math.min(w * 1.6, h * 2.8))}px system-ui, sans-serif`;
+      c2d.textAlign = 'center';
+      c2d.textBaseline = 'middle';
+      c2d.fillText(t.name, x + w / 2, y + h / 2);
     }
-    const cells = mosaicLayout(Math.min(tiles.length, 4));
-    tiles.slice(0, 4).forEach((t, i) => {
-      const [x, y, w, h] = cells[i];
-      if (t.video) {
-        const vw = t.video.videoWidth; const vh = t.video.videoHeight;
-        const scale = Math.min(w / vw, h / vh);
-        const dw = vw * scale; const dh = vh * scale;
-        c2d.drawImage(t.video, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
-      } else {
-        // Participant sans caméra : une vignette avec son prénom.
-        c2d.fillStyle = '#211f1d';
-        c2d.fillRect(x + 4, y + 4, w - 8, h - 8);
-        c2d.fillStyle = '#ffb59b';
-        c2d.font = `bold ${tiles.length === 1 ? 64 : 40}px system-ui, sans-serif`;
-        c2d.textAlign = 'center';
-        c2d.textBaseline = 'middle';
-        c2d.fillText(t.name, x + w / 2, y + h / 2);
-      }
-    });
   }
 
-  async function startMosaic() {
+  function drawMosaic(c2d, W = 1280, H = 720) {
+    c2d.fillStyle = '#000';
+    c2d.fillRect(0, 0, W, H);
+    const list = tiles();
+    const cells = mosaicLayout(list.length, W, H);
+    list.forEach((t, i) => { const [x, y, w, h] = cells[i]; drawTile(c2d, t, x, y, w, h, list.length === 1); });
+  }
+
+  // Plan de l'orateur : la personne qui parle en plein cadre.
+  const speaker = { id: 'local', since: 0, candidate: null, candSince: 0 };
+
+  function updateSpeaker() {
+    if (!ducker) return;
+    const now = Date.now();
+    let best = null;
+    let bestScore = -Infinity;
+    for (const [id, src] of ducker.sources) {
+      if (src.echo) continue; // simple écho de quelqu'un d'autre : pas une prise de parole
+      if (id !== 'local' && !participants.has(id)) continue;
+      const recent = src.history.slice(-10); // 200 ms
+      if (!recent.length) continue;
+      const avg = recent.reduce((a, b) => a + b, 0) / recent.length;
+      if (avg < -15) continue; // ne parle pas
+      if (avg > bestScore) { bestScore = avg; best = id; }
+    }
+    if (speaker.id !== 'local' && !participants.has(speaker.id)) { speaker.id = 'local'; speaker.since = now; }
+    if (!best || best === speaker.id) { speaker.candidate = null; return; }
+    if (speaker.candidate !== best) { speaker.candidate = best; speaker.candSince = now; return; }
+    // On change de plan si la personne parle depuis 0,5 s, et pas plus d'une fois toutes les 1,5 s.
+    if (now - speaker.candSince >= 500 && now - speaker.since >= 1500) {
+      speaker.id = best;
+      speaker.since = now;
+      speaker.candidate = null;
+    }
+  }
+
+  function drawSpeaker(c2d, W = 1280, H = 720) {
+    c2d.fillStyle = '#000';
+    c2d.fillRect(0, 0, W, H);
+    const list = tiles();
+    const t = list.find((x) => x.id === speaker.id) || list[0];
+    drawTile(c2d, t, 0, 0, W, H, true);
+  }
+
+  function canvasRecorder(draw, fps) {
     const canvas = document.createElement('canvas');
     canvas.width = 1280;
     canvas.height = 720;
     const c2d = canvas.getContext('2d');
-    drawMosaic(c2d);
-    const timer = setInterval(() => drawMosaic(c2d), 1000 / 30);
-    const stream = canvas.captureStream(30);
-    for (const t of mixDest.stream.getAudioTracks()) stream.addTrack(t);
-    const handle = await startFileRecorder(stream, 'mosaique', '', 6000000);
-    rec.mosaic = { timer, handle, canvas };
+    draw(c2d);
+    const timer = setInterval(() => draw(c2d), 1000 / fps);
+    const stream = canvas.captureStream(fps);
+    for (const t of mixDest.stream.getAudioTracks()) stream.addTrack(t.clone());
+    return { canvas, timer, stream };
+  }
+
+  async function startMosaic() {
+    const mos = canvasRecorder((c) => drawMosaic(c), 30);
+    const spk = canvasRecorder((c) => drawSpeaker(c), 30);
+    const [mHandle, sHandle] = await Promise.all([
+      startFileRecorder(mos.stream, 'mosaique', '', 6000000),
+      startFileRecorder(spk.stream, 'orateur', '', 6000000),
+    ]);
+    rec.mosaic = { timer: mos.timer, handle: mHandle, canvas: mos.canvas, speakerTimer: spk.timer, speakerHandle: sHandle };
   }
 
   async function stopMosaic() {
     if (!rec.mosaic) return;
     const m = rec.mosaic;
     rec.mosaic = null;
-    await stopFileRecorder(m.handle);
+    await Promise.all([stopFileRecorder(m.handle), stopFileRecorder(m.speakerHandle)]);
     clearInterval(m.timer);
+    clearInterval(m.speakerTimer);
+  }
+
+  // Mosaïque renvoyée aux invités pendant la séance (640×360, 15 images/s, qualité réduite).
+  let returnMosaic = null;
+  function startReturnMosaic() {
+    if (returnMosaic) return returnMosaic.track;
+    const canvas = document.createElement('canvas');
+    canvas.width = 640;
+    canvas.height = 360;
+    const c2d = canvas.getContext('2d');
+    drawMosaic(c2d, 640, 360);
+    const timer = setInterval(() => { drawMosaic(c2d, 640, 360); updateSpeaker(); }, 1000 / 15);
+    const track = canvas.captureStream(15).getVideoTracks()[0];
+    try { track.contentHint = 'motion'; } catch (e) { /* ignore */ }
+    returnMosaic = { canvas, timer, track };
+    return track;
   }
 
   // ======================= Caméra de l'animatrice =======================
@@ -631,6 +702,7 @@
       name: config.hostName,
       key: creds.hostKey,
       localStream,
+      outVideo: startReturnMosaic(),
     });
     mesh.addEventListener('status', (e) => {
       const { state } = e.detail;
