@@ -367,6 +367,11 @@ class PodcastMesh extends EventTarget {
     const lines = [];
     const servers = this.iceServers.map((s) => (Array.isArray(s.urls) ? s.urls : [s.urls]).map((u) => u.split(':')[0]).join('+'));
     lines.push(`Rôle : ${this.role} ; service : ${this.ws && this.ws.readyState === 1 ? 'connecté' : 'non connecté'} ; serveurs ICE : ${servers.join(', ')} ; relais disponible : ${this.hasRelay ? 'oui' : 'non'}`);
+    const lt = (kind) => {
+      const t = this.localStream && this.localStream.getTracks().find((x) => x.kind === kind);
+      return t ? `${t.readyState}${t.enabled ? '' : ' (coupé)'}${t.muted ? ' (sans signal)' : ''}` : 'absent';
+    };
+    lines.push(`Micro : ${lt('audio')} ; caméra : ${lt('video')}`);
     if (!this.peers.size) lines.push('Aucun autre participant.');
     for (const e of this.peers.values()) {
       const pc = e.pc;
@@ -383,7 +388,24 @@ class PodcastMesh extends EventTarget {
         });
       } catch (err) { pair = 'stats indisponibles'; }
       const fmt = (o) => Object.entries(o).map(([k, v]) => `${k}:${v}`).join(' ') || 'aucun';
-      lines.push(`- ${e.info.name} (${e.info.role}) : connexion ${pc.connectionState}, ICE ${pc.iceConnectionState}, collecte ${pc.iceGatheringState}, signalisation ${pc.signalingState}, relais tenté : ${e.escalated ? 'oui' : 'non'} ; candidats locaux ${fmt(e.localTypes)} ; distants ${fmt(e.remoteTypes)} ; chemin ${pair}`);
+      const media = [];
+      for (const tr of e.pc.getTransceivers()) {
+        const k = tr.receiver.track && tr.receiver.track.kind;
+        media.push(`${k} ${tr.currentDirection || tr.direction}${tr.sender.track ? ' envoi:' + tr.sender.track.readyState : ''}`);
+      }
+      let bytes = '';
+      try {
+        const st = await pc.getStats();
+        let inA = 0; let inV = 0; let outA = 0; let outV = 0;
+        st.forEach((r) => {
+          if (r.type === 'inbound-rtp') { if (r.kind === 'audio') inA += r.bytesReceived || 0; else inV += r.bytesReceived || 0; }
+          if (r.type === 'outbound-rtp') { if (r.kind === 'audio') outA += r.bytesSent || 0; else outV += r.bytesSent || 0; }
+        });
+        const ko = (b) => Math.round(b / 1024) + ' Ko';
+        bytes = ` ; reçu son ${ko(inA)}, vidéo ${ko(inV)} ; envoyé son ${ko(outA)}, vidéo ${ko(outV)}`;
+      } catch (err) { /* ignore */ }
+      lines.push(`- ${e.info.name} (${e.info.role}) : médias [${media.join(', ')}]${bytes}`);
+      lines.push(`  ${e.info.name} : connexion ${pc.connectionState}, ICE ${pc.iceConnectionState}, collecte ${pc.iceGatheringState}, signalisation ${pc.signalingState}, relais tenté : ${e.escalated ? 'oui' : 'non'} ; candidats locaux ${fmt(e.localTypes)} ; distants ${fmt(e.remoteTypes)} ; chemin ${pair}`);
     }
     lines.push('Navigateur : ' + navigator.userAgent);
     return lines.join('\n');

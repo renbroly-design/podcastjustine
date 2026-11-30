@@ -63,7 +63,7 @@ button.secondary { background: transparent; color: inherit; border-color: var(--
 button.danger { background: transparent; color: var(--danger); border-color: var(--danger); }
 button[aria-pressed="true"] { background: transparent; color: var(--accent); }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
-.controls { display: flex; flex-wrap: wrap; gap: .75rem; margin: 1rem 0; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin: 1rem 0; }
 .state { font-size: 1.25rem; font-weight: 700; }
 .state.ok { color: var(--ok); }
 .state.warn { color: var(--danger); }
@@ -74,6 +74,14 @@ button[aria-pressed="true"] { background: transparent; color: var(--accent); }
 figure { margin: 1.5rem 0 0; }
 video { width: 100%; max-width: 40rem; border-radius: .5rem; background: #000; }
 #preview { transform: scaleX(-1); }
+#mosaic-wrap[data-size="small"] video { max-width: 20rem; }
+#mosaic-wrap[data-size="medium"] video { max-width: 40rem; }
+#mosaic-wrap[data-size="large"] video { max-width: none; }
+#mosaic-wrap[data-size="large"] { margin-left: calc(50% - 50vw + 1rem); margin-right: calc(50% - 50vw + 1rem); }
+#mosaic:fullscreen { max-width: none; width: 100%; height: 100%; border-radius: 0; object-fit: contain; }
+label.inline { display: inline; margin: 0 .25rem 0 0; align-self: center; }
+select { font: inherit; padding: .5rem; border: 2px solid var(--border); border-radius: .5rem; background: transparent; color: inherit; }
+select option { color: #1c1b1a; background: #fff; }
 figcaption { color: var(--muted); font-size: 1rem; }
 .visually-hidden {
   position: absolute !important;
