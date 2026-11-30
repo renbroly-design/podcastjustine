@@ -252,7 +252,10 @@
       filtered.connect(mixDest);
     }
     if (ducker) ducker.add(id, source, duck);
-    const cap = { track, el, source, node, sink, dn, duck, id, key: null, pending: [] };
+    // Son filtré (anti-bruit, porte de voix, anti-écho) pour les fichiers vidéo.
+    const filteredDest = ctx.createMediaStreamDestination();
+    (duck || filtered).connect(filteredDest);
+    const cap = { track, el, source, node, sink, dn, duck, id, filteredDest, key: null, pending: [] };
     node.port.onmessage = (e) => {
       if (!rec.active) return;
       if (cap.key) sendAudio(cap.key, e.data.frame, e.data.data);
@@ -271,6 +274,7 @@
       try { cap.sink.disconnect(); } catch (e) { /* ignore */ }
       if (cap.dn) { try { cap.dn.disconnect(); } catch (e) { /* ignore */ } }
       if (cap.duck) { try { cap.duck.disconnect(); } catch (e) { /* ignore */ } }
+      try { cap.filteredDest.disconnect(); } catch (e) { /* ignore */ }
     }, 200);
     cap.el.srcObject = null;
     cap.el.remove();
@@ -379,7 +383,9 @@
   async function startGuestVideo(p) {
     if (!rec.active || p.videoRec || !p.videoTrack || p.videoTrack.readyState !== 'live') return;
     const tracks = [p.videoTrack];
-    if (p.audioTrack && p.audioTrack.readyState === 'live') tracks.push(p.audioTrack);
+    const fa = p.cap && p.cap.filteredDest.stream.getAudioTracks()[0];
+    if (fa) tracks.push(fa);
+    else if (p.audioTrack && p.audioTrack.readyState === 'live') tracks.push(p.audioTrack);
     p.videoRec = 'starting';
     const handle = await startFileRecorder(new MediaStream(tracks), 'video', p.trackName || p.info.name, 6000000);
     if (p.videoRec === 'starting') p.videoRec = handle;
@@ -391,7 +397,7 @@
     const vt = camStream && camStream.getVideoTracks()[0];
     if (!rec.active || rec.hostVideo || !vt || vt.readyState !== 'live') return;
     const tracks = [vt];
-    const at = localStream && localStream.getAudioTracks()[0];
+    const at = (local && local.filteredDest.stream.getAudioTracks()[0]) || (localStream && localStream.getAudioTracks()[0]);
     if (at) tracks.push(at);
     rec.hostVideo = 'starting';
     const handle = await startFileRecorder(new MediaStream(tracks), 'video', config.hostName, 6000000);
