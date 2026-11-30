@@ -49,7 +49,7 @@ async function getOrCreateSubdomain(accountId, token) {
   return res.subdomain || wanted;
 }
 
-async function uploadScript({ accountId, apiToken, turnKeyId, turnApiToken, turnUrl, staticTurn, hostKey, code, withMigration }) {
+async function uploadScript({ accountId, apiToken, turnKeyId, turnApiToken, staticTurn, hostKey, code, withMigration }) {
   const metadata = {
     main_module: 'worker.js',
     compatibility_date: '2025-09-01',
@@ -64,7 +64,6 @@ async function uploadScript({ accountId, apiToken, turnKeyId, turnApiToken, turn
       { type: 'secret_text', name: 'TURN_KEY_API_TOKEN', text: turnApiToken },
     );
   }
-  if (turnUrl) metadata.bindings.push({ type: 'secret_text', name: 'TURN_CREDENTIALS_URL', text: turnUrl });
   if (staticTurn) {
     metadata.bindings.push(
       { type: 'secret_text', name: 'TURN_STATIC_URLS', text: staticTurn.urls.join(',') },
@@ -98,10 +97,6 @@ async function waitForHealth(url, version, timeoutMs = 90000) {
  * Installe (ou met à jour) le service. `onStep` reçoit des messages en français.
  * Renvoie { workerUrl, hostKey, ready }.
  */
-function validTurnUrl(u) {
-  return /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+\/api\/v1\/turn\/credentials\?apiKey=[^\s]+$/i.test(u);
-}
-
 // Serveur TURN à identifiants fixes (ExpressTURN, par exemple « free.expressturn.com:3478 »).
 function staticTurnUrls(server) {
   const cleaned = String(server || '').trim().replace(/^turns?:/i, '').replace(/^\/\//, '').replace(/[/?].*$/, '');
@@ -112,7 +107,7 @@ function staticTurnUrls(server) {
   return [`turn:${host}:${port}?transport=udp`, `turn:${host}:${port}?transport=tcp`];
 }
 
-async function deploy({ accountId, apiToken, turnKeyId, turnApiToken, turnUrl, staticServer, staticUser, staticPass, hostKey }, bundle, onStep = () => {}) {
+async function deploy({ accountId, apiToken, turnKeyId, turnApiToken, staticServer, staticUser, staticPass, hostKey }, bundle, onStep = () => {}) {
   staticServer = String(staticServer || '').trim();
   staticUser = String(staticUser || '').trim();
   staticPass = String(staticPass || '').trim();
@@ -124,10 +119,6 @@ async function deploy({ accountId, apiToken, turnKeyId, turnApiToken, turnUrl, s
     const urls = staticTurnUrls(staticServer);
     if (!urls) throw new CloudflareError("Le serveur ExpressTURN doit ressembler à free.expressturn.com:3478 (copiez-le depuis le tableau de bord ExpressTURN).");
     staticTurn = { urls, username: staticUser, password: staticPass };
-  }
-  turnUrl = String(turnUrl || '').trim();
-  if (turnUrl && !validTurnUrl(turnUrl)) {
-    throw new CloudflareError("L'adresse du relais Metered doit ressembler à https://votre-app.metered.live/api/v1/turn/credentials?apiKey=… (copiez-la en entier depuis le tableau de bord Metered).");
   }
   accountId = String(accountId || '').trim();
   apiToken = String(apiToken || '').trim();
@@ -152,7 +143,7 @@ async function deploy({ accountId, apiToken, turnKeyId, turnApiToken, turnUrl, s
   }
 
   onStep('Installation du service de mise en relation…');
-  const args = { accountId, apiToken, turnKeyId, turnApiToken, turnUrl, staticTurn, hostKey, code: bundle.code };
+  const args = { accountId, apiToken, turnKeyId, turnApiToken, staticTurn, hostKey, code: bundle.code };
   try {
     await uploadScript({ ...args, withMigration: true });
   } catch (e) {
@@ -195,4 +186,4 @@ async function remoteVersion(workerUrl) {
   }
 }
 
-module.exports = { deploy, remoteVersion, validTurnUrl, staticTurnUrls, CloudflareError, SCRIPT_NAME };
+module.exports = { deploy, remoteVersion, staticTurnUrls, CloudflareError, SCRIPT_NAME };
