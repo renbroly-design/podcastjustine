@@ -7,3 +7,4 @@ app/generated/
 test/e2e/out/
 *.log
 .DS_Store
+app/vendor/

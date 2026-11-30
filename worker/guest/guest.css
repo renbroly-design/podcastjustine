@@ -69,6 +69,7 @@ button[aria-pressed="true"] { background: transparent; color: var(--accent); }
 .state.warn { color: var(--danger); }
 .recording { font-weight: 700; color: var(--danger); }
 .recording::before { content: "● "; }
+.recording.paused::before { content: "❚❚ "; }
 #people { padding-left: 1.25rem; }
 figure { margin: 1.5rem 0 0; }
 video { width: 100%; max-width: 20rem; border-radius: .5rem; background: #000; transform: scaleX(-1); }

@@ -2,14 +2,14 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob: mediastream:; connect-src 'self' https: wss: http://localhost:* ws://localhost:*; worker-src 'self' blob:">
-<title>À contre cliché Studio</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; media-src 'self' blob: mediastream:; connect-src 'self' https: wss: http://localhost:* ws://localhost:*; worker-src 'self' blob:">
+<title>À contre clichés Studio</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div id="app">
   <header class="top">
-    <h1>À contre cliché Studio</h1>
+    <h1>À contre clichés Studio</h1>
     <p id="service-state" class="pill">Démarrage…</p>
   </header>
   <div id="update-banner" class="banner" hidden>
@@ -109,6 +109,7 @@
           <h2 id="rec-title">Enregistrement</h2>
           <div class="actions">
             <button type="button" id="rec-btn" class="record">Démarrer l'enregistrement</button>
+            <button type="button" id="pause-btn" aria-pressed="false" disabled>Mettre en pause l'enregistrement</button>
             <button type="button" id="open-folder">Ouvrir le dossier des enregistrements</button>
           </div>
           <p id="timer" class="timer">Durée : 00:00:00</p>
@@ -136,7 +137,7 @@
         </section>
 
         <section aria-labelledby="sound-title" class="card">
-          <h2 id="sound-title">Son</h2>
+          <h2 id="sound-title">Son et image</h2>
           <div class="field">
             <label for="volume">Volume de sortie</label>
             <input id="volume" type="range" min="0" max="100" step="5" value="80" aria-valuetext="80 %">
@@ -153,7 +154,11 @@
             <label for="out-select">Sortie audio (casque ou haut-parleurs)</label>
             <select id="out-select"></select>
           </div>
-          <p class="help">Un casque évite que le son des invités soit capté par votre micro.</p>
+          <p class="help">Un casque évite que le son des invités soit capté par votre micro. Le son que vous entendez passe par un filtre anti-bruit ; les pistes enregistrées restent brutes, avec une version filtrée créée à la fin.</p>
+          <div class="field">
+            <label for="cam-select">Ma caméra (pour la mosaïque vidéo)</label>
+            <select id="cam-select"></select>
+          </div>
         </section>
 
         <section aria-labelledby="settings-title" class="card">

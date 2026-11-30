@@ -1,7 +1,7 @@
 // Noms des dossiers et des fichiers d'enregistrement.
 'use strict';
 
-const PODCAST = 'AContreCliche';
+const PODCAST = 'AContreCliches';
 
 const pad = (n) => String(n).padStart(2, '0');
 

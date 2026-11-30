@@ -127,8 +127,9 @@ try {
   check(true, 'Invité 1 : « Connexion active » affiché');
   await waitText(host, '#people', /Marc : connecté/);
   check(true, "L'app voit Marc connecté");
-  await host.waitForFunction(() => document.querySelectorAll('#videos video').length === 1 && document.querySelector('#videos video').videoWidth > 0, { timeout: 40000, polling: 300 });
+  await host.waitForFunction(() => [...document.querySelectorAll('#videos figure:not(#host-figure) video')].some((v) => v.videoWidth > 0), { timeout: 40000, polling: 300 });
   check(true, 'La vidéo de Marc arrive dans l\'app');
+  check(await host.$eval('#host-figure video', (v) => v.videoWidth > 0), "La caméra de l'animatrice est affichée");
   check(await host.$eval('#diag-btn', (el) => el.textContent.includes('diagnostic')) && await marc.$eval('#diag-btn', (el) => !!el), 'Bouton « Copier le diagnostic » présent (app et invité)');
   await press(host, '#diag-btn');
   await host.waitForFunction(() => window.__rec.copied, { timeout: 5000, polling: 200 });
@@ -158,6 +159,18 @@ try {
   check(true, 'Léa entend l\'animatrice et Marc (2 sources audio)');
   await sleep(4000);
 
+  // ---- Pause puis reprise ----
+  await press(host, '#pause-btn');
+  await waitText(marc, '#recording-state', /en pause/);
+  check(await host.$eval('#pause-btn', (el) => /Reprendre/.test(el.textContent) && el.getAttribute('aria-pressed') === 'true'), "Pause : bouton « Reprendre » et invités prévenus");
+  const pausedAt = await host.$eval('#timer', (el) => el.textContent);
+  await sleep(3000);
+  check(await host.$eval('#timer', (el) => el.textContent) === pausedAt, 'Pause : la durée ne progresse plus (' + pausedAt + ')');
+  await press(host, '#pause-btn');
+  await waitText(marc, '#recording-state', /en cours/);
+  check(true, 'Reprise : les invités sont prévenus');
+  await sleep(1500);
+
   // Marc coupe son micro avec le raccourci clavier
   await marc.bringToFront();
   await marc.keyboard.down('Alt'); await marc.keyboard.down('Shift'); await marc.keyboard.press('KeyM');
@@ -171,7 +184,42 @@ try {
   console.log('  Pistes :', JSON.stringify(st.audio));
   console.log('  Fichiers :', JSON.stringify(st.files));
   console.log('  Durée totale (échantillons) :', st.stopped);
-  check(st.stopped > 6.5 * sr && st.stopped < 12 * sr, 'Durée totale cohérente');
+  check(st.stopped > 7 * sr && st.stopped < 11.5 * sr, 'Durée totale cohérente, pause de 3 s retirée (' + (st.stopped / sr).toFixed(1) + ' s)');
+  for (const [k, a] of Object.entries(st.audio)) check(a.end <= st.stopped + 4096 * 2, `Piste ${k} sans le passage en pause (fin ${(a.end / sr).toFixed(1)} s)`);
+  check(await host.evaluate(() => window.__denoise) === 'ready', "Filtre anti-bruit d'écoute actif dans l'app");
+  const dn = await host.evaluate(async () => {
+    // 1) Le moteur se charge bien dans l'AudioWorklet (contexte en temps réel).
+    const ac = new AudioContext({ sampleRate: 48000 });
+    await ac.audioWorklet.addModule('../../shared/worklets/shim.js');
+    await ac.audioWorklet.addModule('../../shared/worklets/denoise.js');
+    const probe = new AudioWorkletNode(ac, 'denoise', { outputChannelCount: [1] });
+    const status = await new Promise((res) => { probe.port.onmessage = (e) => res(String(e.data)); setTimeout(() => res('délai dépassé'), 15000); });
+    await ac.close();
+    // 2) Mesure hors temps réel, une fois le moteur chargé (il est partagé dans le contexte).
+    const sr = 48000; const secs = 4;
+    const run = async (filter) => {
+      const oc = new OfflineAudioContext(1, sr * secs, sr);
+      await oc.audioWorklet.addModule('../../shared/worklets/shim.js');
+      await oc.audioWorklet.addModule('../../shared/worklets/denoise.js');
+      const buf = oc.createBuffer(1, sr * secs, sr);
+      const d = buf.getChannelData(0);
+      let seed = 3;
+      for (let i = 0; i < d.length; i++) { seed = (seed * 16807) % 2147483647; d[i] = (seed / 2147483647 - 0.5) * 0.2; }
+      const src = oc.createBufferSource(); src.buffer = buf;
+      if (filter) {
+        const n = new AudioWorkletNode(oc, 'denoise', { outputChannelCount: [1] });
+        await new Promise((res) => { n.port.onmessage = res; setTimeout(res, 15000); });
+        src.connect(n); n.connect(oc.destination);
+      } else src.connect(oc.destination);
+      src.start();
+      const out = (await oc.startRendering()).getChannelData(0);
+      let e = 0; for (let i = sr * 2; i < out.length; i++) e += out[i] * out[i];
+      return e;
+    };
+    return { status, raw: await run(false), filtered: await run(true) };
+  });
+  console.log('  Moteur RNNoise dans l\'AudioWorklet :', dn.status);
+  check(dn.filtered < dn.raw * 0.2, `Filtre d'écoute : souffle atténué (${dn.raw.toFixed(1)} → ${dn.filtered.toFixed(2)})`);
   for (const key of ['animatrice', 'invite:marc', 'invite:léa']) {
     const a = st.audio[key];
     check(a && a.samples > sr * 2 && a.energy > 1, `Piste ${key} enregistrée avec du son (${a ? (a.samples / sr).toFixed(1) : 0} s)`);
@@ -181,6 +229,8 @@ try {
   check(vids.some((f) => f.suffix === 'video' && f.name === 'Marc' && f.bytes > 10000 && f.closed), 'Vidéo de Marc enregistrée');
   check(vids.some((f) => f.suffix === 'video' && f.name === 'Léa' && f.bytes > 10000 && f.closed), 'Vidéo de Léa enregistrée');
   check(vids.some((f) => f.suffix === 'mosaique' && f.bytes > 10000 && f.closed), 'Mosaïque enregistrée');
+  check(vids.some((f) => f.suffix === 'video' && f.name === 'Justine' && f.bytes > 10000 && f.closed), "Vidéo de l'animatrice enregistrée (caméra)");
+  console.log('  Filtre côté invité :', await marc.evaluate(() => window.__denoise));
   console.log('  Format vidéo :', vids[0] && vids[0].ext);
 
   // ---- Relais de secours : la bascule fonctionne dans le navigateur ----

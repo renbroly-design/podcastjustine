@@ -10,7 +10,7 @@ class Config {
   constructor(app, safeStorage) {
     this.file = path.join(app.getPath('userData'), 'reglages.json');
     this.safeStorage = safeStorage;
-    this.defaultDir = path.join(app.getPath('documents'), 'A contre cliche - Enregistrements');
+    this.defaultDir = path.join(app.getPath('documents'), 'A contre cliches - Enregistrements');
     this.data = {};
     try { this.data = JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch (e) { this.data = {}; }
   }
@@ -73,6 +73,7 @@ class Config {
       volume: this.data.volume === undefined ? 80 : this.data.volume,
       micId: this.data.micId || '',
       outputId: this.data.outputId || '',
+      camId: this.data.camId === undefined ? '' : this.data.camId,
     };
   }
 }

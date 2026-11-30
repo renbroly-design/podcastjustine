@@ -1,4 +1,4 @@
-# Installer À contre cliché Studio sur Windows
+# Installer À contre clichés Studio sur Windows
 
 L'app est gratuite et n'a pas de certificat payant. Windows peut donc afficher un avertissement **SmartScreen** la première fois.
 
@@ -11,7 +11,7 @@ L'app est gratuite et n'a pas de certificat payant. Windows peut donc afficher u
 
 ## 2. Premier lancement
 
-1. Ouvrez **À contre cliché Studio** depuis le menu Démarrer ou le raccourci du Bureau.
+1. Ouvrez **À contre clichés Studio** depuis le menu Démarrer ou le raccourci du Bureau.
 2. Si Windows demande l'accès au micro, acceptez. En cas de refus : Paramètres › Confidentialité et sécurité › **Microphone**, puis activez l'accès au micro pour les applications de bureau.
 3. Collez les 4 informations Cloudflare dans les 4 champs et choisissez **Installer le service**.
 

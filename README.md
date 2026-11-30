@@ -1,10 +1,12 @@
-# À contre cliché Studio
+# À contre clichés Studio
 
-Logiciel gratuit pour enregistrer le podcast **À contre cliché** à distance, sans Teams et sans la perte de qualité de Teams.
+Logiciel gratuit pour enregistrer le podcast **À contre clichés** à distance, sans Teams et sans la perte de qualité de Teams.
 
 - L'animatrice lance l'app et envoie un **lien** à ses invités (4 participants au maximum, elle comprise).
 - Les invités ouvrent le lien dans leur navigateur (Mac, Windows, iPhone, Android) : ni compte, ni installation.
-- L'app enregistre **une piste WAV par personne** (48 kHz, 24 bits), en version **brute** et en version **filtrée** (anti-bruit), plus **une vidéo 720p par invité** et une **mosaïque** de tous les invités.
+- L'app enregistre **une piste WAV par personne** (48 kHz, 24 bits), en version **brute** et en version **filtrée** (anti-bruit), plus **une vidéo 720p par participant** et une **mosaïque** de tous les participants, animatrice comprise (son prénom s'affiche si elle n'a pas de caméra).
+- Pendant la séance, chacun entend les autres à travers un **filtre anti-bruit** (RNNoise) ; les pistes enregistrées restent brutes.
+- L'enregistrement peut être **mis en pause puis repris** : les passages en pause sont retirés de toutes les pistes, qui restent alignées.
 - Tout est utilisable avec **VoiceOver** (Mac, iPhone), **NVDA** (Windows) et **TalkBack** (Android), au clavier comme à la souris.
 
 ## Installer
@@ -22,7 +24,7 @@ Au premier lancement, l'app demande **4 informations Cloudflare** (compte gratui
 2. Attendre que chaque invité apparaisse comme « connecté(e) » dans **Participants**.
 3. **Démarrer l'enregistrement**. Les invités sont prévenus sur leur page.
 4. **Arrêter l'enregistrement**. L'app crée ensuite les versions filtrées, puis annonce la fin.
-5. **Ouvrir le dossier des enregistrements** : un dossier par séance, par exemple `2026-11-29_14h30_AContreCliche`.
+5. **Ouvrir le dossier des enregistrements** : un dossier par séance, par exemple `2026-11-29_14h30_AContreCliches`.
 
 Fichiers d'une séance :
 
@@ -46,6 +48,7 @@ Sur Windows, remplacez Cmd par Ctrl. Chaque action existe aussi sous forme de bo
 | Raccourci | Action |
 | --- | --- |
 | Cmd + Maj + R | Démarrer ou arrêter l'enregistrement |
+| Cmd + Maj + P | Mettre en pause ou reprendre l'enregistrement |
 | Cmd + Maj + M | Couper ou réactiver mon micro |
 | Cmd + Maj + C | Copier le lien d'invitation |
 | Cmd + Maj + L | Générer un nouveau lien (l'ancien cesse de fonctionner) |
