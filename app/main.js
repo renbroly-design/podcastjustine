@@ -257,6 +257,7 @@ function registerIpc() {
       apiToken: form.apiToken || config.get('apiToken', ''),
       turnKeyId: form.turnKeyId,
       turnApiToken: form.turnKeyId ? (form.turnApiToken || config.get('turnApiToken', '')) : '',
+      turnUrl: form.removeTurnUrl ? '' : (form.turnUrl || config.get('turnUrl', '')),
     };
     try {
       const res = await cloudflare.deploy({ ...values, hostKey: config.get('hostKey', '') }, bundle, (step) => send('cloudflare:step', step));
@@ -265,6 +266,7 @@ function registerIpc() {
         apiToken: values.apiToken.trim(),
         turnKeyId: values.turnKeyId.trim(),
         turnApiToken: values.turnApiToken.trim(),
+        turnUrl: values.turnUrl.trim(),
         hostKey: res.hostKey,
         workerUrl: res.workerUrl,
         hostName: form.hostName || config.get('hostName', 'Justine'),
@@ -289,6 +291,7 @@ function registerIpc() {
         apiToken: config.get('apiToken', ''),
         turnKeyId: config.get('turnKeyId', ''),
         turnApiToken: config.get('turnApiToken', ''),
+        turnUrl: config.get('turnUrl', ''),
         hostKey: config.get('hostKey', ''),
       }, bundle, () => {});
       return { ok: true, updated: true };

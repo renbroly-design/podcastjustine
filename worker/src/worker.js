@@ -32,9 +32,26 @@ function cleanName(value) {
   return value.replace(/[\u0000-\u001f\u007f<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
 }
 
+// Relais gratuit Metered (Open Relay) : l'adresse complète des identifiants, clé comprise.
+async function meteredServers(env, fallback) {
+  try {
+    const r = await fetch(env.TURN_CREDENTIALS_URL, { headers: { Accept: 'application/json' } });
+    if (!r.ok) throw new Error('Metered ' + r.status);
+    let servers = await r.json();
+    if (servers && !Array.isArray(servers)) servers = servers.iceServers;
+    if (!Array.isArray(servers) || !servers.length) throw new Error('Réponse vide');
+    return json({ iceServers: [...fallback, ...servers] });
+  } catch (e) {
+    return json({ iceServers: fallback, warning: 'turn-unavailable' });
+  }
+}
+
 async function iceServers(env) {
   const fallback = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
-  if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) return json({ iceServers: fallback });
+  if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) {
+    if (env.TURN_CREDENTIALS_URL) return meteredServers(env, fallback);
+    return json({ iceServers: fallback });
+  }
   try {
     const r = await fetch(
       'https://rtc.live.cloudflare.com/v1/turn/keys/' + env.TURN_KEY_ID + '/credentials/generate-ice-servers',

@@ -89,6 +89,9 @@
     $('setup-turn-id').value = (config && config.turnKeyId) || '';
     $('setup-token').value = '';
     $('setup-turn-token').value = '';
+    $('setup-turn-url').value = '';
+    $('setup-remove-turn-url').checked = false;
+    $('setup-remove-turn-url-wrap').hidden = !(isReconfigure && config && config.hasTurnUrl);
     $('setup-keep-help').hidden = !(isReconfigure && config && config.hasTokens);
     $('setup-cancel').hidden = !isReconfigure;
     $('setup-submit').textContent = isReconfigure ? 'Réinstaller le service' : 'Installer le service';
@@ -109,6 +112,8 @@
       apiToken: $('setup-token').value.trim(),
       turnKeyId: $('setup-turn-id').value.trim(),
       turnApiToken: $('setup-turn-token').value.trim(),
+      turnUrl: $('setup-turn-url').value.trim(),
+      removeTurnUrl: $('setup-remove-turn-url').checked,
     };
     const missing = [];
     if (!form.accountId) missing.push(['setup-account', "l'identifiant du compte"]);
@@ -805,6 +810,7 @@
       const type = $('setup-show').checked ? 'text' : 'password';
       $('setup-token').type = type;
       $('setup-turn-token').type = type;
+      $('setup-turn-url').type = type;
     });
     $('setup-cancel').addEventListener('click', () => {
       $('setup').hidden = true;

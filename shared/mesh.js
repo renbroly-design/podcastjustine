@@ -9,6 +9,7 @@
 const FATAL_ERRORS = ['unauthorized', 'full', 'invalid-room', 'replaced', 'room-closed'];
 const AUDIO_MAX_BITRATE = 256000;
 const VIDEO_MAX_BITRATE = 4000000;
+const RELAY_VIDEO_BITRATE = 1500000;
 
 function candidateType(c) {
   const m = /\btyp (\w+)/.exec(c || '');
@@ -253,7 +254,22 @@ class PodcastMesh extends EventTarget {
     }
   }
 
+  // Passe-t-on par un relais (TURN) ? Dans ce cas on réduit le débit vidéo pour ménager le quota gratuit.
+  async usesRelay(entry) {
+    try {
+      const stats = await entry.pc.getStats();
+      let id = null;
+      stats.forEach((r) => { if (r.type === 'transport' && r.selectedCandidatePairId) id = r.selectedCandidatePairId; });
+      const pair = id && stats.get(id);
+      if (!pair) return false;
+      const l = stats.get(pair.localCandidateId); const rm = stats.get(pair.remoteCandidateId);
+      return (l && l.candidateType === 'relay') || (rm && rm.candidateType === 'relay');
+    } catch (e) { return false; }
+  }
+
   async tuneSenders(entry) {
+    const relay = await this.usesRelay(entry);
+    entry.relay = relay;
     for (const sender of entry.pc.getSenders()) {
       if (!sender.track) continue;
       try {
@@ -264,7 +280,7 @@ class PodcastMesh extends EventTarget {
           params.encodings[0].priority = 'high';
           params.encodings[0].networkPriority = 'high';
         } else {
-          params.encodings[0].maxBitrate = VIDEO_MAX_BITRATE;
+          params.encodings[0].maxBitrate = relay ? RELAY_VIDEO_BITRATE : VIDEO_MAX_BITRATE;
           params.encodings[0].maxFramerate = 30;
           params.degradationPreference = 'maintain-resolution';
         }

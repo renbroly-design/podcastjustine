@@ -49,7 +49,7 @@ async function getOrCreateSubdomain(accountId, token) {
   return res.subdomain || wanted;
 }
 
-async function uploadScript({ accountId, apiToken, turnKeyId, turnApiToken, hostKey, code, withMigration }) {
+async function uploadScript({ accountId, apiToken, turnKeyId, turnApiToken, turnUrl, hostKey, code, withMigration }) {
   const metadata = {
     main_module: 'worker.js',
     compatibility_date: '2025-09-01',
@@ -64,6 +64,7 @@ async function uploadScript({ accountId, apiToken, turnKeyId, turnApiToken, host
       { type: 'secret_text', name: 'TURN_KEY_API_TOKEN', text: turnApiToken },
     );
   }
+  if (turnUrl) metadata.bindings.push({ type: 'secret_text', name: 'TURN_CREDENTIALS_URL', text: turnUrl });
   if (withMigration) metadata.migrations = { new_tag: 'v1', new_sqlite_classes: ['Room'] };
   const form = new FormData();
   form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
@@ -90,7 +91,15 @@ async function waitForHealth(url, version, timeoutMs = 90000) {
  * Installe (ou met à jour) le service. `onStep` reçoit des messages en français.
  * Renvoie { workerUrl, hostKey, ready }.
  */
-async function deploy({ accountId, apiToken, turnKeyId, turnApiToken, hostKey }, bundle, onStep = () => {}) {
+function validTurnUrl(u) {
+  return /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+\/api\/v1\/turn\/credentials\?apiKey=[^\s]+$/i.test(u);
+}
+
+async function deploy({ accountId, apiToken, turnKeyId, turnApiToken, turnUrl, hostKey }, bundle, onStep = () => {}) {
+  turnUrl = String(turnUrl || '').trim();
+  if (turnUrl && !validTurnUrl(turnUrl)) {
+    throw new CloudflareError("L'adresse du relais Metered doit ressembler à https://votre-app.metered.live/api/v1/turn/credentials?apiKey=… (copiez-la en entier depuis le tableau de bord Metered).");
+  }
   accountId = String(accountId || '').trim();
   apiToken = String(apiToken || '').trim();
   turnKeyId = String(turnKeyId || '').trim();
@@ -114,7 +123,7 @@ async function deploy({ accountId, apiToken, turnKeyId, turnApiToken, hostKey },
   }
 
   onStep('Installation du service de mise en relation…');
-  const args = { accountId, apiToken, turnKeyId, turnApiToken, hostKey, code: bundle.code };
+  const args = { accountId, apiToken, turnKeyId, turnApiToken, turnUrl, hostKey, code: bundle.code };
   try {
     await uploadScript({ ...args, withMigration: true });
   } catch (e) {
@@ -157,4 +166,4 @@ async function remoteVersion(workerUrl) {
   }
 }
 
-module.exports = { deploy, remoteVersion, CloudflareError, SCRIPT_NAME };
+module.exports = { deploy, remoteVersion, validTurnUrl, CloudflareError, SCRIPT_NAME };
