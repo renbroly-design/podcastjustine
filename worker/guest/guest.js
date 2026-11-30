@@ -171,6 +171,15 @@
     });
   }
 
+  // Mosaïque de tous les participants, renvoyée par l'animatrice.
+  function showMosaic(track) {
+    const v = $('mosaic');
+    v.srcObject = new MediaStream([track]);
+    v.play().catch(() => {});
+    $('mosaic-wrap').hidden = false;
+    track.addEventListener('ended', () => { $('mosaic-wrap').hidden = true; });
+  }
+
   function stopAudio(id) {
     const dn = denoiseNodes.get(id);
     if (dn) {
@@ -282,6 +291,7 @@
     });
     mesh.addEventListener('track', (e) => {
       if (e.detail.track.kind === 'audio') playStream(e.detail.peer, e.detail.stream);
+      if (e.detail.track.kind === 'video' && e.detail.peer.role === 'host') showMosaic(e.detail.track);
     });
     mesh.addEventListener('recording', (e) => setRecording(e.detail.active, true, e.detail.paused));
     mesh.addEventListener('mic', (e) => {
@@ -307,6 +317,8 @@
     for (const id of [...audioEls.keys()]) stopAudio(id);
     if (localStream) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; }
     $('preview').srcObject = null;
+    $('mosaic').srcObject = null;
+    $('mosaic-wrap').hidden = true;
     if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
     if (ducker) { ducker.stop(); ducker = null; }
     people.clear();

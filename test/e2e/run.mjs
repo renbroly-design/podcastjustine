@@ -130,6 +130,8 @@ try {
   await host.waitForFunction(() => [...document.querySelectorAll('#videos figure:not(#host-figure) video')].some((v) => v.videoWidth > 0), { timeout: 40000, polling: 300 });
   check(true, 'La vidéo de Marc arrive dans l\'app');
   check(await host.$eval('#host-figure video', (v) => v.videoWidth > 0), "La caméra de l'animatrice est affichée");
+  await marc.waitForFunction(() => { const v = document.querySelector('#mosaic'); return v && v.videoWidth > 0 && !document.querySelector('#mosaic-wrap').hidden; }, { timeout: 30000, polling: 300 });
+  check(await marc.$eval('#mosaic', (v) => v.videoWidth <= 640), "L'invité reçoit la mosaïque de tous les participants (" + await marc.$eval('#mosaic', (v) => v.videoWidth + '×' + v.videoHeight) + ')');
   check(await host.$eval('#diag-btn', (el) => el.textContent.includes('diagnostic')) && await marc.$eval('#diag-btn', (el) => !!el), 'Bouton « Copier le diagnostic » présent (app et invité)');
   await press(host, '#diag-btn');
   await host.waitForFunction(() => window.__rec.copied, { timeout: 5000, polling: 200 });
@@ -141,6 +143,7 @@ try {
 
   // ---- Enregistrement ----
   await press(host, '#rec-btn');
+  const recStartWall = Date.now();
   await waitText(host, '#rec-btn', /Arrêter/);
   await waitText(marc, '#recording-state', /Enregistrement en cours/);
   check(await marc.$eval('#recording-state', (el) => !el.hidden), "L'invité est prévenu que l'enregistrement a commencé");
@@ -180,13 +183,15 @@ try {
   check(true, "L'app indique que Marc a coupé son micro");
 
   await press(host, '#rec-btn');
+  const recWall = (Date.now() - recStartWall) / 1000;
   await waitText(host, '#rec-status', /Enregistrement terminé/, 30000);
   const st = await host.evaluate(() => window.__rec);
   const sr = 48000;
   console.log('  Pistes :', JSON.stringify(st.audio));
   console.log('  Fichiers :', JSON.stringify(st.files));
   console.log('  Durée totale (échantillons) :', st.stopped);
-  check(st.stopped > 7 * sr && st.stopped < 11.5 * sr, 'Durée totale cohérente, pause de 3 s retirée (' + (st.stopped / sr).toFixed(1) + ' s)');
+  const recSec = st.stopped / sr;
+  check(recSec > recWall - 4.5 && recSec < recWall - 2.2, `Durée enregistrée ${recSec.toFixed(1)} s pour ${recWall.toFixed(1)} s écoulées : la pause de 3 s est retirée`);
   for (const [k, a] of Object.entries(st.audio)) check(a.end <= st.stopped + 4096 * 2, `Piste ${k} sans le passage en pause (fin ${(a.end / sr).toFixed(1)} s)`);
   check(await host.evaluate(() => window.__denoise) === 'ready', "Filtre anti-bruit d'écoute actif dans l'app");
   const dn = await host.evaluate(async () => {
@@ -231,6 +236,7 @@ try {
   check(vids.some((f) => f.suffix === 'video' && f.name === 'Marc' && f.bytes > 10000 && f.closed), 'Vidéo de Marc enregistrée');
   check(vids.some((f) => f.suffix === 'video' && f.name === 'Léa' && f.bytes > 10000 && f.closed), 'Vidéo de Léa enregistrée');
   check(vids.some((f) => f.suffix === 'mosaique' && f.bytes > 10000 && f.closed), 'Mosaïque enregistrée');
+  check(vids.some((f) => f.suffix === 'orateur' && f.bytes > 10000 && f.closed), "Plan de l'orateur enregistré");
   check(vids.some((f) => f.suffix === 'video' && f.name === 'Justine' && f.bytes > 10000 && f.closed), "Vidéo de l'animatrice enregistrée (caméra)");
   console.log('  Filtre côté invité :', await marc.evaluate(() => window.__denoise));
   console.log('  Format vidéo :', vids[0] && vids[0].ext);

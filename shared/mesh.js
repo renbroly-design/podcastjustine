@@ -10,6 +10,8 @@ const FATAL_ERRORS = ['unauthorized', 'full', 'invalid-room', 'replaced', 'room-
 const AUDIO_MAX_BITRATE = 256000;
 const VIDEO_MAX_BITRATE = 4000000;
 const RELAY_VIDEO_BITRATE = 1500000;
+const RETURN_BITRATE = 600000; // mosaïque renvoyée aux invités (640×360, 15 images/s)
+const RETURN_RELAY_BITRATE = 300000;
 // Délai avant de tenter le relais de secours si la connexion directe n'aboutit pas.
 const RELAY_AFTER_MS = 8000;
 const STUCK_AFTER_MS = 25000;
@@ -38,6 +40,7 @@ class PodcastMesh extends EventTarget {
     this.name = opts.name;
     this.key = opts.key;
     this.localStream = opts.localStream;
+    this.outVideo = opts.outVideo || null; // animatrice : mosaïque renvoyée aux invités
     this.peers = new Map();
     this.id = null;
     this.ws = null;
@@ -156,13 +159,17 @@ class PodcastMesh extends EventTarget {
   }
 
   // Ce que l'on envoie et reçoit selon le rôle de l'autre participant.
+  // Vidéo : chaque invité envoie sa caméra à l'animatrice ; l'animatrice renvoie à chaque
+  // invité la mosaïque de tous les participants (en qualité réduite). Rien entre invités.
   plan(remoteRole) {
     const audio = this.localStream && this.localStream.getAudioTracks()[0];
-    const video = this.localStream && this.localStream.getVideoTracks()[0];
+    const camera = this.localStream && this.localStream.getVideoTracks()[0];
+    const withHost = this.role === 'guest' && remoteRole === 'host';
+    const withGuest = this.role === 'host' && remoteRole === 'guest';
     return {
       audio,
-      video: this.role === 'guest' && remoteRole === 'host' ? video : null,
-      recvVideo: this.role === 'host' && remoteRole === 'guest',
+      video: withHost ? camera : withGuest ? this.outVideo || null : null,
+      recvVideo: withHost || withGuest,
     };
   }
 
@@ -324,9 +331,15 @@ class PodcastMesh extends EventTarget {
           params.encodings[0].priority = 'high';
           params.encodings[0].networkPriority = 'high';
         } else {
-          params.encodings[0].maxBitrate = relay ? RELAY_VIDEO_BITRATE : VIDEO_MAX_BITRATE;
-          params.encodings[0].maxFramerate = 30;
-          params.degradationPreference = 'maintain-resolution';
+          if (this.role === 'host') {
+            // Retour mosaïque vers les invités : qualité réduite pour économiser les données.
+            params.encodings[0].maxBitrate = relay ? RETURN_RELAY_BITRATE : RETURN_BITRATE;
+            params.encodings[0].maxFramerate = 15;
+          } else {
+            params.encodings[0].maxBitrate = relay ? RELAY_VIDEO_BITRATE : VIDEO_MAX_BITRATE;
+            params.encodings[0].maxFramerate = 30;
+            params.degradationPreference = 'maintain-resolution';
+          }
         }
         await sender.setParameters(params);
       } catch (e) {
