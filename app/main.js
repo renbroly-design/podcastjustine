@@ -3,7 +3,7 @@
 const path = require('node:path');
 const crypto = require('node:crypto');
 const {
-  app, BrowserWindow, Menu, ipcMain, dialog, shell, clipboard, session, safeStorage, systemPreferences,
+  app, BrowserWindow, Menu, ipcMain, dialog, shell, clipboard, session, safeStorage, systemPreferences, nativeTheme,
 } = require('electron');
 const { Config } = require('./lib/config');
 const { RecordingSession, denoiseFiles } = require('./lib/session');
@@ -98,6 +98,20 @@ function buildMenu() {
       { type: 'separator' },
       { role: 'togglefullscreen', label: 'Plein écran' },
       { type: 'separator' },
+      {
+        label: 'Thème',
+        submenu: [
+          ['system', 'Automatique (comme le système)'],
+          ['light', 'Clair'],
+          ['dark', 'Sombre'],
+        ].map(([value, label]) => ({
+          label,
+          type: 'radio',
+          checked: currentTheme() === value,
+          click: () => applyTheme(value, true),
+        })),
+      },
+      { type: 'separator' },
       { role: 'zoomIn', label: 'Agrandir le texte' },
       { role: 'zoomOut', label: 'Réduire le texte' },
       { role: 'resetZoom', label: 'Taille du texte normale' },
@@ -121,6 +135,25 @@ function buildMenu() {
     ],
   });
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+// ---------- Thème clair / sombre ----------
+const THEMES = ['system', 'light', 'dark'];
+const THEME_NAMES = { system: 'automatique, comme le système', light: 'clair', dark: 'sombre' };
+
+function currentTheme() {
+  const t = config && config.get('theme', 'system');
+  return THEMES.includes(t) ? t : 'system';
+}
+
+// Le thème choisi s'applique à la fenêtre (via prefers-color-scheme), aux menus et aux boîtes de dialogue.
+function applyTheme(value, fromMenu) {
+  if (!THEMES.includes(value)) return currentTheme();
+  nativeTheme.themeSource = value;
+  config.set({ theme: value });
+  buildMenu();
+  if (fromMenu) send('menu', 'theme:' + value);
+  return value;
 }
 
 function setSize(preset) {
@@ -370,6 +403,7 @@ function registerIpc() {
   });
 
   ipcMain.handle('app:quit', () => { quitting = true; app.quit(); });
+  ipcMain.handle('theme:set', (_e, value) => ({ theme: applyTheme(value, false), name: THEME_NAMES[value] }));
 
   ipcMain.handle('update:check', () => checkForUpdates(true));
   ipcMain.handle('app:version', () => app.getVersion());
@@ -390,6 +424,7 @@ if (!app.requestSingleInstanceLock()) {
       copyright: 'Logiciel libre et gratuit pour le podcast À contre clichés',
     });
     config = new Config(app, safeStorage);
+    nativeTheme.themeSource = currentTheme();
     const allowed = new Set(['media', 'clipboard-sanitized-write', 'fullscreen', 'speaker-selection']);
     session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(allowed.has(permission)));
     session.defaultSession.setPermissionCheckHandler((_wc, permission) => allowed.has(permission));

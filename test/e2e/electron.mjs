@@ -60,6 +60,15 @@ try {
   const wait = (fn, ...args) => page.waitForFunction(fn, { timeout: 30000, polling: 300 }, ...args);
   await wait(() => /Service connecté/.test(document.querySelector('#service-state').textContent));
   check(true, "L'app se connecte au service local");
+  const themeBg = async (v) => {
+    await page.$eval('#theme-select', (el, val) => { el.value = val; el.dispatchEvent(new Event('change')); }, v);
+    await sleep(800);
+    return page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  };
+  const light = await themeBg('light');
+  const dark = await themeBg('dark');
+  check(light === 'rgb(246, 244, 241)' && dark === 'rgb(22, 21, 20)', `Thème clair puis sombre appliqués (${light} / ${dark})`);
+  await themeBg('system');
   const link = await page.$eval('#invite-link', (el) => el.value);
 
   guestBrowser = await puppeteer.launch({

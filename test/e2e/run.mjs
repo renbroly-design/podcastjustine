@@ -104,6 +104,7 @@ try {
       onDenoiseProgress: () => {},
       onUpdateStatus: () => {},
       checkUpdates: async () => {},
+      setTheme: async (v) => ({ theme: v, name: v }),
       version: async () => '0.0.0-test',
     };
   });

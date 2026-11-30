@@ -73,6 +73,7 @@ class Config {
       micId: this.data.micId || '',
       outputId: this.data.outputId || '',
       camId: this.data.camId === undefined ? '' : this.data.camId,
+      theme: ['system', 'light', 'dark'].includes(this.data.theme) ? this.data.theme : 'system',
     };
   }
 }
