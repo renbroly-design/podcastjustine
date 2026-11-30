@@ -102,6 +102,9 @@ try {
       onMenu: (cb) => { window.__menu = cb; },
       onDeployStep: () => {},
       onDenoiseProgress: () => {},
+      onUpdateStatus: () => {},
+      checkUpdates: async () => {},
+      version: async () => '0.0.0-test',
     };
   });
   await host.goto('http://localhost:8090/app/renderer/index.html');
@@ -126,6 +129,12 @@ try {
   check(true, "L'app voit Marc connecté");
   await host.waitForFunction(() => document.querySelectorAll('#videos video').length === 1 && document.querySelector('#videos video').videoWidth > 0, { timeout: 40000, polling: 300 });
   check(true, 'La vidéo de Marc arrive dans l\'app');
+  check(await host.$eval('#diag-btn', (el) => el.textContent.includes('diagnostic')) && await marc.$eval('#diag-btn', (el) => !!el), 'Bouton « Copier le diagnostic » présent (app et invité)');
+  await press(host, '#diag-btn');
+  await host.waitForFunction(() => window.__rec.copied, { timeout: 5000, polling: 200 });
+  const diag = await host.evaluate(() => window.__rec.copied);
+  console.log('  ' + diag.split('\n').slice(0, 3).join('\n  '));
+  check(/Marc \(guest\) : connexion connected/.test(diag) && /chemin host\/udp -> host\/udp|chemin \w+\/\w+ -> /.test(diag), 'Diagnostic : état et chemin de connexion indiqués');
   await axe(marc, 'page invité (en ligne)');
   await axe(host, "app de l'animatrice");
 

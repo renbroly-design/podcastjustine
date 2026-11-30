@@ -59,6 +59,7 @@ button {
   color: var(--accent-fg);
   cursor: pointer;
 }
+button.secondary { background: transparent; color: inherit; border-color: var(--border); margin-top: .5rem; }
 button.danger { background: transparent; color: var(--danger); border-color: var(--danger); }
 button[aria-pressed="true"] { background: transparent; color: var(--accent); }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }

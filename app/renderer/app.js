@@ -416,7 +416,7 @@
     ul.appendChild(me);
     for (const p of [...participants.values()].sort((a, b) => a.order - b.order)) {
       const li = document.createElement('li');
-      const st = p.state === 'connected' ? 'connecté(e)' : (p.state === 'failed' || p.state === 'disconnected') ? 'connexion difficile' : 'connexion en cours';
+      const st = p.state === 'connected' ? 'connecté(e)' : p.state === 'stuck' ? 'connexion bloquée' : (p.state === 'failed' || p.state === 'disconnected') ? 'connexion difficile' : 'connexion en cours';
       const extra = p.info.role === 'guest' && !p.videoTrack && p.state === 'connected' ? ', sans vidéo' : '';
       li.textContent = `${p.info.name} : ${st}${extra}`;
       ul.appendChild(li);
@@ -475,6 +475,7 @@
       p.state = e.detail.state;
       if (p.state === 'connected' && prev !== 'connected') announce('Connexion établie avec ' + p.info.name + '.');
       if (p.state === 'failed' && prev !== 'failed') announce('Connexion difficile avec ' + p.info.name + '.', true);
+      if (p.state === 'stuck') announce(`La connexion avec ${p.info.name} n'arrive pas à s'établir. Utilisez « Copier le diagnostic de connexion » pour en savoir plus.`, true);
       renderPeople();
     });
     mesh.addEventListener('track', (e) => onTrack(e.detail.peer, e.detail.track));
@@ -836,6 +837,12 @@
     });
     $('reconfigure').addEventListener('click', () => showSetup(true));
     $('show-shortcuts').addEventListener('click', showShortcuts);
+    $('diag-btn').addEventListener('click', async () => {
+      const version = await studio.version();
+      const text = `À contre cliché Studio ${version} (${studio.platform})\n` + (mesh ? await mesh.diagnostics() : 'Service non démarré.');
+      await studio.copy(text);
+      announce('Diagnostic copié. Collez-le dans un message pour le transmettre.');
+    });
     navigator.mediaDevices.addEventListener('devicechange', () => { if (config && config.configured) refreshDevices(); });
     updateRecUi();
 

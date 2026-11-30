@@ -10,6 +10,11 @@ const FATAL_ERRORS = ['unauthorized', 'full', 'invalid-room', 'replaced', 'room-
 const AUDIO_MAX_BITRATE = 256000;
 const VIDEO_MAX_BITRATE = 4000000;
 
+function candidateType(c) {
+  const m = /\btyp (\w+)/.exec(c || '');
+  return m ? m[1] : 'fin';
+}
+
 class PodcastMesh extends EventTarget {
   /**
    * @param {object} opts
@@ -146,7 +151,7 @@ class PodcastMesh extends EventTarget {
   addPeer(info, initiator) {
     if (this.peers.has(info.id)) return;
     const pc = new RTCPeerConnection({ iceServers: this.iceServers, bundlePolicy: 'max-bundle' });
-    const entry = { info, pc, initiator, pending: [], stream: new MediaStream(), state: 'new' };
+    const entry = { info, pc, initiator, pending: [], stream: new MediaStream(), state: 'new', created: Date.now(), localTypes: {}, remoteTypes: {} };
     this.peers.set(info.id, entry);
     const plan = this.plan(info.role);
 
@@ -165,6 +170,10 @@ class PodcastMesh extends EventTarget {
     }
 
     pc.onicecandidate = (ev) => {
+      if (ev.candidate) {
+        const t = candidateType(ev.candidate.candidate);
+        entry.localTypes[t] = (entry.localTypes[t] || 0) + 1;
+      }
       if (ev.candidate) this.send({ type: 'signal', to: info.id, data: { candidate: ev.candidate.toJSON() } });
     };
     pc.ontrack = (ev) => {
@@ -180,6 +189,12 @@ class PodcastMesh extends EventTarget {
         try { pc.restartIce(); } catch (e) { /* ignore */ }
       }
     };
+    // Si la connexion directe n'aboutit pas, on le signale clairement au lieu de rester « en cours ».
+    entry.timer = setTimeout(() => {
+      if (this.peers.get(info.id) === entry && pc.connectionState !== 'connected') {
+        this.emit('peer-state', { peer: info, state: 'stuck' });
+      }
+    }, 20000);
     this.emit('peer-added', { peer: info });
   }
 
@@ -208,6 +223,8 @@ class PodcastMesh extends EventTarget {
         try { await pc.addIceCandidate(c); } catch (e) { /* ignore */ }
       }
     } else if (data.candidate) {
+      const t = candidateType(data.candidate.candidate);
+      entry.remoteTypes[t] = (entry.remoteTypes[t] || 0) + 1;
       if (!pc.remoteDescription) entry.pending.push(data.candidate);
       else {
         try { await pc.addIceCandidate(data.candidate); } catch (e) { /* ignore */ }
@@ -262,12 +279,40 @@ class PodcastMesh extends EventTarget {
     const entry = this.peers.get(id);
     if (!entry) return;
     this.peers.delete(id);
+    clearTimeout(entry.timer);
     try { entry.pc.close(); } catch (e) { /* ignore */ }
     this.emit('peer-left', { peer: entry.info });
   }
 
   closeAllPeers() {
     for (const id of [...this.peers.keys()]) this.removePeer(id);
+  }
+
+  // Diagnostic sans données personnelles (pas d'adresses IP) : types de candidats et chemin choisi.
+  async diagnostics() {
+    const lines = [];
+    const servers = this.iceServers.map((s) => (Array.isArray(s.urls) ? s.urls : [s.urls]).map((u) => u.split(':')[0]).join('+'));
+    lines.push(`Rôle : ${this.role} ; service : ${this.ws && this.ws.readyState === 1 ? 'connecté' : 'non connecté'} ; serveurs ICE : ${servers.join(', ')}`);
+    if (!this.peers.size) lines.push('Aucun autre participant.');
+    for (const e of this.peers.values()) {
+      const pc = e.pc;
+      let pair = 'aucun';
+      try {
+        const stats = await pc.getStats();
+        let selectedId = null;
+        stats.forEach((r) => { if (r.type === 'transport' && r.selectedCandidatePairId) selectedId = r.selectedCandidatePairId; });
+        stats.forEach((r) => {
+          if (r.type === 'candidate-pair' && (r.id === selectedId || (!selectedId && r.nominated && r.state === 'succeeded'))) {
+            const l = stats.get(r.localCandidateId); const rm = stats.get(r.remoteCandidateId);
+            pair = `${l ? l.candidateType + '/' + l.protocol : '?'} -> ${rm ? rm.candidateType + '/' + rm.protocol : '?'} (${r.state})`;
+          }
+        });
+      } catch (err) { pair = 'stats indisponibles'; }
+      const fmt = (o) => Object.entries(o).map(([k, v]) => `${k}:${v}`).join(' ') || 'aucun';
+      lines.push(`- ${e.info.name} (${e.info.role}) : connexion ${pc.connectionState}, ICE ${pc.iceConnectionState}, collecte ${pc.iceGatheringState}, signalisation ${pc.signalingState} ; candidats locaux ${fmt(e.localTypes)} ; distants ${fmt(e.remoteTypes)} ; chemin ${pair}`);
+    }
+    lines.push('Navigateur : ' + navigator.userAgent);
+    return lines.join('\n');
   }
 
   setRecording(active) {
