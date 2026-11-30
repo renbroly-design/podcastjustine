@@ -42,6 +42,8 @@ jobs:
             pattern: dist/*.exe
             name: Windows
     runs-on: ${{ matrix.os }}
+    # Les machines Mac de GitHub sont parfois saturées : on n'attend pas indéfiniment.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -65,8 +67,10 @@ jobs:
           path: ${{ matrix.pattern }}
           if-no-files-found: error
 
+  # Publie même si une seule des deux fabrications a réussi (ex. machines Mac indisponibles).
   release:
     needs: build
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -89,3 +93,4 @@ jobs:
             - **Mac (puce Apple)** : fichier `-mac-arm64.dmg` (guide : docs/installation-mac.md)
             - **Windows** : fichier `-win-x64.exe` (guide : docs/installation-windows.md)
           files: dist/*
+          fail_on_unmatched_files: true
