@@ -142,6 +142,9 @@ class PodcastMesh extends EventTarget {
         this.emit('mic', { id: msg.id, muted: !!msg.muted, peer: entry ? entry.info : null });
         break;
       }
+      case 'host-mic':
+        this.emit('host-mic', { muted: !!msg.muted });
+        break;
       case 'recording':
         this.emit('recording', { active: !!msg.active, paused: !!msg.paused });
         break;
@@ -415,6 +418,11 @@ class PodcastMesh extends EventTarget {
   setMic(muted) {
     this.muted = !!muted;
     this.send({ type: 'mic', muted: this.muted });
+  }
+
+  // Animatrice : coupe le micro d'un invité, ou lui demande de le réactiver.
+  hostMic(peerId, muted) {
+    this.send({ type: 'host-mic', to: peerId, muted: !!muted });
   }
 
   setRecording(active, paused) {

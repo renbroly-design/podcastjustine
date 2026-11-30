@@ -173,6 +173,13 @@ export class Room extends DurableObject {
         for (const m of this.members()) if (m.ws !== ws) this.sendTo(m.ws, { type: 'mic', id: me.id, muted });
         break;
       }
+      case 'host-mic': {
+        // Seule l'animatrice peut couper le micro d'un invité (ou lui demander de le réactiver).
+        if (!me.joined || me.role !== 'host' || typeof msg.to !== 'string') return;
+        const target = this.members().find((m) => m.a.id === msg.to);
+        if (target) this.sendTo(target.ws, { type: 'host-mic', muted: !!msg.muted });
+        break;
+      }
       case 'ping':
         this.sendTo(ws, { type: 'pong' });
         break;

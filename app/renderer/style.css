@@ -83,6 +83,8 @@ progress { width: 100%; height: 1.2rem; accent-color: var(--accent); }
 .people { list-style: none; padding: 0; margin: 0; }
 .people li { padding: .35rem 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 40%, transparent); }
 .people li:last-child { border-bottom: 0; }
+.people li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; }
+button.small { min-height: 2.2rem; padding: .2rem .7rem; font-size: .9rem; }
 .videos { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: .8rem; }
 .videos figure { margin: 0; }
 .videos video { width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: .5rem; object-fit: contain; display: block; }
