@@ -461,7 +461,7 @@
     for (const [id, src] of ducker.sources) {
       if (src.echo) continue; // simple écho de quelqu'un d'autre : pas une prise de parole
       if (id !== 'local' && !participants.has(id)) continue;
-      const recent = src.history.slice(-10); // 200 ms
+      const recent = src.history.slice(-6); // 120 ms
       if (!recent.length) continue;
       const avg = recent.reduce((a, b) => a + b, 0) / recent.length;
       if (avg < -15) continue; // ne parle pas
@@ -470,8 +470,8 @@
     if (speaker.id !== 'local' && !participants.has(speaker.id)) { speaker.id = 'local'; speaker.since = now; }
     if (!best || best === speaker.id) { speaker.candidate = null; return; }
     if (speaker.candidate !== best) { speaker.candidate = best; speaker.candSince = now; return; }
-    // On change de plan si la personne parle depuis 0,5 s, et pas plus d'une fois toutes les 1,5 s.
-    if (now - speaker.candSince >= 500 && now - speaker.since >= 1500) {
+    // On change de plan si la personne parle depuis 0,25 s, et pas plus d'une fois par seconde.
+    if (now - speaker.candSince >= 250 && now - speaker.since >= 1000) {
       speaker.id = best;
       speaker.since = now;
       speaker.candidate = null;
@@ -673,6 +673,9 @@
 
   function renderPeople() {
     const ul = $('people');
+    // Garder le focus sur le même bouton après la mise à jour de la liste (lecteurs d'écran).
+    const active = document.activeElement;
+    const keep = active && ul.contains(active) ? active.dataset.focusKey : null;
     ul.textContent = '';
     const me = document.createElement('li');
     const muted = localStream && localStream.getAudioTracks()[0] && !localStream.getAudioTracks()[0].enabled;
@@ -683,8 +686,32 @@
       const st = p.state === 'connected' ? 'connecté(e)' : p.state === 'stuck' ? 'connexion bloquée' : p.state === 'relay-attempt' ? 'essai par le relais de secours' : (p.state === 'failed' || p.state === 'disconnected') ? 'connexion difficile' : 'connexion en cours';
       const extra = p.info.role === 'guest' && !p.videoTrack && p.state === 'connected' ? ', sans vidéo' : '';
       const mic = p.info.muted ? ', micro coupé' : ', micro activé';
-      li.textContent = `${p.info.name} : ${st}${mic}${extra}`;
+      const label = document.createElement('span');
+      label.textContent = `${p.info.name} : ${st}${mic}${extra}`;
+      li.appendChild(label);
+      if (p.info.role === 'guest') {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'small';
+        btn.dataset.focusKey = 'mic-' + p.info.id;
+        btn.textContent = p.info.muted ? `Demander à ${p.info.name} de réactiver son micro` : `Couper le micro de ${p.info.name}`;
+        btn.addEventListener('click', () => {
+          if (!mesh) return;
+          if (p.info.muted) {
+            mesh.hostMic(p.info.id, false);
+            announce(`Demande envoyée : ${p.info.name} peut réactiver son micro.`);
+          } else {
+            mesh.hostMic(p.info.id, true);
+            announce(`Micro de ${p.info.name} coupé.`);
+          }
+        });
+        li.appendChild(btn);
+      }
       ul.appendChild(li);
+    }
+    if (keep) {
+      const again = ul.querySelector(`[data-focus-key="${keep}"]`);
+      if (again) again.focus();
     }
     if (!participants.size) {
       const li = document.createElement('li');

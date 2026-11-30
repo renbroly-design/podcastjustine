@@ -308,6 +308,16 @@
       if (e.detail.track.kind === 'video' && e.detail.peer.role === 'host') showMosaic(e.detail.track);
     });
     mesh.addEventListener('recording', (e) => setRecording(e.detail.active, true, e.detail.paused));
+    mesh.addEventListener('host-mic', (e) => {
+      const track = localStream && localStream.getAudioTracks()[0];
+      if (!track) return;
+      if (e.detail.muted) {
+        if (track.enabled) toggleMute(true);
+        announce("L'animatrice a coupé votre micro. Vous pouvez le réactiver avec le bouton « Réactiver le micro ».", true);
+      } else if (!track.enabled) {
+        announce("L'animatrice vous invite à réactiver votre micro : bouton « Réactiver le micro ».", true);
+      }
+    });
     mesh.addEventListener('mic', (e) => {
       const p = people.get(e.detail.id);
       if (!p) return;
@@ -352,7 +362,7 @@
     end('Merci pour votre participation !');
   }
 
-  function toggleMute() {
+  function toggleMute(silent) {
     if (!localStream) return;
     const track = localStream.getAudioTracks()[0];
     if (!track) return;
@@ -362,7 +372,7 @@
     const btn = $('mute-btn');
     btn.setAttribute('aria-pressed', String(muted));
     btn.textContent = muted ? 'Réactiver le micro' : 'Couper le micro';
-    announce(muted ? 'Micro coupé.' : 'Micro réactivé.');
+    if (silent !== true) announce(muted ? 'Micro coupé.' : 'Micro réactivé.');
     renderPeople();
   }
 

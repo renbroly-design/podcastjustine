@@ -182,6 +182,16 @@ try {
   check(await marc.$eval('#mute-btn', (el) => el.getAttribute('aria-pressed') === 'true' && /Réactiver/.test(el.textContent)), 'Raccourci Alt+Maj+M : micro coupé, bouton mis à jour');
   await waitText(host, '#people', /Marc : connecté\(e\), micro coupé/);
   check(true, "L'app indique que Marc a coupé son micro");
+  // L'animatrice demande à Marc de réactiver son micro, puis le lui coupe.
+  await host.evaluate(() => [...document.querySelectorAll('#people button')].find((b) => /réactiver son micro/.test(b.textContent)).click());
+  await waitText(marc, '#alerter', /vous invite à réactiver/);
+  check(true, "Marc reçoit la demande de réactiver son micro");
+  await press(marc, '#mute-btn');
+  await waitText(host, '#people', /Marc : connecté\(e\), micro activé/);
+  await host.evaluate(() => [...document.querySelectorAll('#people button')].find((b) => /Couper le micro de Marc/.test(b.textContent)).click());
+  await marc.waitForFunction(() => document.querySelector('#mute-btn').getAttribute('aria-pressed') === 'true', { timeout: 10000, polling: 200 });
+  await waitText(host, '#people', /Marc : connecté\(e\), micro coupé/);
+  check(true, "L'animatrice coupe le micro de Marc à distance");
 
   await press(host, '#rec-btn');
   const recWall = (Date.now() - recStartWall) / 1000;
