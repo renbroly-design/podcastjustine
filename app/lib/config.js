@@ -4,7 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const SECRET_FIELDS = ['apiToken', 'turnApiToken', 'hostKey'];
+const SECRET_FIELDS = ['apiToken', 'turnApiToken', 'hostKey', 'turnUrl'];
 
 class Config {
   constructor(app, safeStorage) {
@@ -63,6 +63,7 @@ class Config {
       turnKeyId: this.data.turnKeyId || '',
       hasTokens: !!this.getSecret('apiToken'),
       hasTurn: !!(this.data.turnKeyId && this.getSecret('turnApiToken')),
+      hasTurnUrl: !!this.getSecret('turnUrl'),
       roomId: this.data.roomId || '',
       hostName: this.data.hostName || 'Justine',
       recordingsDir: this.data.recordingsDir || this.defaultDir,

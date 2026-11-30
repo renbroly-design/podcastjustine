@@ -45,7 +45,16 @@
         <input id="setup-turn-token" type="password" autocomplete="off" spellcheck="false" aria-describedby="setup-turn-help setup-keep-help">
         <p id="setup-turn-help" class="help">Le relais de secours est facultatif : Cloudflare demande une carte bancaire pour l'activer. Sans lui, les invités se connectent directement, ce qui fonctionne dans la grande majorité des cas. Laissez ces deux champs vides si vous ne l'avez pas.</p>
       </div>
-      <p id="setup-keep-help" class="help" hidden>Laissez les jetons vides pour conserver ceux déjà enregistrés.</p>
+      <div class="field">
+        <label for="setup-turn-url">Relais gratuit Metered (facultatif) : adresse des identifiants</label>
+        <input id="setup-turn-url" type="password" autocomplete="off" spellcheck="false" aria-describedby="setup-turn-url-help">
+        <p id="setup-turn-url-help" class="help">Recommandé : sans carte bancaire, 20 Go par mois. Il permet aux invités derrière un réseau qui bloque la connexion directe de participer quand même. Collez l'adresse complète qui commence par https:// et contient apiKey (voir le tutoriel).</p>
+      </div>
+      <div class="field check" id="setup-remove-turn-url-wrap" hidden>
+        <input id="setup-remove-turn-url" type="checkbox">
+        <label for="setup-remove-turn-url">Supprimer le relais Metered déjà enregistré</label>
+      </div>
+      <p id="setup-keep-help" class="help" hidden>Laissez les jetons et l'adresse du relais vides pour conserver ceux déjà enregistrés.</p>
       <div class="field check">
         <input id="setup-show" type="checkbox">
         <label for="setup-show">Afficher les jetons en clair</label>
