@@ -159,6 +159,7 @@ export class Room extends DurableObject {
         if (!me.joined || me.role !== 'host') return;
         await this.ctx.storage.put('active', false);
         await this.ctx.storage.put('recording', false);
+        await this.ctx.storage.delete('chat');
         for (const m of this.members()) {
           if (m.ws === ws) continue;
           this.sendTo(m.ws, { type: 'room-closed' });
@@ -171,6 +172,17 @@ export class Room extends DurableObject {
         const muted = !!msg.muted;
         ws.serializeAttachment({ ...me, muted });
         for (const m of this.members()) if (m.ws !== ws) this.sendTo(m.ws, { type: 'mic', id: me.id, muted });
+        break;
+      }
+      case 'chat': {
+        // Petit fil de discussion du canal (50 derniers messages conservés pour les arrivants).
+        if (!me.joined || typeof msg.text !== 'string') return;
+        const text = msg.text.replace(/\r\n/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim().slice(0, 5000);
+        if (!text) return;
+        const entry = { from: me.name, role: me.role, id: me.id, text, at: Date.now() };
+        const history = ((await this.ctx.storage.get('chat')) || []).concat(entry).slice(-50);
+        await this.ctx.storage.put('chat', history);
+        for (const m of this.members()) this.sendTo(m.ws, { type: 'chat', message: entry });
         break;
       }
       case 'host-mic': {
@@ -230,6 +242,7 @@ export class Room extends DurableObject {
       id,
       recording,
       paused,
+      chat: (await this.ctx.storage.get('chat')) || [],
       peers: current.map((m) => ({ id: m.a.id, role: m.a.role, name: m.a.name, muted: !!m.a.muted })),
     });
     for (const m of current) this.sendTo(m.ws, { type: 'peer-joined', peer: { id, role, name, muted } });

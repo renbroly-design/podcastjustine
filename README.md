@@ -6,6 +6,7 @@ Logiciel gratuit pour enregistrer le podcast **À contre clichés** à distance,
 - Les invités ouvrent le lien dans leur navigateur (Mac, Windows, iPhone, Android) : ni compte, ni installation.
 - L'app enregistre **une piste WAV par personne** (48 kHz, 24 bits), en version **brute** et en version **filtrée** (anti-bruit), plus **une vidéo 720p par participant** et une **mosaïque** de tous les participants, animatrice comprise (son prénom s'affiche si elle n'a pas de caméra).
 - Pendant la séance, chacun entend les autres à travers un **filtre anti-bruit** (RNNoise) ; les pistes enregistrées restent brutes.
+- Un **fil de messages** relie l'animatrice et les invités (en cas de problème, chacun peut y envoyer son diagnostic de connexion en un clic).
 - L'enregistrement peut être **mis en pause puis repris** : les passages en pause sont retirés de toutes les pistes, qui restent alignées.
 - Tout est utilisable avec **VoiceOver** (Mac, iPhone), **NVDA** (Windows) et **TalkBack** (Android), au clavier comme à la souris.
 
@@ -53,6 +54,7 @@ Sur Windows, remplacez Cmd par Ctrl. Chaque action existe aussi sous forme de bo
 | Cmd + Maj + C | Copier le lien d'invitation |
 | Cmd + Maj + L | Générer un nouveau lien (l'ancien cesse de fonctionner) |
 | Cmd + Maj + E | Annoncer l'état : service, invités, durée d'enregistrement |
+| Cmd + Maj + T | Aller au champ de message |
 | Cmd + Maj + O | Ouvrir le dossier des enregistrements |
 
 Page des invités : **Alt + Maj + M** (Option + Maj + M sur Mac) pour couper le micro, **Alt + Maj + Q** pour quitter.

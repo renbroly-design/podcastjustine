@@ -1,5 +1,5 @@
 // Fenêtre principale de « À contre clichés Studio ».
-/* global PodcastMesh, EchoDucker, studio */
+/* global PodcastMesh, EchoDucker, ChatUI, studio */
 (function () {
   'use strict';
 
@@ -24,6 +24,7 @@
 
   let denoiseReady = false;
   let ducker = null;
+  let chat = null;
   const rec = {
     active: false,
     paused: false,
@@ -773,6 +774,11 @@
       renderPeople();
     });
     mesh.addEventListener('track', (e) => onTrack(e.detail.peer, e.detail.track));
+    mesh.addEventListener('chat-history', (e) => {
+      chat.clear();
+      for (const m of e.detail.messages) chat.add(m, { mine: m.id === mesh.id, quiet: true });
+    });
+    mesh.addEventListener('chat', (e) => chat.add(e.detail.message, { mine: e.detail.mine }));
     mesh.addEventListener('mic', (e) => {
       const p = participants.get(e.detail.id);
       if (!p) return;
@@ -1108,6 +1114,7 @@
     [`${mod} + Maj + C`, "Copier le lien d'invitation"],
     [`${mod} + Maj + L`, "Générer un nouveau lien d'invitation"],
     [`${mod} + Maj + E`, "Annoncer l'état : service, invités, enregistrement"],
+    [`${mod} + Maj + T`, 'Aller au champ de message'],
     [`${mod} + Maj + O`, 'Ouvrir le dossier des enregistrements'],
     [`${mod} + ,`, 'Réglages du service Cloudflare'],
   ];
@@ -1136,6 +1143,7 @@
       case 'open-folder': studio.openPath(rec.lastDir || null); break;
       case 'settings': showSetup(true); break;
       case 'shortcuts': showShortcuts(); break;
+      case 'chat': $('chat-input').focus(); break;
       case 'theme:system': case 'theme:light': case 'theme:dark': {
         const v = action.split(':')[1];
         $('theme-select').value = v;
@@ -1229,9 +1237,16 @@
       const r = await studio.setTheme($('theme-select').value);
       announce('Thème ' + r.name + '.');
     });
-    $('diag-btn').addEventListener('click', async () => {
+    const diagnosticText = async () => {
       const version = await studio.version();
-      const text = `À contre clichés Studio ${version} (${studio.platform})\n` + (mesh ? await mesh.diagnostics() : 'Service non démarré.');
+      return `À contre clichés Studio ${version} (${studio.platform})\n` + (mesh ? await mesh.diagnostics() : 'Service non démarré.');
+    };
+    chat = new ChatUI({
+      list: $('chat-list'), input: $('chat-input'), sendBtn: $('chat-send'), diagBtn: $('chat-diag'), empty: $('chat-empty'),
+      announce, getMesh: () => mesh, getDiagnostic: diagnosticText,
+    });
+    $('diag-btn').addEventListener('click', async () => {
+      const text = await diagnosticText();
       await studio.copy(text);
       announce('Diagnostic copié. Collez-le dans un message pour le transmettre.');
     });

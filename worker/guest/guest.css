@@ -71,6 +71,11 @@ button[aria-pressed="true"] { background: transparent; color: var(--accent); }
 .recording::before { content: "● "; }
 .recording.paused::before { content: "❚❚ "; }
 #people { padding-left: 1.25rem; }
+.chat { list-style: none; padding: 0; margin: 0 0 .8rem; max-height: 18rem; overflow-y: auto; }
+.chat li { padding: .35rem 0; border-bottom: 1px solid var(--border); }
+.chat-head { margin: 0; font-weight: 700; font-size: 1rem; color: var(--muted); }
+.chat-text { margin: .1rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+textarea { width: 100%; font: inherit; padding: .6rem .8rem; border: 2px solid var(--border); border-radius: .5rem; background: transparent; color: inherit; resize: vertical; }
 figure { margin: 1.5rem 0 0; }
 video { width: 100%; max-width: 40rem; border-radius: .5rem; background: #000; }
 #preview { transform: scaleX(-1); }

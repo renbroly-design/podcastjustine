@@ -67,6 +67,7 @@ function buildMenu() {
       { label: "Mettre en pause ou reprendre l'enregistrement", accelerator: 'CmdOrCtrl+Shift+P', click: menuAction('toggle-pause') },
       { label: 'Couper ou réactiver mon micro', accelerator: 'CmdOrCtrl+Shift+M', click: menuAction('toggle-mute') },
       { label: 'Annoncer l\'état actuel', accelerator: 'CmdOrCtrl+Shift+E', click: menuAction('announce-state') },
+      { label: 'Aller au champ de message', accelerator: 'CmdOrCtrl+Shift+T', click: menuAction('chat') },
       { type: 'separator' },
       { label: 'Ouvrir le dossier des enregistrements', accelerator: 'CmdOrCtrl+Shift+O', click: menuAction('open-folder') },
       ...(isMac ? [] : [
