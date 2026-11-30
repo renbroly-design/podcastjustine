@@ -140,3 +140,10 @@ test('Mises à jour : comparaison des versions', () => {
   assert.ok(!isNewer('v0.1.3', '0.1.3'));
   assert.ok(!isNewer('0.1.2', '0.1.10'));
 });
+
+test('Relais ExpressTURN : adresses construites depuis le serveur', () => {
+  const { staticTurnUrls } = require('../../app/lib/cloudflare');
+  assert.deepStrictEqual(staticTurnUrls('free.expressturn.com:3478'), ['turn:free.expressturn.com:3478?transport=udp', 'turn:free.expressturn.com:3478?transport=tcp']);
+  assert.deepStrictEqual(staticTurnUrls('turn:relay1.expressturn.com'), ['turn:relay1.expressturn.com:3478?transport=udp', 'turn:relay1.expressturn.com:3478?transport=tcp']);
+  assert.strictEqual(staticTurnUrls('pas un serveur'), null);
+});

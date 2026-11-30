@@ -10,6 +10,10 @@ const FATAL_ERRORS = ['unauthorized', 'full', 'invalid-room', 'replaced', 'room-
 const AUDIO_MAX_BITRATE = 256000;
 const VIDEO_MAX_BITRATE = 4000000;
 const RELAY_VIDEO_BITRATE = 1500000;
+// Délai avant de tenter le relais de secours si la connexion directe n'aboutit pas.
+const RELAY_AFTER_MS = 8000;
+const STUCK_AFTER_MS = 25000;
+const isTurn = (u) => /^turns?:/i.test(String(u));
 
 function candidateType(c) {
   const m = /\btyp (\w+)/.exec(c || '');
@@ -40,6 +44,8 @@ class PodcastMesh extends EventTarget {
     this.leaving = false;
     this.retry = 0;
     this.iceServers = [{ urls: ['stun:stun.cloudflare.com:3478'] }];
+    this.directServers = this.iceServers;
+    this.hasRelay = false;
     this.pingTimer = null;
     this.reconnectTimer = null;
   }
@@ -61,6 +67,11 @@ class PodcastMesh extends EventTarget {
         const data = await r.json();
         if (Array.isArray(data.iceServers) && data.iceServers.length) this.iceServers = data.iceServers;
       }
+      // Connexion directe d'abord : uniquement STUN. Le relais (TURN) reste en réserve.
+      this.directServers = this.iceServers
+        .map((s) => ({ ...s, urls: (Array.isArray(s.urls) ? s.urls : [s.urls]).filter((u) => !isTurn(u)) }))
+        .filter((s) => s.urls.length);
+      this.hasRelay = this.iceServers.some((s) => (Array.isArray(s.urls) ? s.urls : [s.urls]).some(isTurn));
     } catch (e) {
       // Le STUN gratuit suffit dans la plupart des cas.
     }
@@ -151,8 +162,8 @@ class PodcastMesh extends EventTarget {
 
   addPeer(info, initiator) {
     if (this.peers.has(info.id)) return;
-    const pc = new RTCPeerConnection({ iceServers: this.iceServers, bundlePolicy: 'max-bundle' });
-    const entry = { info, pc, initiator, pending: [], stream: new MediaStream(), state: 'new', created: Date.now(), localTypes: {}, remoteTypes: {} };
+    const pc = new RTCPeerConnection({ iceServers: this.directServers, bundlePolicy: 'max-bundle' });
+    const entry = { info, pc, initiator, pending: [], stream: new MediaStream(), state: 'new', created: Date.now(), localTypes: {}, remoteTypes: {}, escalated: false };
     this.peers.set(info.id, entry);
     const plan = this.plan(info.role);
 
@@ -186,16 +197,20 @@ class PodcastMesh extends EventTarget {
       entry.state = pc.connectionState;
       this.emit('peer-state', { peer: info, state: pc.connectionState });
       if (pc.connectionState === 'connected') this.tuneSenders(entry);
-      if (pc.connectionState === 'failed' && initiator) {
-        try { pc.restartIce(); } catch (e) { /* ignore */ }
+      if (pc.connectionState === 'failed') {
+        if (this.hasRelay && !entry.escalated) this.escalate(entry, true);
+        else if (initiator) { try { pc.restartIce(); } catch (e) { /* ignore */ } }
       }
     };
     // Si la connexion directe n'aboutit pas, on le signale clairement au lieu de rester « en cours ».
+    entry.relayTimer = setTimeout(() => {
+      if (this.peers.get(info.id) === entry && pc.connectionState !== 'connected') this.escalate(entry, true);
+    }, RELAY_AFTER_MS);
     entry.timer = setTimeout(() => {
       if (this.peers.get(info.id) === entry && pc.connectionState !== 'connected') {
         this.emit('peer-state', { peer: info, state: 'stuck' });
       }
-    }, 20000);
+    }, STUCK_AFTER_MS);
     this.emit('peer-added', { peer: info });
   }
 
@@ -207,10 +222,33 @@ class PodcastMesh extends EventTarget {
     this.send({ type: 'signal', to: entry.info.id, data: { sdp: pc.localDescription.toJSON() } });
   }
 
+  // La connexion directe a échoué : on ajoute le relais de secours et on relance la négociation.
+  escalate(entry, notify) {
+    if (entry.escalated || !this.hasRelay || !this.peers.has(entry.info.id)) return;
+    entry.escalated = true;
+    {
+      try {
+        entry.pc.setConfiguration({ ...entry.pc.getConfiguration(), iceServers: this.iceServers });
+      } catch (e) {
+        // Navigateur qui ne permet pas de changer de serveurs en cours de route :
+        // l'autre participant fournit alors le relais à lui seul, ce qui suffit en général.
+      }
+    }
+    if (notify) this.send({ type: 'signal', to: entry.info.id, data: { escalate: true } });
+    if (entry.initiator) {
+      try { entry.pc.restartIce(); } catch (e) { /* ignore */ }
+    }
+    this.emit('peer-state', { peer: entry.info, state: 'relay-attempt' });
+  }
+
   async onSignal(from, data) {
     const entry = this.peers.get(from);
     if (!entry || !data) return;
     const { pc } = entry;
+    if (data.escalate) {
+      this.escalate(entry, false);
+      return;
+    }
     if (data.sdp) {
       await pc.setRemoteDescription(data.sdp);
       if (data.sdp.type === 'offer') {
@@ -296,6 +334,7 @@ class PodcastMesh extends EventTarget {
     if (!entry) return;
     this.peers.delete(id);
     clearTimeout(entry.timer);
+    clearTimeout(entry.relayTimer);
     try { entry.pc.close(); } catch (e) { /* ignore */ }
     this.emit('peer-left', { peer: entry.info });
   }
@@ -308,7 +347,7 @@ class PodcastMesh extends EventTarget {
   async diagnostics() {
     const lines = [];
     const servers = this.iceServers.map((s) => (Array.isArray(s.urls) ? s.urls : [s.urls]).map((u) => u.split(':')[0]).join('+'));
-    lines.push(`Rôle : ${this.role} ; service : ${this.ws && this.ws.readyState === 1 ? 'connecté' : 'non connecté'} ; serveurs ICE : ${servers.join(', ')}`);
+    lines.push(`Rôle : ${this.role} ; service : ${this.ws && this.ws.readyState === 1 ? 'connecté' : 'non connecté'} ; serveurs ICE : ${servers.join(', ')} ; relais disponible : ${this.hasRelay ? 'oui' : 'non'}`);
     if (!this.peers.size) lines.push('Aucun autre participant.');
     for (const e of this.peers.values()) {
       const pc = e.pc;
@@ -325,7 +364,7 @@ class PodcastMesh extends EventTarget {
         });
       } catch (err) { pair = 'stats indisponibles'; }
       const fmt = (o) => Object.entries(o).map(([k, v]) => `${k}:${v}`).join(' ') || 'aucun';
-      lines.push(`- ${e.info.name} (${e.info.role}) : connexion ${pc.connectionState}, ICE ${pc.iceConnectionState}, collecte ${pc.iceGatheringState}, signalisation ${pc.signalingState} ; candidats locaux ${fmt(e.localTypes)} ; distants ${fmt(e.remoteTypes)} ; chemin ${pair}`);
+      lines.push(`- ${e.info.name} (${e.info.role}) : connexion ${pc.connectionState}, ICE ${pc.iceConnectionState}, collecte ${pc.iceGatheringState}, signalisation ${pc.signalingState}, relais tenté : ${e.escalated ? 'oui' : 'non'} ; candidats locaux ${fmt(e.localTypes)} ; distants ${fmt(e.remoteTypes)} ; chemin ${pair}`);
     }
     lines.push('Navigateur : ' + navigator.userAgent);
     return lines.join('\n');

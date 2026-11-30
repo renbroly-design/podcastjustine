@@ -32,48 +32,52 @@ function cleanName(value) {
   return value.replace(/[\u0000-\u001f\u007f<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
 }
 
-// Relais gratuit Metered (Open Relay) : l'adresse complète des identifiants, clé comprise.
-async function meteredServers(env, fallback) {
-  try {
-    const r = await fetch(env.TURN_CREDENTIALS_URL, { headers: { Accept: 'application/json' } });
-    if (!r.ok) throw new Error('Metered ' + r.status);
-    let servers = await r.json();
-    if (servers && !Array.isArray(servers)) servers = servers.iceServers;
-    if (!Array.isArray(servers) || !servers.length) throw new Error('Réponse vide');
-    return json({ iceServers: [...fallback, ...servers] });
-  } catch (e) {
-    return json({ iceServers: fallback, warning: 'turn-unavailable' });
-  }
+// ---------- Relais de secours (TURN), tous facultatifs et cumulables ----------
+// Les participants commencent toujours en connexion directe (STUN) ; le relais
+// n'est ajouté que si la connexion directe échoue (voir shared/mesh.js).
+
+async function cloudflareTurn(env) {
+  const r = await fetch(
+    'https://rtc.live.cloudflare.com/v1/turn/keys/' + env.TURN_KEY_ID + '/credentials/generate-ice-servers',
+    {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + env.TURN_KEY_API_TOKEN, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ttl: 86400 }),
+    },
+  );
+  if (!r.ok) throw new Error('Cloudflare TURN ' + r.status);
+  const data = await r.json();
+  return Array.isArray(data.iceServers) ? data.iceServers : [data.iceServers];
+}
+
+async function meteredTurn(env) {
+  const r = await fetch(env.TURN_CREDENTIALS_URL, { headers: { Accept: 'application/json' } });
+  if (!r.ok) throw new Error('Metered ' + r.status);
+  const data = await r.json();
+  return Array.isArray(data) ? data : data.iceServers || [];
+}
+
+function staticTurn(env) {
+  const urls = String(env.TURN_STATIC_URLS || '').split(',').map((u) => u.trim()).filter(Boolean);
+  if (!urls.length || !env.TURN_STATIC_USERNAME || !env.TURN_STATIC_PASSWORD) return [];
+  return [{ urls, username: env.TURN_STATIC_USERNAME, credential: env.TURN_STATIC_PASSWORD }];
 }
 
 async function iceServers(env) {
-  const fallback = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
-  if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) {
-    if (env.TURN_CREDENTIALS_URL) return meteredServers(env, fallback);
-    return json({ iceServers: fallback });
-  }
-  try {
-    const r = await fetch(
-      'https://rtc.live.cloudflare.com/v1/turn/keys/' + env.TURN_KEY_ID + '/credentials/generate-ice-servers',
-      {
-        method: 'POST',
-        headers: { Authorization: 'Bearer ' + env.TURN_KEY_API_TOKEN, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ttl: 86400 }),
-      },
-    );
-    if (!r.ok) throw new Error('TURN ' + r.status);
-    const data = await r.json();
-    let servers = data.iceServers;
-    if (!Array.isArray(servers)) servers = [servers];
-    // Le port 53 est souvent bloqué par les navigateurs : on l'écarte.
-    servers = servers
-      .filter(Boolean)
-      .map((s) => ({ ...s, urls: (Array.isArray(s.urls) ? s.urls : [s.urls]).filter((u) => !/:53(\?|$)/.test(u)) }))
-      .filter((s) => s.urls.length);
-    return json({ iceServers: servers.length ? servers : fallback });
-  } catch (e) {
-    return json({ iceServers: fallback, warning: 'turn-unavailable' });
-  }
+  const stun = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
+  const sources = [];
+  if (env.TURN_KEY_ID && env.TURN_KEY_API_TOKEN) sources.push(cloudflareTurn(env));
+  if (env.TURN_CREDENTIALS_URL) sources.push(meteredTurn(env));
+  const results = await Promise.allSettled(sources);
+  let turn = staticTurn(env);
+  for (const res of results) if (res.status === 'fulfilled') turn = turn.concat(res.value || []);
+  // Le port 53 est souvent bloqué par les navigateurs, et seuls les serveurs TURN nous intéressent ici.
+  turn = turn
+    .filter(Boolean)
+    .map((s) => ({ ...s, urls: (Array.isArray(s.urls) ? s.urls : [s.urls]).filter((u) => /^turns?:/.test(u) && !/:53(\?|$)/.test(u)) }))
+    .filter((s) => s.urls.length);
+  const failed = results.some((r) => r.status === 'rejected');
+  return json({ iceServers: [...stun, ...turn], ...(failed ? { warning: 'turn-partial' } : {}) });
 }
 
 export default {

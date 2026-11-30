@@ -36,24 +36,47 @@
         <label for="setup-token">Information 2 : jeton d'installation</label>
         <input id="setup-token" type="password" autocomplete="off" spellcheck="false" aria-describedby="setup-keep-help">
       </div>
-      <div class="field">
-        <label for="setup-turn-id">Information 3 : identifiant TURN (facultatif)</label>
-        <input id="setup-turn-id" type="text" autocomplete="off" spellcheck="false" aria-describedby="setup-turn-help">
-      </div>
-      <div class="field">
-        <label for="setup-turn-token">Information 4 : jeton TURN (facultatif)</label>
-        <input id="setup-turn-token" type="password" autocomplete="off" spellcheck="false" aria-describedby="setup-turn-help setup-keep-help">
-        <p id="setup-turn-help" class="help">Le relais de secours est facultatif : Cloudflare demande une carte bancaire pour l'activer. Sans lui, les invités se connectent directement, ce qui fonctionne dans la grande majorité des cas. Laissez ces deux champs vides si vous ne l'avez pas.</p>
-      </div>
-      <div class="field">
-        <label for="setup-turn-url">Relais gratuit Metered (facultatif) : adresse des identifiants</label>
-        <input id="setup-turn-url" type="password" autocomplete="off" spellcheck="false" aria-describedby="setup-turn-url-help">
-        <p id="setup-turn-url-help" class="help">Recommandé : sans carte bancaire, 20 Go par mois. Il permet aux invités derrière un réseau qui bloque la connexion directe de participer quand même. Collez l'adresse complète qui commence par https:// et contient apiKey (voir le tutoriel).</p>
-      </div>
-      <div class="field check" id="setup-remove-turn-url-wrap" hidden>
-        <input id="setup-remove-turn-url" type="checkbox">
-        <label for="setup-remove-turn-url">Supprimer le relais Metered déjà enregistré</label>
-      </div>
+      <fieldset class="relays">
+        <legend>Relais de secours (facultatif)</legend>
+        <p class="help" id="relay-intro">Utilisé uniquement si la connexion directe avec un invité échoue (réseau qui la bloque). Vous pouvez en renseigner un, plusieurs ou aucun.</p>
+        <h3>ExpressTURN (recommandé : gratuit, 1 000 Go par mois, sans carte bancaire)</h3>
+        <div class="field">
+          <label for="setup-static-server">Serveur ExpressTURN</label>
+          <input id="setup-static-server" type="text" autocomplete="off" spellcheck="false" placeholder="free.expressturn.com:3478" aria-describedby="setup-static-help">
+        </div>
+        <div class="field">
+          <label for="setup-static-user">Nom d'utilisateur ExpressTURN</label>
+          <input id="setup-static-user" type="text" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="field">
+          <label for="setup-static-pass">Mot de passe ExpressTURN</label>
+          <input id="setup-static-pass" type="password" autocomplete="off" spellcheck="false" aria-describedby="setup-static-help">
+          <p id="setup-static-help" class="help">Les trois informations sont dans le tableau de bord ExpressTURN (voir le tutoriel). Laissez vide le mot de passe pour conserver celui déjà enregistré.</p>
+        </div>
+        <div class="field check" id="setup-remove-static-wrap" hidden>
+          <input id="setup-remove-static" type="checkbox">
+          <label for="setup-remove-static">Supprimer le relais ExpressTURN déjà enregistré</label>
+        </div>
+        <h3>Metered (gratuit, 500 Mo par mois)</h3>
+        <div class="field">
+          <label for="setup-turn-url">Adresse des identifiants Metered</label>
+          <input id="setup-turn-url" type="password" autocomplete="off" spellcheck="false" aria-describedby="setup-turn-url-help">
+          <p id="setup-turn-url-help" class="help">L'adresse complète qui commence par https:// et contient apiKey (voir le tutoriel).</p>
+        </div>
+        <div class="field check" id="setup-remove-turn-url-wrap" hidden>
+          <input id="setup-remove-turn-url" type="checkbox">
+          <label for="setup-remove-turn-url">Supprimer le relais Metered déjà enregistré</label>
+        </div>
+        <h3>Cloudflare TURN (1 000 Go par mois, carte bancaire exigée par Cloudflare)</h3>
+        <div class="field">
+          <label for="setup-turn-id">Information 3 : identifiant TURN Cloudflare</label>
+          <input id="setup-turn-id" type="text" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="field">
+          <label for="setup-turn-token">Information 4 : jeton TURN Cloudflare</label>
+          <input id="setup-turn-token" type="password" autocomplete="off" spellcheck="false" aria-describedby="setup-keep-help">
+        </div>
+      </fieldset>
       <p id="setup-keep-help" class="help" hidden>Laissez les jetons et l'adresse du relais vides pour conserver ceux déjà enregistrés.</p>
       <div class="field check">
         <input id="setup-show" type="checkbox">
