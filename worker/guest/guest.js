@@ -44,7 +44,7 @@
     for (const p of people.values()) {
       const li = document.createElement('li');
       const role = p.role === 'host' ? ' (animatrice)' : '';
-      const st = p.state === 'connected' ? 'connecté(e)' : p.state === 'failed' ? 'connexion difficile' : 'connexion en cours';
+      const st = p.state === 'connected' ? 'connecté(e)' : p.state === 'stuck' ? 'connexion bloquée' : p.state === 'failed' ? 'connexion difficile' : 'connexion en cours';
       li.textContent = p.name + role + ' : ' + st;
       ul.appendChild(li);
     }
@@ -56,6 +56,8 @@
       setState("En attente de l'animatrice…", 'warn');
     } else if (host.state === 'connected') {
       setState('Connexion active : vous êtes en ligne avec le podcast À contre cliché.', 'ok');
+    } else if (host.state === 'stuck') {
+      setState("La connexion avec l'animatrice n'arrive pas à s'établir. Votre réseau la bloque peut-être : essayez un autre réseau (par exemple le partage de connexion de votre téléphone).", 'warn');
     } else if (host.state === 'failed' || host.state === 'disconnected') {
       setState('Connexion difficile avec l\'animatrice, nouvelle tentative en cours…', 'warn');
     } else {
@@ -269,6 +271,15 @@
 
   $('join-form').addEventListener('submit', join);
   $('mute-btn').addEventListener('click', toggleMute);
+  $('diag-btn').addEventListener('click', async () => {
+    const text = mesh ? await mesh.diagnostics() : 'Pas connecté.';
+    try {
+      await navigator.clipboard.writeText(text);
+      announce('Diagnostic copié. Collez-le dans un message pour le transmettre.');
+    } catch (e) {
+      window.prompt('Copiez ce diagnostic :', text);
+    }
+  });
   $('leave-btn').addEventListener('click', leave);
   $('rejoin-btn').addEventListener('click', () => {
     $('join-btn').disabled = false;
