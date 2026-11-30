@@ -55,7 +55,7 @@ test('Noms de fichiers sûrs et uniques', () => {
   const used = new Set();
   assert.strictEqual(uniqueName('Marc', used), 'Marc');
   assert.strictEqual(uniqueName('marc', used), 'marc-2');
-  assert.match(fileBase(new Date(2026, 10, 29), 'Justine'), /^2026-11-29_AContreCliche_Justine$/);
+  assert.match(fileBase(new Date(2026, 10, 29), 'Justine'), /^2026-11-29_AContreCliches_Justine$/);
 });
 
 test('Séance : pistes alignées, reconnexion sur la même piste, vidéos numérotées', () => {
@@ -78,7 +78,7 @@ test('Séance : pistes alignées, reconnexion sur la même piste, vidéos numér
   assert.ok(names.some((n) => /_Marc_brut\.wav$/.test(n)));
   assert.ok(names.some((n) => /_Marc_video\.mp4$/.test(n)));
   assert.ok(names.some((n) => /_Marc_video-2\.mp4$/.test(n)));
-  assert.ok(names.some((n) => /_AContreCliche_mosaique\.mp4$/.test(n)));
+  assert.ok(names.some((n) => /_AContreCliches_mosaique\.mp4$/.test(n)));
   assert.ok(v1 !== v2 && m);
 });
 

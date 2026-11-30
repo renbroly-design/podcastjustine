@@ -1,4 +1,4 @@
-// Fenêtre principale de « À contre cliché Studio ».
+// Fenêtre principale de « À contre clichés Studio ».
 /* global PodcastMesh, studio */
 (function () {
   'use strict';
@@ -15,13 +15,21 @@
   let mixDest = null;
   let localStream = null;
   let local = null; // capture du micro de l'animatrice
+  let camStream = null; // caméra de l'animatrice (facultative)
+  let camVideoEl = null;
   let serviceState = 'connecting';
   let reconfiguring = false;
   const participants = new Map(); // id du pair -> participant
   let joinOrder = 0;
 
+  let denoiseReady = false;
   const rec = {
     active: false,
+    paused: false,
+    pauseFrame: 0,
+    pauses: [], // passages en pause : [début, fin] en échantillons
+    pauseStartedAt: 0,
+    pausedMs: 0,
     busy: false,
     startFrame: 0,
     startedAt: 0,
@@ -72,7 +80,7 @@
     const g = guests();
     if (!g.length) parts.push('Aucun invité.');
     else parts.push(plural(g.length, 'invité', 'invités') + ' : ' + g.map((p) => p.info.name + (p.state === 'connected' ? '' : ', connexion en cours')).join(' ; ') + '.');
-    if (rec.active) parts.push('Enregistrement en cours depuis ' + formatDuration(Date.now() - rec.startedAt, true) + '.');
+    if (rec.active) parts.push((rec.paused ? 'Enregistrement en pause, ' : 'Enregistrement en cours, ') + formatDuration(recordedMs(), true) + ' enregistrées.');
     else parts.push("Pas d'enregistrement en cours.");
     const t = localStream && localStream.getAudioTracks()[0];
     if (t && !t.enabled) parts.push('Votre micro est coupé.');
@@ -175,6 +183,14 @@
     if (ctx) return;
     ctx = new AudioContext({ sampleRate: SAMPLE_RATE, latencyHint: 'interactive' });
     await ctx.audioWorklet.addModule('capture-worklet.js');
+    try {
+      await ctx.audioWorklet.addModule('../../shared/worklets/shim.js');
+      await ctx.audioWorklet.addModule('../../shared/worklets/denoise.js');
+      denoiseReady = true;
+    } catch (e) {
+      denoiseReady = false; // on entend alors le son sans filtre
+    }
+    window.__denoise = denoiseReady ? 'ready' : 'off';
     masterGain = ctx.createGain();
     masterGain.gain.value = config.volume / 100;
     masterGain.connect(ctx.destination);
@@ -218,15 +234,23 @@
     source.connect(node);
     node.connect(sink);
     sink.connect(ctx.destination);
-    if (playback) source.connect(masterGain);
-    source.connect(mixDest);
-    const cap = { track, el, source, node, sink, key: null, pending: [] };
+    // Écoute et mosaïque : son filtré (anti-bruit) ; l'enregistrement WAV, lui, reste brut.
+    let filtered = source;
+    let dn = null;
+    if (denoiseReady) {
+      try {
+        dn = new AudioWorkletNode(ctx, 'denoise', { outputChannelCount: [1] });
+        source.connect(dn);
+        filtered = dn;
+      } catch (e) { dn = null; }
+    }
+    if (playback) filtered.connect(masterGain);
+    filtered.connect(mixDest);
+    const cap = { track, el, source, node, sink, dn, key: null, pending: [] };
     node.port.onmessage = (e) => {
       if (!rec.active) return;
-      const offset = e.data.frame - rec.startFrame;
-      if (offset + e.data.data.length <= 0) return;
-      if (cap.key) studio.rec.audio(cap.key, offset, e.data.data);
-      else cap.pending.push([offset, e.data.data]);
+      if (cap.key) sendAudio(cap.key, e.data.frame, e.data.data);
+      else cap.pending.push([e.data.frame, e.data.data]);
     };
     return cap;
   }
@@ -238,6 +262,7 @@
       try { cap.source.disconnect(); } catch (e) { /* ignore */ }
       try { cap.node.disconnect(); } catch (e) { /* ignore */ }
       try { cap.sink.disconnect(); } catch (e) { /* ignore */ }
+      if (cap.dn) { try { cap.dn.disconnect(); } catch (e) { /* ignore */ } }
     }, 200);
     cap.el.srcObject = null;
     cap.el.remove();
@@ -249,8 +274,36 @@
     const res = await studio.rec.openAudio(key, name);
     if (!res || !rec.active) return null;
     cap.key = key;
-    for (const [offset, data] of cap.pending.splice(0)) studio.rec.audio(key, offset, data);
+    for (const [frame, data] of cap.pending.splice(0)) sendAudio(key, frame, data);
     return res.name;
+  }
+
+  // Écrit un bloc de son en retirant les passages en pause, pour que toutes les pistes restent alignées.
+  function sendAudio(key, frame, data) {
+    const cuts = rec.paused ? rec.pauses.concat([[rec.pauseFrame, Infinity]]) : rec.pauses;
+    const end = frame + data.length;
+    let pos = Math.max(frame, rec.startFrame);
+    while (pos < end) {
+      const inside = cuts.find((c) => pos >= c[0] && pos < c[1]);
+      if (inside) { pos = Math.min(end, inside[1]); continue; }
+      let segEnd = end;
+      for (const c of cuts) if (c[0] > pos && c[0] < segEnd) segEnd = c[0];
+      let removed = 0;
+      for (const c of cuts) if (c[1] <= pos) removed += c[1] - c[0];
+      studio.rec.audio(key, pos - rec.startFrame - removed, data.slice(pos - frame, segEnd - frame));
+      pos = segEnd;
+    }
+  }
+
+  function nowFrame() {
+    return Math.round(ctx.currentTime * ctx.sampleRate);
+  }
+
+  function pausedTotalFrames(upTo) {
+    let t = 0;
+    for (const c of rec.pauses) t += c[1] - c[0];
+    if (rec.paused) t += upTo - rec.pauseFrame;
+    return t;
   }
 
   function guestKey(p) {
@@ -293,7 +346,17 @@
       recorder.onerror = () => { try { recorder.stop(); } catch (e) { resolve(); } };
     });
     recorder.start(1000);
+    if (rec.paused) { try { recorder.pause(); } catch (e) { /* ignore */ } }
     return handle;
+  }
+
+  // Met en pause ou reprend toutes les vidéos en cours d'enregistrement.
+  function allVideoHandles() {
+    const list = [];
+    for (const p of guests()) if (p.videoRec && p.videoRec !== 'starting') list.push(p.videoRec);
+    if (rec.hostVideo && rec.hostVideo !== 'starting') list.push(rec.hostVideo);
+    if (rec.mosaic && rec.mosaic.handle) list.push(rec.mosaic.handle);
+    return list;
   }
 
   async function stopFileRecorder(handle) {
@@ -314,7 +377,20 @@
     else await stopFileRecorder(handle);
   }
 
-  // Mosaïque 1280×720 des invités, avec le son de tout le monde.
+  // Vidéo de l'animatrice (si une caméra est choisie), avec son micro pour la synchronisation.
+  async function startHostVideo() {
+    const vt = camStream && camStream.getVideoTracks()[0];
+    if (!rec.active || rec.hostVideo || !vt || vt.readyState !== 'live') return;
+    const tracks = [vt];
+    const at = localStream && localStream.getAudioTracks()[0];
+    if (at) tracks.push(at);
+    rec.hostVideo = 'starting';
+    const handle = await startFileRecorder(new MediaStream(tracks), 'video', config.hostName, 6000000);
+    if (rec.hostVideo === 'starting') rec.hostVideo = handle;
+    else await stopFileRecorder(handle);
+  }
+
+  // Mosaïque 1280×720 de TOUS les participants (animatrice comprise), avec le son de tout le monde.
   function mosaicLayout(n) {
     const W = 1280; const H = 720;
     if (n <= 1) return [[0, 0, W, H]];
@@ -325,22 +401,29 @@
   function drawMosaic(c2d) {
     c2d.fillStyle = '#000';
     c2d.fillRect(0, 0, 1280, 720);
-    const vids = guests().filter((p) => p.videoEl && p.videoEl.videoWidth > 0).sort((a, b) => a.order - b.order);
-    if (!vids.length) {
-      c2d.fillStyle = '#ffb59b';
-      c2d.font = 'bold 54px system-ui, sans-serif';
-      c2d.textAlign = 'center';
-      c2d.textBaseline = 'middle';
-      c2d.fillText('À contre cliché', 640, 360);
-      return;
+    // L'animatrice d'abord, puis les invités dans leur ordre d'arrivée.
+    const tiles = [{ name: config.hostName, video: camVideoEl && camVideoEl.videoWidth > 0 ? camVideoEl : null }];
+    for (const p of guests().sort((a, b) => a.order - b.order)) {
+      tiles.push({ name: p.info.name, video: p.videoEl && p.videoEl.videoWidth > 0 ? p.videoEl : null });
     }
-    const cells = mosaicLayout(vids.length);
-    vids.slice(0, 4).forEach((p, i) => {
+    const cells = mosaicLayout(Math.min(tiles.length, 4));
+    tiles.slice(0, 4).forEach((t, i) => {
       const [x, y, w, h] = cells[i];
-      const vw = p.videoEl.videoWidth; const vh = p.videoEl.videoHeight;
-      const scale = Math.min(w / vw, h / vh);
-      const dw = vw * scale; const dh = vh * scale;
-      c2d.drawImage(p.videoEl, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+      if (t.video) {
+        const vw = t.video.videoWidth; const vh = t.video.videoHeight;
+        const scale = Math.min(w / vw, h / vh);
+        const dw = vw * scale; const dh = vh * scale;
+        c2d.drawImage(t.video, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+      } else {
+        // Participant sans caméra : une vignette avec son prénom.
+        c2d.fillStyle = '#211f1d';
+        c2d.fillRect(x + 4, y + 4, w - 8, h - 8);
+        c2d.fillStyle = '#ffb59b';
+        c2d.font = `bold ${tiles.length === 1 ? 64 : 40}px system-ui, sans-serif`;
+        c2d.textAlign = 'center';
+        c2d.textBaseline = 'middle';
+        c2d.fillText(t.name, x + w / 2, y + h / 2);
+      }
     });
   }
 
@@ -363,6 +446,74 @@
     rec.mosaic = null;
     await stopFileRecorder(m.handle);
     clearInterval(m.timer);
+  }
+
+  // ======================= Caméra de l'animatrice =======================
+  // camId : '' = caméra par défaut, 'none' = pas de caméra, sinon l'identifiant choisi.
+  async function openCamera(camId) {
+    if (camStream) { camStream.getTracks().forEach((t) => t.stop()); camStream = null; }
+    if (camId === 'none') { showHostTile(); return; }
+    const video = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } };
+    if (camId) video.deviceId = { exact: camId };
+    try {
+      camStream = await navigator.mediaDevices.getUserMedia({ video, audio: false });
+    } catch (e) {
+      if (camId) {
+        try { camStream = await navigator.mediaDevices.getUserMedia({ video: { ...video, deviceId: undefined }, audio: false }); } catch (e2) { camStream = null; }
+      }
+    }
+    showHostTile();
+  }
+
+  function showHostTile() {
+    let fig = $('host-figure');
+    if (!camStream) {
+      if (fig) fig.remove();
+      camVideoEl = null;
+      updateVideosEmpty();
+      return;
+    }
+    if (!fig) {
+      fig = document.createElement('figure');
+      fig.id = 'host-figure';
+      const video = document.createElement('video');
+      video.autoplay = true;
+      video.muted = true;
+      video.playsInline = true;
+      video.className = 'mirror';
+      const cap = document.createElement('figcaption');
+      const name = document.createElement('span');
+      name.id = 'host-figure-name';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = 'Plein écran';
+      btn.setAttribute('aria-label', 'Afficher votre vidéo en plein écran');
+      btn.addEventListener('click', () => video.requestFullscreen().catch(() => announce('Plein écran impossible.', true)));
+      cap.append(name, btn);
+      fig.append(video, cap);
+      $('videos').prepend(fig);
+      camVideoEl = video;
+    }
+    $('host-figure-name').textContent = (config ? config.hostName : 'Vous') + ' (vous)';
+    camVideoEl.setAttribute('aria-label', 'Votre vidéo');
+    camVideoEl.srcObject = camStream;
+    camVideoEl.play().catch(() => {});
+    updateVideosEmpty();
+  }
+
+  function updateVideosEmpty() {
+    $('videos-empty').hidden = !!$('videos').querySelector('figure');
+  }
+
+  async function changeCam() {
+    const id = $('cam-select').value;
+    const hadVideo = rec.hostVideo && rec.hostVideo !== 'starting' ? rec.hostVideo : null;
+    if (hadVideo) { rec.hostVideo = null; await stopFileRecorder(hadVideo); }
+    await openCamera(id);
+    await studio.setConfig({ camId: id });
+    config.camId = id;
+    if (rec.active) startHostVideo();
+    announce(id === 'none' ? 'Caméra désactivée : votre prénom apparaîtra dans la mosaïque.' : (camStream ? 'Caméra activée.' : 'Impossible d\'utiliser cette caméra.'), !camStream && id !== 'none');
   }
 
   // ======================= Participants =======================
@@ -419,7 +570,7 @@
     }
     p.videoEl.srcObject = new MediaStream([track]);
     p.videoEl.play().catch(() => {});
-    $('videos-empty').hidden = true;
+    updateVideosEmpty();
   }
 
   async function removeParticipant(info) {
@@ -431,7 +582,7 @@
     p.videoRec = null;
     if (vr && vr !== 'starting') stopFileRecorder(vr);
     if (p.figure) p.figure.remove();
-    $('videos-empty').hidden = guests().some((g) => g.figure);
+    updateVideosEmpty();
     renderPeople();
   }
 
@@ -479,7 +630,7 @@
       if (state === 'connected') {
         setPill('Service connecté', 'ok');
         if (before !== 'connected') announce('Service connecté : les invités peuvent rejoindre avec le lien.');
-        if (rec.active) mesh.setRecording(true);
+        if (rec.active) mesh.setRecording(true, rec.paused);
       } else if (state === 'reconnecting') {
         setPill('Reconnexion au service…', 'warn');
         if (before === 'connected') announce('Connexion au service perdue, reconnexion en cours…', true);
@@ -541,6 +692,7 @@
     } catch (e) {
       announce("Impossible d'accéder à votre micro. Autorisez le micro pour cette app dans les réglages du système, puis relancez-la.", true);
     }
+    if (!camStream && config.camId !== 'none') await openCamera(config.camId || '');
     await refreshDevices();
     startMesh();
     // Mise à jour silencieuse du service si l'app en contient une version plus récente.
@@ -574,16 +726,27 @@
   }
 
   // ======================= Enregistrement =======================
+  function recordedMs() {
+    if (!rec.active) return 0;
+    const pausedNow = rec.paused ? Date.now() - rec.pauseStartedAt : 0;
+    return Date.now() - rec.startedAt - rec.pausedMs - pausedNow;
+  }
+
   function updateRecUi() {
     const btn = $('rec-btn');
     btn.dataset.active = String(rec.active);
     btn.textContent = rec.active ? "Arrêter l'enregistrement" : "Démarrer l'enregistrement";
     btn.disabled = rec.busy;
-    $('timer').classList.toggle('live', rec.active);
+    const pb = $('pause-btn');
+    pb.disabled = !rec.active || rec.busy;
+    pb.textContent = rec.paused ? "Reprendre l'enregistrement" : "Mettre en pause l'enregistrement";
+    pb.setAttribute('aria-pressed', String(rec.paused));
+    $('timer').classList.toggle('live', rec.active && !rec.paused);
+    $('timer').classList.toggle('paused', rec.active && rec.paused);
   }
 
   function tick() {
-    $('timer').textContent = 'Durée : ' + formatDuration(rec.active ? Date.now() - rec.startedAt : 0);
+    $('timer').textContent = 'Durée : ' + formatDuration(recordedMs()) + (rec.paused ? ' (en pause)' : '');
   }
 
   async function startRecording() {
@@ -594,8 +757,11 @@
       if (ctx.state === 'suspended') await ctx.resume();
       const res = await studio.rec.start({ sampleRate: ctx.sampleRate });
       rec.dir = res.dir;
-      rec.startFrame = Math.round(ctx.currentTime * ctx.sampleRate);
+      rec.startFrame = nowFrame();
       rec.startedAt = Date.now();
+      rec.paused = false;
+      rec.pauses = [];
+      rec.pausedMs = 0;
       rec.active = true;
       if (local) await attachTrackFile(local, 'animatrice', config.hostName);
       for (const p of guests()) {
@@ -605,8 +771,9 @@
         }
         startGuestVideo(p);
       }
+      startHostVideo();
       await startMosaic();
-      if (mesh) mesh.setRecording(true);
+      if (mesh) mesh.setRecording(true, false);
       rec.timer = setInterval(tick, 1000);
       tick();
       $('rec-status').textContent = 'Enregistrement dans : ' + rec.dir;
@@ -620,18 +787,52 @@
     updateRecUi();
   }
 
+  // Pause : le son et les vidéos ne sont plus enregistrés ; à la reprise, l'enregistrement
+  // continue dans les mêmes fichiers, sans trou (toutes les pistes restent alignées).
+  function pauseRecording() {
+    if (!rec.active || rec.busy || rec.paused) return;
+    rec.paused = true;
+    rec.pauseFrame = nowFrame();
+    rec.pauseStartedAt = Date.now();
+    for (const h of allVideoHandles()) { try { if (h.recorder.state === 'recording') h.recorder.pause(); } catch (e) { /* ignore */ } }
+    if (mesh) mesh.setRecording(true, true);
+    updateRecUi();
+    tick();
+    announce("Enregistrement en pause.");
+  }
+
+  function resumeRecording() {
+    if (!rec.active || rec.busy || !rec.paused) return;
+    rec.pauses.push([rec.pauseFrame, nowFrame()]);
+    rec.pausedMs += Date.now() - rec.pauseStartedAt;
+    rec.paused = false;
+    for (const h of allVideoHandles()) { try { if (h.recorder.state === 'paused') h.recorder.resume(); } catch (e) { /* ignore */ } }
+    if (mesh) mesh.setRecording(true, false);
+    updateRecUi();
+    tick();
+    announce("L'enregistrement reprend.");
+  }
+
+  function togglePause() {
+    if (!rec.active) { announce("Aucun enregistrement en cours.", true); return; }
+    if (rec.paused) resumeRecording();
+    else pauseRecording();
+  }
+
   async function stopRecording() {
     if (!rec.active || rec.busy) return;
     rec.busy = true;
-    const totalFrames = Math.round(ctx.currentTime * ctx.sampleRate) - rec.startFrame;
-    const duration = Date.now() - rec.startedAt;
+    const endFrame = nowFrame();
+    const totalFrames = endFrame - rec.startFrame - pausedTotalFrames(endFrame);
+    const duration = recordedMs();
     // Vide les derniers échantillons en attente dans chaque capture.
     for (const cap of [local, ...guests().map((p) => p.cap)]) if (cap) cap.node.port.postMessage('flush');
     await new Promise((r) => setTimeout(r, 150));
     rec.active = false;
+    rec.paused = false;
     clearInterval(rec.timer);
     updateRecUi();
-    if (mesh) mesh.setRecording(false);
+    if (mesh) mesh.setRecording(false, false);
     announce('Enregistrement arrêté. Finalisation des fichiers…');
     const videoStops = [];
     for (const p of guests()) {
@@ -639,6 +840,9 @@
       p.videoRec = null;
       if (vr && vr !== 'starting') videoStops.push(stopFileRecorder(vr));
     }
+    const hv = rec.hostVideo;
+    rec.hostVideo = null;
+    if (hv && hv !== 'starting') videoStops.push(stopFileRecorder(hv));
     videoStops.push(stopMosaic());
     await Promise.all(videoStops);
     for (const cap of [local, ...guests().map((p) => p.cap)]) if (cap) { cap.key = null; cap.pending = []; }
@@ -658,7 +862,7 @@
         announce(`Enregistrement terminé : ${plural(res.raw.length, 'piste', 'pistes')}, en versions brute et filtrée. Utilisez « Ouvrir le dossier des enregistrements » pour y accéder.`);
       } else {
         $('rec-status').textContent = 'Pistes brutes enregistrées dans : ' + res.dir + '. Le filtre a échoué : ' + dn.message;
-        announce('Les pistes brutes sont enregistrées, mais la création des versions filtrées a échoué.', true);
+        announce('Les pistes brutes sont enregistrées, mais la création des versions filtrées a échoué : ' + dn.message, true);
       }
     }
     rec.lastDir = res && res.dir;
@@ -711,6 +915,27 @@
     };
     fill($('mic-select'), 'audioinput', config.micId);
     fill($('out-select'), 'audiooutput', config.outputId);
+    const cams = devices.filter((d) => d.kind === 'videoinput' && d.deviceId);
+    const cs = $('cam-select');
+    cs.textContent = '';
+    const none = document.createElement('option');
+    none.value = 'none';
+    none.textContent = 'Aucune caméra (prénom affiché dans la mosaïque)';
+    cs.appendChild(none);
+    if (cams.length) {
+      const def = document.createElement('option');
+      def.value = '';
+      def.textContent = 'Caméra par défaut du système';
+      cs.appendChild(def);
+    }
+    cams.forEach((d, i) => {
+      const o = document.createElement('option');
+      o.value = d.deviceId;
+      o.textContent = d.label || `Caméra ${i + 1}`;
+      cs.appendChild(o);
+    });
+    const wanted = config.camId === undefined ? '' : config.camId;
+    cs.value = [...cs.options].some((o) => o.value === wanted) ? wanted : (cams.length ? '' : 'none');
   }
 
   async function changeMic() {
@@ -756,6 +981,7 @@
   const mod = isMac ? 'Cmd' : 'Ctrl';
   const SHORTCUTS = [
     [`${mod} + Maj + R`, "Démarrer ou arrêter l'enregistrement"],
+    [`${mod} + Maj + P`, "Mettre en pause ou reprendre l'enregistrement"],
     [`${mod} + Maj + M`, 'Couper ou réactiver mon micro'],
     [`${mod} + Maj + C`, "Copier le lien d'invitation"],
     [`${mod} + Maj + L`, "Générer un nouveau lien d'invitation"],
@@ -782,6 +1008,7 @@
       case 'new-link': if (creds) newLink(); break;
       case 'copy-link': if (creds) copyLink(); break;
       case 'toggle-record': toggleRecording(); break;
+      case 'toggle-pause': togglePause(); break;
       case 'toggle-mute': toggleMute(); break;
       case 'announce-state': announce(stateSummary()); break;
       case 'open-folder': studio.openPath(rec.lastDir || null); break;
@@ -846,6 +1073,8 @@
     $('copy-link').addEventListener('click', copyLink);
     $('new-link').addEventListener('click', newLink);
     $('rec-btn').addEventListener('click', toggleRecording);
+    $('pause-btn').addEventListener('click', togglePause);
+    $('cam-select').addEventListener('change', changeCam);
     $('open-folder').addEventListener('click', () => studio.openPath(rec.lastDir || null));
     $('volume').addEventListener('input', () => setVolume($('volume').value, false));
     $('volume').addEventListener('change', () => setVolume($('volume').value, true));
@@ -870,7 +1099,7 @@
     $('show-shortcuts').addEventListener('click', showShortcuts);
     $('diag-btn').addEventListener('click', async () => {
       const version = await studio.version();
-      const text = `À contre cliché Studio ${version} (${studio.platform})\n` + (mesh ? await mesh.diagnostics() : 'Service non démarré.');
+      const text = `À contre clichés Studio ${version} (${studio.platform})\n` + (mesh ? await mesh.diagnostics() : 'Service non démarré.');
       await studio.copy(text);
       announce('Diagnostic copié. Collez-le dans un message pour le transmettre.');
     });

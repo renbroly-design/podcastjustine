@@ -1,4 +1,4 @@
-// Page des invités du podcast « À contre cliché ».
+// Page des invités du podcast « À contre clichés ».
 /* global PodcastMesh */
 (function () {
   'use strict';
@@ -55,7 +55,7 @@
     if (!host) {
       setState("En attente de l'animatrice…", 'warn');
     } else if (host.state === 'connected') {
-      setState('Connexion active : vous êtes en ligne avec le podcast À contre cliché.', 'ok');
+      setState('Connexion active : vous êtes en ligne avec le podcast À contre clichés.', 'ok');
     } else if (host.state === 'relay-attempt') {
       setState('Connexion directe impossible : passage par le relais de secours…', '');
     } else if (host.state === 'stuck') {
@@ -67,10 +67,20 @@
     }
   }
 
-  function setRecording(active, speak) {
+  let paused = false;
+  function setRecording(active, speak, isPaused) {
+    const wasPaused = paused;
+    const wasRecording = recording;
     recording = active;
+    paused = active && !!isPaused;
     $('recording-state').hidden = !active;
-    if (speak) announce(active ? "L'enregistrement a commencé." : "L'enregistrement est arrêté.");
+    $('recording-state').textContent = paused ? 'Enregistrement en pause' : 'Enregistrement en cours';
+    $('recording-state').classList.toggle('paused', paused);
+    if (!speak) return;
+    if (active && paused && !wasPaused) announce("L'enregistrement est en pause.");
+    else if (active && !paused && wasPaused && wasRecording) announce("L'enregistrement reprend.");
+    else if (active && !wasRecording) announce(paused ? "L'enregistrement est en pause." : "L'enregistrement a commencé.");
+    else if (!active && wasRecording) announce("L'enregistrement est arrêté.");
   }
 
   // ---------- Micro et caméra ----------
@@ -105,7 +115,31 @@
     } catch (e) { /* non pris en charge */ }
   }
 
-  // ---------- Son des autres participants ----------
+  // ---------- Son des autres participants (avec filtre anti-bruit à l'écoute) ----------
+  let audioCtx = null;
+  let denoiseReady = false;
+  const denoiseNodes = new Map();
+
+  function createAudioContext() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new AC({ latencyHint: 'interactive' });
+      audioCtx.resume().catch(() => {});
+    } catch (e) { audioCtx = null; }
+  }
+
+  async function loadDenoise() {
+    if (!audioCtx || !audioCtx.audioWorklet) return;
+    try {
+      await audioCtx.audioWorklet.addModule('/w/shim.js');
+      await audioCtx.audioWorklet.addModule('/w/denoise.js');
+      denoiseReady = true;
+    } catch (e) {
+      denoiseReady = false; // le son reste audible, simplement sans filtre
+    }
+    window.__denoise = denoiseReady ? 'ready' : 'off';
+  }
+
   function playStream(peer, stream) {
     let el = audioEls.get(peer.id);
     if (!el) {
@@ -116,6 +150,16 @@
       audioEls.set(peer.id, el);
     }
     if (el.srcObject !== stream) el.srcObject = stream;
+    if (denoiseReady && audioCtx && !denoiseNodes.has(peer.id)) {
+      try {
+        const src = audioCtx.createMediaStreamSource(stream);
+        const node = new AudioWorkletNode(audioCtx, 'denoise', { outputChannelCount: [1] });
+        src.connect(node);
+        node.connect(audioCtx.destination);
+        denoiseNodes.set(peer.id, { src, node });
+        el.muted = true; // l'élément reste lu (nécessaire au navigateur), le son passe par le filtre
+      } catch (e) { el.muted = false; }
+    }
     el.play().catch(() => {
       $('sound-btn').hidden = false;
       announce('Le son est bloqué par votre navigateur. Activez le bouton « Activer le son ».', true);
@@ -123,6 +167,11 @@
   }
 
   function stopAudio(id) {
+    const dn = denoiseNodes.get(id);
+    if (dn) {
+      try { dn.src.disconnect(); dn.node.disconnect(); } catch (e) { /* ignore */ }
+      denoiseNodes.delete(id);
+    }
     const el = audioEls.get(id);
     if (el) { el.srcObject = null; el.remove(); audioEls.delete(id); }
   }
@@ -143,6 +192,8 @@
     $('name').removeAttribute('aria-invalid');
     $('join-btn').disabled = true;
     $('join-btn').textContent = 'Connexion…';
+    if (!audioCtx) createAudioContext(); // pendant le clic : nécessaire sur iPhone
+    const denoiseLoading = loadDenoise();
     announce('Demande d\'accès au micro et à la caméra…');
 
     let videoOk = false;
@@ -173,13 +224,14 @@
     renderPeople();
     setState('Connexion en cours…', '');
 
+    await denoiseLoading;
     mesh = new PodcastMesh({ baseUrl: location.origin, roomId, role: 'guest', name, localStream });
     mesh.addEventListener('status', (e) => {
       const { state } = e.detail;
       if (state === 'connected') {
         people.clear();
         for (const p of e.detail.peers) people.set(p.id, { ...p, state: 'new' });
-        setRecording(!!e.detail.recording, !!e.detail.recording);
+        setRecording(!!e.detail.recording, !!e.detail.recording, !!e.detail.paused);
         renderPeople();
         refreshMainState();
       } else if (state === 'reconnecting') {
@@ -218,7 +270,7 @@
     mesh.addEventListener('track', (e) => {
       if (e.detail.track.kind === 'audio') playStream(e.detail.peer, e.detail.stream);
     });
-    mesh.addEventListener('recording', (e) => setRecording(e.detail.active, true));
+    mesh.addEventListener('recording', (e) => setRecording(e.detail.active, true, e.detail.paused));
     mesh.addEventListener('error', (e) => {
       const messages = {
         full: 'Le canal est complet : 4 participants au maximum.',
@@ -238,7 +290,7 @@
     $('preview').srcObject = null;
     if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
     people.clear();
-    setRecording(false, false);
+    setRecording(false, false, false);
   }
 
   function end(message) {
@@ -291,6 +343,7 @@
   });
   $('sound-btn').addEventListener('click', () => {
     for (const el of audioEls.values()) el.play().catch(() => {});
+    if (audioCtx) audioCtx.resume().catch(() => {});
     $('sound-btn').hidden = true;
     announce('Son activé.');
   });

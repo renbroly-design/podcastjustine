@@ -32,8 +32,10 @@ fs.writeFileSync(join(userData, 'reglages.json'), JSON.stringify({
   recordingsDir: recDir,
 }));
 
-const electronBin = join(root, 'node_modules/electron/dist/electron');
-const app = spawn(electronBin, ['.', '--no-sandbox', '--remote-debugging-port=9333', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'], {
+// APP_BIN : tester l'app empaquetée (ex. dist/linux-unpacked/acontrecliche-studio) plutôt que les sources.
+const electronBin = process.env.APP_BIN || join(root, 'node_modules/electron/dist/electron');
+const appArgs = process.env.APP_BIN ? [] : ['.'];
+const app = spawn(electronBin, [...appArgs, '--no-sandbox', '--remote-debugging-port=9333', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'], {
   cwd: root,
   env: { ...process.env, XDG_CONFIG_HOME: join(tmp, 'config') },
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -80,7 +82,7 @@ try {
   check(true, 'Enregistrement arrêté et versions filtrées créées');
 
   const sessions = fs.readdirSync(recDir);
-  check(sessions.length === 1 && /_AContreCliche$/.test(sessions[0]), 'Dossier de séance créé : ' + sessions.join(', '));
+  check(sessions.length === 1 && /_AContreCliches$/.test(sessions[0]), 'Dossier de séance créé : ' + sessions.join(', '));
   const files = fs.readdirSync(join(recDir, sessions[0])).sort();
   console.log('  Fichiers :', files.join(', '));
   const sizes = Object.fromEntries(files.map((f) => [f, fs.statSync(join(recDir, sessions[0], f)).size]));

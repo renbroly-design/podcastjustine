@@ -119,7 +119,7 @@ class PodcastMesh extends EventTarget {
         this.retry = 0;
         clearInterval(this.pingTimer);
         this.pingTimer = setInterval(() => this.send({ type: 'ping' }), 25000);
-        this.emit('status', { state: 'connected', peers: msg.peers, recording: !!msg.recording });
+        this.emit('status', { state: 'connected', peers: msg.peers, recording: !!msg.recording, paused: !!msg.paused });
         for (const p of msg.peers) this.addPeer(p, true);
         break;
       }
@@ -134,7 +134,7 @@ class PodcastMesh extends EventTarget {
         await this.onSignal(msg.from, msg.data);
         break;
       case 'recording':
-        this.emit('recording', { active: !!msg.active });
+        this.emit('recording', { active: !!msg.active, paused: !!msg.paused });
         break;
       case 'room-closed':
         this.emit('error', { code: 'room-closed' });
@@ -370,8 +370,8 @@ class PodcastMesh extends EventTarget {
     return lines.join('\n');
   }
 
-  setRecording(active) {
-    this.send({ type: 'recording', active: !!active });
+  setRecording(active, paused) {
+    this.send({ type: 'recording', active: !!active, paused: !!paused });
   }
 
   closeRoom() {

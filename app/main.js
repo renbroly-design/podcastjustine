@@ -1,4 +1,4 @@
-// Processus principal de l'app « À contre cliché Studio ».
+// Processus principal de l'app « À contre clichés Studio ».
 'use strict';
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -9,6 +9,10 @@ const { Config } = require('./lib/config');
 const { RecordingSession, denoiseFiles } = require('./lib/session');
 const cloudflare = require('./lib/cloudflare');
 const updater = require('./lib/updater');
+
+// Dossier des réglages : on garde celui des premières versions (nom sans « s »)
+// pour que le changement de nom de l'app ne fasse pas perdre la configuration.
+app.setPath('userData', path.join(app.getPath('appData'), 'A contre cliche Studio'));
 
 let bundle;
 try { bundle = require('./generated/worker-bundle.cjs'); } catch (e) { bundle = null; }
@@ -38,9 +42,9 @@ function buildMenu() {
   const template = [];
   if (isMac) {
     template.push({
-      label: 'À contre cliché Studio',
+      label: 'À contre clichés Studio',
       submenu: [
-        { role: 'about', label: 'À propos de À contre cliché Studio' },
+        { role: 'about', label: 'À propos de À contre clichés Studio' },
         { label: 'Rechercher les mises à jour…', click: () => checkForUpdates(true) },
         { type: 'separator' },
         { label: 'Réglages…', accelerator: 'Cmd+,', click: menuAction('settings') },
@@ -60,6 +64,7 @@ function buildMenu() {
       { label: "Copier le lien d'invitation", accelerator: 'CmdOrCtrl+Shift+C', click: menuAction('copy-link') },
       { type: 'separator' },
       { label: "Démarrer ou arrêter l'enregistrement", accelerator: 'CmdOrCtrl+Shift+R', click: menuAction('toggle-record') },
+      { label: "Mettre en pause ou reprendre l'enregistrement", accelerator: 'CmdOrCtrl+Shift+P', click: menuAction('toggle-pause') },
       { label: 'Couper ou réactiver mon micro', accelerator: 'CmdOrCtrl+Shift+M', click: menuAction('toggle-mute') },
       { label: 'Annoncer l\'état actuel', accelerator: 'CmdOrCtrl+Shift+E', click: menuAction('announce-state') },
       { type: 'separator' },
@@ -133,7 +138,7 @@ function createWindow() {
     height: SIZES.medium[1],
     minWidth: 760,
     minHeight: 540,
-    title: 'À contre cliché Studio',
+    title: 'À contre clichés Studio',
     backgroundColor: '#161514',
     show: false,
     webPreferences: {
@@ -230,7 +235,7 @@ function registerIpc() {
   ipcMain.handle('config:get', () => config.publicView());
 
   ipcMain.handle('config:set', (_e, values) => {
-    const allowed = ['hostName', 'recordingsDir', 'volume', 'micId', 'outputId'];
+    const allowed = ['hostName', 'recordingsDir', 'volume', 'micId', 'outputId', 'camId'];
     const clean = {};
     for (const k of allowed) if (values && k in values) clean[k] = values[k];
     config.set(clean);
@@ -382,9 +387,9 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(async () => {
     app.setAboutPanelOptions({
-      applicationName: 'À contre cliché Studio',
+      applicationName: 'À contre clichés Studio',
       applicationVersion: app.getVersion(),
-      copyright: 'Logiciel libre et gratuit pour le podcast À contre cliché',
+      copyright: 'Logiciel libre et gratuit pour le podcast À contre clichés',
     });
     config = new Config(app, safeStorage);
     const allowed = new Set(['media', 'clipboard-sanitized-write', 'fullscreen', 'speaker-selection']);
@@ -392,6 +397,7 @@ if (!app.requestSingleInstanceLock()) {
     session.defaultSession.setPermissionCheckHandler((_wc, permission) => allowed.has(permission));
     if (isMac) {
       try { await systemPreferences.askForMediaAccess('microphone'); } catch (e) { /* ignore */ }
+      try { await systemPreferences.askForMediaAccess('camera'); } catch (e) { /* ignore */ }
     }
     buildMenu();
     registerIpc();

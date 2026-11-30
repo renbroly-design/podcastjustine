@@ -76,6 +76,9 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 .timer { font-size: 1.6rem; font-variant-numeric: tabular-nums; margin: .4rem 0 0; font-weight: 700; }
 .timer.live { color: var(--danger); }
 .timer.live::before { content: "● "; }
+.timer.paused { color: var(--muted); }
+.timer.paused::before { content: "❚❚ "; }
+video.mirror { transform: scaleX(-1); }
 progress { width: 100%; height: 1.2rem; accent-color: var(--accent); }
 .people { list-style: none; padding: 0; margin: 0; }
 .people li { padding: .35rem 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 40%, transparent); }

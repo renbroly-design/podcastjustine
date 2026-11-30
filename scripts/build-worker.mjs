@@ -20,13 +20,28 @@ const html = read('worker/guest/index.html')
   .replace('/*__SCRIPTS__*/', () => scripts);
 
 const source = read('worker/src/worker.js');
-const version = createHash('sha256').update(html).update(source).digest('hex').slice(0, 12);
+
+// Filtre d'écoute pour la page invités : même module, moteur RNNoise chargé depuis jsDelivr.
+const RNNOISE_VERSION = JSON.parse(read('node_modules/@shiguredo/rnnoise-wasm/package.json')).version;
+const worklets = {
+  'shim.js': read('shared/worklets/shim.js'),
+  'denoise.js': read('shared/worklets/denoise.js').replace(
+    "'../../app/vendor/rnnoise.js'",
+    `'https://cdn.jsdelivr.net/npm/@shiguredo/rnnoise-wasm@${RNNOISE_VERSION}/dist/rnnoise.js'`,
+  ),
+};
+if (!worklets['denoise.js'].includes('cdn.jsdelivr.net')) throw new Error('Import RNNoise introuvable dans denoise.js');
+
+// Copie locale du moteur RNNoise pour l'app (filtre d'écoute en direct).
+mkdirSync(join(root, 'app/vendor'), { recursive: true });
+writeFileSync(join(root, 'app/vendor/rnnoise.js'), read('node_modules/@shiguredo/rnnoise-wasm/dist/rnnoise.js'));
+const version = createHash('sha256').update(html).update(source).update(JSON.stringify(worklets)).digest('hex').slice(0, 12);
 const importLine = "import { DurableObject } from 'cloudflare:workers';";
 if (!source.includes(importLine)) throw new Error('Ligne import introuvable dans worker.js');
 
 const bundle = source.replace(
   importLine,
-  `${importLine}\nconst GUEST_HTML = ${JSON.stringify(html)};\nconst WORKER_VERSION = ${JSON.stringify(version)};`,
+  `${importLine}\nconst GUEST_HTML = ${JSON.stringify(html)};\nconst WORKER_VERSION = ${JSON.stringify(version)};\nconst WORKLETS = ${JSON.stringify(worklets)};`,
 );
 
 mkdirSync(join(root, 'worker/dist'), { recursive: true });

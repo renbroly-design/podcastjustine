@@ -1,8 +1,8 @@
 {
   "name": "acontrecliche-studio",
-  "productName": "A contre cliche Studio",
+  "productName": "A contre cliches Studio",
   "version": "0.1.0",
-  "description": "Enregistrement de podcast à distance, gratuit et accessible, pour le podcast À contre cliché.",
+  "description": "Enregistrement de podcast à distance, gratuit et accessible, pour le podcast À contre clichés.",
   "main": "app/main.js",
   "author": "renbroly-design",
   "license": "MIT",
@@ -29,8 +29,8 @@
   },
   "build": {
     "appId": "fr.acontrecliche.studio",
-    "productName": "A contre cliche Studio",
-    "artifactName": "AContreCliche-Studio-${version}-${os}-${arch}.${ext}",
+    "productName": "A contre cliches Studio",
+    "artifactName": "AContreCliches-Studio-${version}-${os}-${arch}.${ext}",
     "directories": {
       "output": "dist"
     },
@@ -41,6 +41,7 @@
     ],
     "asarUnpack": [
       "app/lib/denoise-worker.js",
+      "app/lib/wav.js",
       "node_modules/@shiguredo/rnnoise-wasm/**"
     ],
     "afterPack": "build/after-pack.cjs",
@@ -51,13 +52,13 @@
       "hardenedRuntime": false,
       "gatekeeperAssess": false,
       "extendInfo": {
-        "CFBundleDisplayName": "À contre cliché Studio",
+        "CFBundleDisplayName": "À contre clichés Studio",
         "NSMicrophoneUsageDescription": "Le micro sert à enregistrer votre voix pendant le podcast.",
-        "NSCameraUsageDescription": "La caméra n'est pas utilisée par l'animatrice, mais macOS peut la demander."
+        "NSCameraUsageDescription": "La caméra sert à vous filmer pour la mosaïque vidéo du podcast."
       }
     },
     "dmg": {
-      "title": "A contre cliche Studio"
+      "title": "A contre cliches Studio"
     },
     "win": {
       "target": "nsis"
@@ -70,7 +71,8 @@
         "fr_FR"
       ],
       "language": "1036",
-      "shortcutName": "À contre cliché Studio"
+      "shortcutName": "À contre clichés Studio",
+      "uninstallDisplayName": "À contre clichés Studio"
     }
   }
 }

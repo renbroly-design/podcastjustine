@@ -1,4 +1,4 @@
-// Service de mise en relation du podcast « À contre cliché » (Cloudflare Worker).
+// Service de mise en relation du podcast « À contre clichés » (Cloudflare Worker).
 // - /r/<salon>   : page web des invités
 // - /ws/<salon>  : canal de signalisation (WebSocket vers un Durable Object par salon)
 // - /ice         : serveurs STUN/TURN temporaires
@@ -86,9 +86,15 @@ export default {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     const parts = url.pathname.split('/').filter(Boolean);
 
-    if (parts.length === 0) return text('Service du podcast À contre cliché.');
+    if (parts.length === 0) return text('Service du podcast À contre clichés.');
     if (parts[0] === 'health') return json({ ok: true, version: WORKER_VERSION });
     if (parts[0] === 'ice') return iceServers(env);
+    // Filtre anti-bruit pour l'écoute (AudioWorklet) : petit module, le moteur RNNoise est chargé depuis jsDelivr.
+    if (parts[0] === 'w' && parts.length === 2 && WORKLETS[parts[1]]) {
+      return new Response(WORKLETS[parts[1]], {
+        headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=3600', ...CORS },
+      });
+    }
 
     if (parts[0] === 'r' && parts.length === 2 && ROOM_ID_RE.test(parts[1])) {
       return new Response(GUEST_HTML, {
@@ -151,8 +157,10 @@ export class Room extends DurableObject {
       case 'recording': {
         if (!me.joined || me.role !== 'host') return;
         const active = !!msg.active;
+        const paused = active && !!msg.paused;
         await this.ctx.storage.put('recording', active);
-        for (const m of this.members()) if (m.ws !== ws) this.sendTo(m.ws, { type: 'recording', active });
+        await this.ctx.storage.put('paused', paused);
+        for (const m of this.members()) if (m.ws !== ws) this.sendTo(m.ws, { type: 'recording', active, paused });
         break;
       }
       case 'close-room': {
@@ -209,10 +217,12 @@ export class Room extends DurableObject {
     const id = crypto.randomUUID();
     ws.serializeAttachment({ joined: true, id, role, name });
     const recording = !!(await this.ctx.storage.get('recording'));
+    const paused = recording && !!(await this.ctx.storage.get('paused'));
     this.sendTo(ws, {
       type: 'welcome',
       id,
       recording,
+      paused,
       peers: current.map((m) => ({ id: m.a.id, role: m.a.role, name: m.a.name })),
     });
     for (const m of current) this.sendTo(m.ws, { type: 'peer-joined', peer: { id, role, name } });

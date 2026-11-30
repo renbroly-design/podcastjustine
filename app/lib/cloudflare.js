@@ -40,7 +40,7 @@ async function getOrCreateSubdomain(accountId, token) {
   } catch (e) {
     if (e.status === 401 || e.status === 403) throw e;
   }
-  const wanted = 'acontrecliche-' + crypto.randomBytes(3).toString('hex');
+  const wanted = 'acontrecliches-' + crypto.randomBytes(3).toString('hex');
   const res = await cf(`/accounts/${accountId}/workers/subdomain`, token, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
