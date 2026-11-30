@@ -50,13 +50,6 @@ async function cloudflareTurn(env) {
   return Array.isArray(data.iceServers) ? data.iceServers : [data.iceServers];
 }
 
-async function meteredTurn(env) {
-  const r = await fetch(env.TURN_CREDENTIALS_URL, { headers: { Accept: 'application/json' } });
-  if (!r.ok) throw new Error('Metered ' + r.status);
-  const data = await r.json();
-  return Array.isArray(data) ? data : data.iceServers || [];
-}
-
 function staticTurn(env) {
   const urls = String(env.TURN_STATIC_URLS || '').split(',').map((u) => u.trim()).filter(Boolean);
   if (!urls.length || !env.TURN_STATIC_USERNAME || !env.TURN_STATIC_PASSWORD) return [];
@@ -67,7 +60,6 @@ async function iceServers(env) {
   const stun = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
   const sources = [];
   if (env.TURN_KEY_ID && env.TURN_KEY_API_TOKEN) sources.push(cloudflareTurn(env));
-  if (env.TURN_CREDENTIALS_URL) sources.push(meteredTurn(env));
   const results = await Promise.allSettled(sources);
   let turn = staticTurn(env);
   for (const res of results) if (res.status === 'fulfilled') turn = turn.concat(res.value || []);

@@ -63,7 +63,6 @@ class Config {
       turnKeyId: this.data.turnKeyId || '',
       hasTokens: !!this.getSecret('apiToken'),
       hasTurn: !!(this.data.turnKeyId && this.getSecret('turnApiToken')),
-      hasTurnUrl: !!this.getSecret('turnUrl'),
       hasStatic: !!(this.data.staticServer && this.data.staticUser && this.getSecret('staticPass')),
       staticServer: this.data.staticServer || '',
       staticUser: this.data.staticUser || '',

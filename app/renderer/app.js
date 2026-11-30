@@ -97,9 +97,6 @@
     $('setup-turn-id').value = (config && config.turnKeyId) || '';
     $('setup-token').value = '';
     $('setup-turn-token').value = '';
-    $('setup-turn-url').value = '';
-    $('setup-remove-turn-url').checked = false;
-    $('setup-remove-turn-url-wrap').hidden = !(isReconfigure && config && config.hasTurnUrl);
     $('setup-static-server').value = (config && config.staticServer) || '';
     $('setup-static-user').value = (config && config.staticUser) || '';
     $('setup-static-pass').value = '';
@@ -125,8 +122,6 @@
       apiToken: $('setup-token').value.trim(),
       turnKeyId: $('setup-turn-id').value.trim(),
       turnApiToken: $('setup-turn-token').value.trim(),
-      turnUrl: $('setup-turn-url').value.trim(),
-      removeTurnUrl: $('setup-remove-turn-url').checked,
       staticServer: $('setup-static-server').value.trim(),
       staticUser: $('setup-static-user').value.trim(),
       staticPass: $('setup-static-pass').value.trim(),
@@ -1061,7 +1056,6 @@
       const type = $('setup-show').checked ? 'text' : 'password';
       $('setup-token').type = type;
       $('setup-turn-token').type = type;
-      $('setup-turn-url').type = type;
       $('setup-static-pass').type = type;
     });
     $('setup-cancel').addEventListener('click', () => {
