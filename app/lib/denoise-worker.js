@@ -3,12 +3,15 @@
 //  1. RNNoise : suppression du bruit de fond (même famille de filtre que les appels vocaux) ;
 //  2. porte de voix : entre les phrases, le reste de bruit et la fin de réverbération sont atténués ;
 //  3. anti-écho (« diaphonie ») : quand un autre participant parle, sa voix captée en écho
-//     dans le micro de quelqu'un d'autre (haut-parleurs, pièce) est atténuée sur cette piste.
+//     dans le micro de quelqu'un d'autre (haut-parleurs, pièce) est atténuée sur cette piste ;
+//  4. normalisation du volume à -16 LUFS (norme des podcasts) avec un limiteur à -1 dBFS :
+//     toutes les voix arrivent au même niveau, sans saturation.
 // Toutes les pistes sont analysées ensemble, puisqu'elles sont alignées au même instant.
 'use strict';
 const fs = require('node:fs');
 const { parentPort, workerData } = require('node:worker_threads');
 const { readWavInfo, wavHeader, floatToInt24, BYTES } = require('./wav');
+const { LoudnessMeter, normalizationGain, applyGainLimiter } = require('./loudness');
 
 // RNNoise ne fonctionne que dans un environnement « navigateur » : on le lui simule ici.
 globalThis.window = globalThis;
@@ -27,6 +30,7 @@ const CROSSTALK_WINDOW = 50; // 500 ms : l'écho arrive avec le retard du résea
 const LOOKAHEAD = 3; // ouverture 30 ms en avance, pour ne pas couper le début des mots
 const HOLD = 15; // 150 ms de maintien avant de refermer
 const RELEASE = 0.89; // refermeture progressive (environ -20 dB en 200 ms)
+const PRE_TARGET_LUFS = -24; // niveau minimal d'une voix avant le filtre
 
 let RnnoiseClass;
 
@@ -45,9 +49,31 @@ function openTrack(path) {
   return { fd, info, total: Math.floor(info.dataBytes / BYTES) };
 }
 
+// Sonie de la piste brute : un micro très faible est remonté AVANT le filtre, sinon RNNoise
+// reconnaît mal la voix et la porte la couperait en partie.
+function measureRaw(track) {
+  const meter = new LoudnessMeter(track.info.sampleRate);
+  const CHUNK = track.info.sampleRate * 10;
+  const raw = Buffer.alloc(CHUNK * BYTES);
+  const x = new Float32Array(CHUNK);
+  for (let start = 0; start < track.total; start += CHUNK) {
+    const n = Math.min(CHUNK, track.total - start);
+    fs.readSync(track.fd, raw, 0, n * BYTES, track.info.dataOffset + start * BYTES);
+    for (let i = 0; i < n; i++) x[i] = raw.readIntLE(i * BYTES, BYTES) / 8388608;
+    meter.push(n === CHUNK ? x : x.subarray(0, n));
+  }
+  return meter.integrated();
+}
+
+// Gain d'entrée : seulement pour remonter un micro trop faible (jamais pour baisser).
+function inputGain(lufs) {
+  return Math.max(1, normalizationGain(lufs, PRE_TARGET_LUFS));
+}
+
 // Passe RNNoise sur une piste. Appelle onFrame(indexDeTrameEnSortie, trame, probabilitéDeVoix)
 // avec des trames déjà recalées (le délai de RNNoise est compensé).
 function runRnnoise(rnnoise, track, onFrame) {
+  const pre = (track.preGain || 1) * 32768;
   const FRAME = rnnoise.frameSize;
   const state = rnnoise.createDenoiseState();
   const delayFrames = RNNOISE_DELAY / FRAME;
@@ -63,7 +89,7 @@ function runRnnoise(rnnoise, track, onFrame) {
     for (let k = 0; k < nFrames; k++) {
       for (let i = 0; i < FRAME; i++) {
         const idx = k * FRAME + i;
-        frame[i] = idx < realCount ? (raw.readIntLE(idx * BYTES, BYTES) / 8388608) * 32768 : 0;
+        frame[i] = idx < realCount ? (raw.readIntLE(idx * BYTES, BYTES) / 8388608) * pre : 0;
       }
       const vad = state.processFrame(frame);
       const outIndex = f0 + k - delayFrames;
@@ -149,9 +175,12 @@ async function run() {
   const rnnoise = await engine();
   const FRAME = rnnoise.frameSize; // 480 échantillons = 10 ms à 48 kHz
   const tracks = workerData.jobs.map((j) => ({ ...openTrack(j.input), ...j }));
-  const steps = tracks.length * 2;
+  const steps = tracks.length * 3;
   let step = 0;
   const report = (ratio) => parentPort.postMessage({ type: 'progress', file: step, files: steps, ratio });
+
+  // Passe 0 : niveau des pistes brutes (micro trop faible remonté avant le filtre).
+  for (const tr of tracks) tr.preGain = inputGain(measureRaw(tr));
 
   // Passe 1 : analyse (probabilité de voix et niveau après débruitage, trame par trame).
   const analysis = [];
@@ -178,6 +207,8 @@ async function run() {
     const outFd = fs.openSync(tr.output, 'w');
     fs.writeSync(outFd, wavHeader(tr.info.sampleRate, 1, tr.total * BYTES), 0, 44, 0);
     const g = gains[t];
+    const meter = new LoudnessMeter(tr.info.sampleRate);
+    tr.meter = meter;
     let written = 0;
     let lastReport = 0;
     const pending = [];
@@ -201,6 +232,7 @@ async function run() {
       const n = Math.min(FRAME, remaining);
       const out = new Float32Array(n);
       for (let i = 0; i < n; i++) out[i] = frame[i] * (prev + ((cur - prev) * i) / FRAME);
+      meter.push(out);
       pending.push(out);
       pendingLen += n;
       if (pendingLen >= FRAME * 400) flush();
@@ -212,7 +244,18 @@ async function run() {
     report(1);
   }
   for (const tr of tracks) fs.closeSync(tr.fd);
-  parentPort.postMessage({ type: 'done' });
+
+  // Passe 3 : volume amené à -16 LUFS, avec limiteur.
+  const levels = [];
+  for (const tr of tracks) {
+    const lufs = tr.meter.integrated();
+    const gain = normalizationGain(lufs);
+    const { peak } = applyGainLimiter(tr.output, { dataOffset: 44, total: tr.total, sampleRate: tr.info.sampleRate }, gain, (ratio) => report(ratio));
+    levels.push({ output: tr.output, lufsBefore: lufs, gainDb: 20 * Math.log10(gain), peak });
+    step++;
+    report(1);
+  }
+  parentPort.postMessage({ type: 'done', levels });
 }
 
 if (parentPort && workerData) {

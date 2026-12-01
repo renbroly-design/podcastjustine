@@ -1,5 +1,5 @@
 // Fenêtre principale de « À contre clichés Studio ».
-/* global PodcastMesh, EchoDucker, ChatUI, studio */
+/* global PodcastMesh, EchoDucker, VoiceLeveler, ChatUI, studio */
 (function () {
   'use strict';
 
@@ -24,6 +24,7 @@
 
   let denoiseReady = false;
   let ducker = null;
+  let leveler = null;
   let chat = null;
   const rec = {
     active: false,
@@ -193,6 +194,7 @@
     masterGain.connect(ctx.destination);
     mixDest = ctx.createMediaStreamDestination();
     ducker = new EchoDucker(ctx);
+    leveler = new VoiceLeveler(ctx);
     if (config.outputId && ctx.setSinkId) {
       try { await ctx.setSinkId(config.outputId); } catch (e) { /* périphérique absent */ }
     }
@@ -242,6 +244,8 @@
         filtered = dn;
       } catch (e) { dn = null; }
     }
+    // Égaliseur de volume + limiteur : toutes les voix au même niveau, sans saturation.
+    if (leveler) filtered = leveler.add(id, filtered);
     // Anti-écho à l'écoute : le son d'un participant est baissé quand il ne renvoie que l'écho d'un autre.
     let duck = null;
     if (playback) {
@@ -268,6 +272,7 @@
   function destroyCapture(cap) {
     if (!cap) return;
     if (ducker) ducker.remove(cap.id);
+    if (leveler) leveler.remove(cap.id);
     try { cap.node.port.postMessage('flush'); } catch (e) { /* ignore */ }
     setTimeout(() => {
       try { cap.source.disconnect(); } catch (e) { /* ignore */ }

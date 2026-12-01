@@ -10,7 +10,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => readFileSync(join(root, p), 'utf8');
 
 const css = read('worker/guest/guest.css');
-const scripts = ['shared/sdp.js', 'shared/mesh.js', 'shared/ducker.js', 'shared/chat-ui.js', 'worker/guest/guest.js']
+const scripts = ['shared/sdp.js', 'shared/mesh.js', 'shared/ducker.js', 'shared/leveler.js', 'shared/chat-ui.js', 'worker/guest/guest.js']
   .map((p) => `// ---- ${p} ----\n${read(p)}`)
   .join('\n')
   .replace(/<\/script/gi, '<\\/script');

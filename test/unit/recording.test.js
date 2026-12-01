@@ -201,7 +201,51 @@ test("Filtre : l'écho d'un participant dans le micro d'un autre est atténué, 
   const energy = (x, from, to) => { let e = 0; for (let i = Math.round(from * sr); i < Math.round(to * sr); i++) e += x[i] * x[i]; return e; };
   const echoDb = 10 * Math.log10(energy(fb, 1, 7.5) / energy(rb, 1, 7.5));
   const ownDb = 10 * Math.log10(energy(fb, 9.2, 14.8) / energy(rb, 9.2, 14.8));
-  console.log(`    écho d'Anna sur la piste de Bob : ${echoDb.toFixed(1)} dB ; voix de Bob : ${ownDb.toFixed(1)} dB`);
-  assert.ok(echoDb < -12, `écho atténué de ${echoDb.toFixed(1)} dB seulement`);
-  assert.ok(ownDb > -3, `voix de Bob trop atténuée (${ownDb.toFixed(1)} dB)`);
+  // La piste filtrée est aussi normalisée : on compare l'écho à la voix de Bob sur la même piste.
+  const rel = echoDb - ownDb;
+  console.log(`    écho d'Anna sur la piste de Bob : ${rel.toFixed(1)} dB par rapport à la voix de Bob (gain de normalisation ${ownDb.toFixed(1)} dB)`);
+  assert.ok(rel < -12, `écho atténué de ${rel.toFixed(1)} dB seulement`);
+});
+
+test('Sonie : mesure conforme à BS.1770 (sinus 1 kHz à -20 dBFS = -23 LUFS)', () => {
+  const { LoudnessMeter } = require('../../app/lib/loudness');
+  const sr = 48000;
+  const m = new LoudnessMeter(sr);
+  const x = new Float32Array(sr * 5);
+  for (let i = 0; i < x.length; i++) x[i] = 0.1 * Math.sin((2 * Math.PI * 1000 * i) / sr);
+  m.push(x);
+  const l = m.integrated();
+  assert.ok(Math.abs(l - -23.01) < 0.1, 'mesuré ' + l);
+  assert.strictEqual(new LoudnessMeter(sr).integrated(), -Infinity);
+});
+
+test('Volume : voix faible normalisée à -16 LUFS, aucun pic au-dessus de -1 dBFS', async () => {
+  const { LoudnessMeter, CEILING } = require('../../app/lib/loudness');
+  const sr = 48000;
+  const va = loadVoice('voix-a.wav');
+  const vb = loadVoice('voix-b.wav');
+  const N = va.length + vb.length + sr * 2;
+  const B0 = va.length + sr; // chacun parle à son tour, comme dans une vraie conversation
+  const quiet = new Float32Array(N);
+  for (let i = 0; i < va.length; i++) quiet[i + sr / 2] = va[i] * 0.08; // micro très faible (-22 dB)
+  const loud = new Float32Array(N);
+  for (let i = 0; i < vb.length; i++) loud[i + B0] = Math.max(-1, Math.min(1, vb[i] * 1.9)); // micro trop fort
+  const s = new RecordingSession(tmp());
+  s.openAudio('q', 'Faible');
+  s.openAudio('l', 'Fort');
+  s.writeAudio('q', 0, quiet);
+  s.writeAudio('l', 0, loud);
+  const raws = s.finish(N);
+  const outs = await denoiseFiles(raws);
+  for (const out of outs) {
+    const y = readSamples(out).samples;
+    const m = new LoudnessMeter(sr);
+    m.push(y);
+    const l = m.integrated();
+    let peak = 0;
+    for (const v of y) peak = Math.max(peak, Math.abs(v));
+    console.log(`    ${path.basename(out)} : ${l.toFixed(1)} LUFS, crête ${(20 * Math.log10(peak)).toFixed(2)} dBFS`);
+    assert.ok(Math.abs(l - -16) < 1, 'sonie ' + l);
+    assert.ok(peak <= CEILING + 1e-6, 'crête ' + peak);
+  }
 });
