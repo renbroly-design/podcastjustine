@@ -42,6 +42,7 @@
     "asarUnpack": [
       "app/lib/denoise-worker.js",
       "app/lib/wav.js",
+      "app/lib/loudness.js",
       "node_modules/@shiguredo/rnnoise-wasm/**"
     ],
     "afterPack": "build/after-pack.cjs",

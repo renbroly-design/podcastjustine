@@ -1,5 +1,5 @@
 // Page des invités du podcast « À contre clichés ».
-/* global PodcastMesh, EchoDucker, ChatUI */
+/* global PodcastMesh, EchoDucker, VoiceLeveler, ChatUI */
 (function () {
   'use strict';
 
@@ -125,6 +125,7 @@
   let audioCtx = null;
   let denoiseReady = false;
   let ducker = null;
+  let leveler = null;
   const denoiseNodes = new Map();
 
   // Firefox ne mélange pas correctement les sons WebRTC dans l'audio web quand les fréquences
@@ -172,7 +173,8 @@
         const node = new AudioWorkletNode(audioCtx, 'denoise', { outputChannelCount: [1] });
         const duck = audioCtx.createGain();
         src.connect(node);
-        node.connect(duck);
+        // Égaliseur de volume + limiteur : chaque voix au même niveau, sans saturation.
+        (leveler ? leveler.add(peer.id, node) : node).connect(duck);
         duck.connect(audioCtx.destination);
         if (ducker) ducker.add(peer.id, src, duck);
         denoiseNodes.set(peer.id, { src, node, duck });
@@ -198,6 +200,7 @@
     const dn = denoiseNodes.get(id);
     if (dn) {
       if (ducker) ducker.remove(id);
+      if (leveler) leveler.remove(id);
       try { dn.src.disconnect(); dn.node.disconnect(); dn.duck.disconnect(); } catch (e) { /* ignore */ }
       denoiseNodes.delete(id);
     }
@@ -260,6 +263,7 @@
         ducker = new EchoDucker(audioCtx);
         ducker.add('local', audioCtx.createMediaStreamSource(localStream), null);
       } catch (e) { ducker = null; }
+      try { leveler = new VoiceLeveler(audioCtx); } catch (e) { leveler = null; }
     }
     mesh = new PodcastMesh({ baseUrl: location.origin, roomId, role: 'guest', name, localStream });
     mesh.addEventListener('status', (e) => {
@@ -350,6 +354,7 @@
     $('mosaic-wrap').hidden = true;
     if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
     if (ducker) { ducker.stop(); ducker = null; }
+    if (leveler) { leveler.stop(); leveler = null; }
     people.clear();
     setRecording(false, false, false);
   }
