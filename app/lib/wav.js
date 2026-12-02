@@ -77,6 +77,9 @@ class WavWriter {
   updateHeader() {
     fs.writeSync(this.fd, wavHeader(this.sampleRate, 1, this.frames * BYTES), 0, 44, 0);
     this.lastHeaderUpdate = this.frames;
+    // Écriture forcée sur le disque toutes les 5 s : même si l'ordinateur est éteint de force,
+    // la piste reste lisible jusqu'aux dernières secondes.
+    try { fs.fsyncSync(this.fd); } catch (e) { /* disque réseau : sans effet */ }
   }
 
   close() {

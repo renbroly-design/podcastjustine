@@ -4,9 +4,12 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const {
   app, BrowserWindow, Menu, ipcMain, dialog, shell, clipboard, session, safeStorage, systemPreferences, nativeTheme,
+  powerSaveBlocker, powerMonitor,
 } = require('electron');
+const fs = require('node:fs');
+const os = require('node:os');
 const { Config } = require('./lib/config');
-const { RecordingSession, denoiseFiles } = require('./lib/session');
+const { RecordingSession, denoiseFiles, repairInterrupted } = require('./lib/session');
 const cloudflare = require('./lib/cloudflare');
 const updater = require('./lib/updater');
 
@@ -23,6 +26,72 @@ let config = null;
 let recSession = null;
 let isRecording = false;
 let quitting = false;
+let sleepBlocker = null;
+let metricsTimer = null;
+let hangTimer = null;
+let recovered = []; // enregistrements sauvés après un plantage (fenêtre ou ordinateur)
+
+// ---------- Journal (diagnostic des problèmes pendant les longues séances) ----------
+function logPath() { return path.join(app.getPath('userData'), 'journal.txt'); }
+
+function log(message) {
+  const line = `${new Date().toISOString()} ${message}\n`;
+  try {
+    const p = logPath();
+    try { if (fs.statSync(p).size > 2 * 1024 * 1024) fs.renameSync(p, p.replace(/\.txt$/, '-ancien.txt')); } catch (e) { /* pas encore de journal */ }
+    fs.appendFileSync(p, line);
+  } catch (e) { /* journal facultatif */ }
+  if (recSession) { try { fs.appendFileSync(path.join(recSession.dir, 'journal.txt'), line); } catch (e) { /* ignore */ } }
+}
+
+// Mémoire et processeur de chaque partie de l'app, une fois par minute pendant l'enregistrement.
+function logMetrics() {
+  try {
+    const byType = {};
+    for (const m of app.getAppMetrics()) {
+      const t = byType[m.type] || (byType[m.type] = { mem: 0, cpu: 0 });
+      t.mem += (m.memory && m.memory.workingSetSize) || 0;
+      t.cpu += (m.cpu && m.cpu.percentCPUUsage) || 0;
+    }
+    const parts = Object.entries(byType).map(([t, v]) => `${t} ${Math.round(v.mem / 1024)} Mo ${v.cpu.toFixed(0)} %`);
+    log(`mesures : ${parts.join(' ; ')} ; mémoire libre ${Math.round(os.freemem() / 1048576)} Mo / ${Math.round(os.totalmem() / 1048576)} Mo`);
+  } catch (e) { log('mesures impossibles : ' + e.message); }
+}
+
+function recordingStarted() {
+  if (sleepBlocker === null) sleepBlocker = powerSaveBlocker.start('prevent-display-sleep');
+  clearInterval(metricsTimer);
+  metricsTimer = setInterval(logMetrics, 60000);
+  log(`enregistrement démarré (version ${app.getVersion()}, ${process.platform} ${os.release()}, ${os.cpus()[0] && os.cpus()[0].model})`);
+  logMetrics();
+}
+
+function recordingEnded(reason) {
+  if (sleepBlocker !== null) { try { powerSaveBlocker.stop(sleepBlocker); } catch (e) { /* ignore */ } sleepBlocker = null; }
+  clearInterval(metricsTimer);
+  metricsTimer = null;
+  log('enregistrement arrêté : ' + reason);
+}
+
+// La fenêtre a planté ou ne répond plus : on termine proprement les fichiers déjà écrits
+// (le son est écrit au fil de l'eau par ce processus, il est donc conservé), puis on la relance.
+function recoverRecording(reason) {
+  clearTimeout(hangTimer);
+  hangTimer = null;
+  if (recSession) {
+    const s = recSession;
+    let raw = [];
+    try { raw = s.finish(); } catch (e) { log('finalisation impossible : ' + e.message); }
+    recordingEnded('fenêtre relancée (' + reason + ')');
+    recSession = null;
+    isRecording = false;
+    recovered.push({ dir: s.dir, raw, kind: 'window' });
+  }
+  if (win && !win.isDestroyed()) {
+    log('relance de la fenêtre');
+    win.webContents.reload();
+  }
+}
 
 const SIZES = {
   small: [960, 640],
@@ -132,6 +201,7 @@ function buildMenu() {
       { label: 'Liste des raccourcis clavier', click: menuAction('shortcuts') },
       { type: 'separator' },
       { label: 'Rechercher les mises à jour…', click: () => checkForUpdates(true) },
+      { label: "Afficher le journal de l'app", click: () => { log('journal ouvert'); shell.showItemInFolder(logPath()); } },
       { label: `Version installée : ${app.getVersion()}`, enabled: false },
     ],
   });
@@ -191,6 +261,25 @@ function createWindow() {
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.webContents.on('render-process-gone', (_e, details) => {
+    log(`fenêtre arrêtée : ${details.reason} (code ${details.exitCode})`);
+    if (details.reason !== 'clean-exit' && !quitting) recoverRecording(details.reason);
+  });
+  win.webContents.on('unresponsive', () => {
+    log('la fenêtre ne répond plus');
+    clearTimeout(hangTimer);
+    // Bloquée plus de 30 s : on la relance pour sauver l'enregistrement.
+    hangTimer = setTimeout(() => {
+      log('fenêtre bloquée depuis 30 s : relance forcée');
+      try { win.webContents.forcefullyCrashRenderer(); } catch (e) { recoverRecording('blocage'); }
+    }, 30000);
+  });
+  win.webContents.on('responsive', () => {
+    if (hangTimer) { clearTimeout(hangTimer); hangTimer = null; log('la fenêtre répond de nouveau'); }
+  });
+  win.webContents.on('console-message', (_e, level, message) => {
+    if (level >= 3) log('erreur dans la fenêtre : ' + String(message).slice(0, 300));
+  });
   win.on('close', async (e) => {
     if (!isRecording || quitting) return;
     e.preventDefault();
@@ -367,6 +456,7 @@ function registerIpc() {
   ipcMain.handle('rec:start', (_e, { sampleRate }) => {
     recSession = new RecordingSession(config.publicView().recordingsDir, sampleRate || 48000);
     isRecording = true;
+    recordingStarted();
     return { dir: recSession.dir };
   });
 
@@ -389,6 +479,7 @@ function registerIpc() {
     if (!recSession) return null;
     const s = recSession;
     const raw = s.finish(totalFrames);
+    recordingEnded('normal');
     recSession = null;
     isRecording = false;
     return { dir: s.dir, raw };
@@ -402,6 +493,9 @@ function registerIpc() {
       return { ok: false, message: err.message };
     }
   });
+
+  ipcMain.handle('rec:recovered', () => recovered.splice(0));
+  ipcMain.on('log', (_e, message) => log(String(message).slice(0, 500)));
 
   ipcMain.handle('app:quit', () => { quitting = true; app.quit(); });
   ipcMain.handle('theme:set', (_e, value) => ({ theme: applyTheme(value, false), name: THEME_NAMES[value] }));
@@ -419,6 +513,8 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(async () => {
+    app.on('child-process-gone', (_e, d) => log(`processus ${d.type} arrêté : ${d.reason} (code ${d.exitCode})`));
+    for (const ev of ['suspend', 'resume', 'lock-screen', 'unlock-screen']) powerMonitor.on(ev, () => log('système : ' + ev));
     app.setAboutPanelOptions({
       applicationName: 'À contre clichés Studio',
       applicationVersion: app.getVersion(),
@@ -426,6 +522,12 @@ if (!app.requestSingleInstanceLock()) {
     });
     config = new Config(app, safeStorage);
     nativeTheme.themeSource = currentTheme();
+    try {
+      for (const r of repairInterrupted(config.publicView().recordingsDir)) {
+        log(`séance interrompue réparée : ${r.dir} (${Math.round(r.seconds)} s)`);
+        recovered.push({ ...r, kind: 'computer' });
+      }
+    } catch (e) { log('réparation impossible : ' + e.message); }
     const allowed = new Set(['media', 'clipboard-sanitized-write', 'fullscreen', 'speaker-selection']);
     session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(allowed.has(permission)));
     session.defaultSession.setPermissionCheckHandler((_wc, permission) => allowed.has(permission));
