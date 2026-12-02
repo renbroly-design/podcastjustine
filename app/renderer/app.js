@@ -333,11 +333,14 @@
   }
 
   // ======================= Vidéo =======================
-  // MP4 (H.264) en priorité : lisible par QuickTime, iMovie et YouTube. Sinon WebM (YouTube).
+  // Format Matroska/WebM : c'est le seul que le navigateur écrit vraiment au fil de l'eau.
+  // (En MP4, toute la vidéo restait en mémoire jusqu'à l'arrêt : après une longue séance, la
+  // mémoire saturait, l'app se figeait et rien n'était écrit.) H.264 en priorité : encodé par
+  // la puce vidéo de l'ordinateur, donc peu gourmand ; accepté tel quel par YouTube.
   function pickMime(withAudio) {
     const list = withAudio
-      ? ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4;codecs=avc1.640028,opus', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
-      : ['video/mp4;codecs=avc1.640028', 'video/mp4;codecs=avc1', 'video/webm;codecs=vp9', 'video/webm'];
+      ? ['video/x-matroska;codecs=avc1,opus', 'video/webm;codecs=h264,opus', 'video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm']
+      : ['video/x-matroska;codecs=avc1', 'video/webm;codecs=h264', 'video/webm;codecs=vp8', 'video/webm'];
     for (const m of list) if (MediaRecorder.isTypeSupported(m)) return m;
     return '';
   }
@@ -345,7 +348,7 @@
   // Enregistre un flux vidéo dans un fichier, au fil de l'eau.
   async function startFileRecorder(stream, suffix, name, bitrate) {
     const mimeType = pickMime(stream.getAudioTracks().length > 0);
-    const ext = mimeType.startsWith('video/mp4') ? 'mp4' : 'webm';
+    const ext = mimeType.startsWith('video/x-matroska') ? 'mkv' : mimeType.startsWith('video/mp4') ? 'mp4' : 'webm';
     const fileId = await studio.rec.openFile(suffix, ext, name);
     if (fileId === null || fileId === undefined) return null;
     const recorder = new MediaRecorder(stream, {
@@ -1260,7 +1263,33 @@
 
     if (!config.configured) showSetup(false);
     else await startStudio();
+    await finishRecovered();
   }
+
+  // Après un plantage de la fenêtre pendant un enregistrement : l'app s'est relancée seule,
+  // les pistes ont été terminées jusqu'au moment du problème ; on crée leurs versions filtrées.
+  async function finishRecovered() {
+    const list = await studio.rec.recovered();
+    for (const r of list || []) {
+      if (!r.raw || !r.raw.length) continue;
+      rec.lastDir = r.dir;
+      const what = r.kind === 'computer'
+        ? "Un enregistrement interrompu brutalement (app bloquée ou ordinateur redémarré) a été retrouvé et réparé"
+        : "L'app a redémarré toute seule après un problème. L'enregistrement est sauvegardé jusqu'au moment du problème";
+      $('rec-status').textContent = what + ', dans : ' + r.dir;
+      announce('Attention : ' + what + '. Les versions filtrées sont en cours de création. Bouton « Ouvrir le dossier des enregistrements » pour y accéder.' + (r.kind === 'computer' ? '' : " Relancez l'enregistrement pour continuer : il sera créé dans un nouveau dossier."), true);
+      $('denoise-wrap').hidden = false;
+      $('denoise-progress').value = 0;
+      const dn = await studio.rec.denoise(r.raw);
+      $('denoise-progress').value = 100;
+      if (!dn.ok) announce('La création des versions filtrées a échoué : ' + dn.message, true);
+      else announce('Versions filtrées de l\'enregistrement retrouvé créées.');
+    }
+  }
+
+  // Les erreurs de la fenêtre vont dans le journal (menu Aide › Afficher le journal de l'app).
+  window.addEventListener('error', (e) => studio.log('erreur : ' + (e.message || e.error)));
+  window.addEventListener('unhandledrejection', (e) => studio.log('promesse rejetée : ' + ((e.reason && e.reason.message) || e.reason)));
 
   init();
 })();

@@ -249,3 +249,24 @@ test('Volume : voix faible normalisée à -16 LUFS, aucun pic au-dessus de -1 dB
     assert.ok(peak <= CEILING + 1e-6, 'crête ' + peak);
   }
 });
+
+test("Arrêt brutal (ordinateur redémarré de force) : séance retrouvée et réparée au démarrage", () => {
+  const { repairInterrupted, MARKER } = require('../../app/lib/session');
+  const base = tmp();
+  const s = new RecordingSession(base);
+  s.openAudio('a', 'Justine');
+  s.openAudio('b', 'Théo');
+  const block = new Float32Array(48000).fill(0.25);
+  for (let i = 0; i < 7; i++) s.writeAudio('a', i * 48000, block); // 7 s
+  for (let i = 0; i < 4; i++) s.writeAudio('b', i * 48000, block); // 4 s, puis plus rien
+  // L'app est tuée : pas de finish(), les en-têtes datent de la dernière mise à jour (toutes les 5 s).
+  assert.ok(fs.existsSync(path.join(s.dir, MARKER)));
+  const fixed = repairInterrupted(base);
+  assert.strictEqual(fixed.length, 1);
+  assert.strictEqual(fs.existsSync(path.join(s.dir, MARKER)), false);
+  for (const p of fixed[0].raw) {
+    const { samples } = readSamples(p);
+    assert.strictEqual(samples.length, 7 * 48000, path.basename(p));
+  }
+  assert.strictEqual(repairInterrupted(base).length, 0); // une seule fois
+});
