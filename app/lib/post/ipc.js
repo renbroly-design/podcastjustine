@@ -568,7 +568,7 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
   let dlJob = null;
   let trQueue = Promise.resolve();
   const trJobs = new Set();
-  ipcMain.handle('post:whisperStatus', () => W.modelsStatus(modelsDir()));
+  ipcMain.handle('post:whisperStatus', async (_e, force) => ({ ...W.modelsStatus(modelsDir()), devices: await W.listDevices({ force }), platform: process.platform }));
   ipcMain.handle('post:whisperDownload', async (e, key) => {
     if (dlJob) return { ok: false, message: 'Un téléchargement est déjà en cours.' };
     dlJob = {};
@@ -601,14 +601,14 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
       if (job.canceled) throw new Error('arrêté');
       const file = P.trackPath(projectFile, req.rel);
       const res = await W.transcribe(file, {
-        modelFile: W.modelPath(modelsDir(), req.model), lang: req.lang || 'fr', prompt: req.prompt, job, log: plog,
+        modelFile: W.modelPath(modelsDir(), req.model), lang: req.lang || 'fr', prompt: req.prompt, job, log: plog, device: req.device || 'auto',
         onProgress: (r) => { if (!e.sender.isDestroyed()) e.sender.send('post:progress', req.trackId, r, 'transcription'); },
       });
-      const data = { trackId: req.trackId, file: req.rel, model: req.model, language: res.language, date: new Date().toISOString(), seconds: res.seconds, segments: res.segments };
+      const data = { trackId: req.trackId, file: req.rel, model: req.model, language: res.language, date: new Date().toISOString(), seconds: res.seconds, device: res.device, segments: res.segments };
       const out = transcriptFile(projectFile, req.trackId);
       fs.mkdirSync(path.dirname(out), { recursive: true });
       fs.writeFileSync(out, JSON.stringify(data));
-      plog(`transcription terminée : ${path.basename(file)} (${res.segments.length} segments, ${res.seconds} s)`);
+      plog(`transcription terminée : ${path.basename(file)} (${res.segments.length} segments, ${res.seconds} s, ${res.device})`);
       return { ok: true, data };
     });
     trQueue = run.catch(() => {});

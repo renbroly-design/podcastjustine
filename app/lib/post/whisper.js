@@ -29,6 +29,45 @@ function binPath() {
   return candidates.find((c) => fs.existsSync(c)) || null;
 }
 
+// Moyens de calcul (cartes graphiques, processeur), listés par « acc-devices » (une fois par lancement).
+let devicesCache = null;
+function listDevices({ force } = {}) {
+  if (process.env.ACC_WHISPER_DEVICES) return Promise.resolve(JSON.parse(process.env.ACC_WHISPER_DEVICES));
+  if (devicesCache && !force) return Promise.resolve(devicesCache);
+  const bin = binPath();
+  const exe = bin && path.join(path.dirname(bin), process.platform === 'win32' ? 'acc-devices.exe' : 'acc-devices');
+  if (!exe || !fs.existsSync(exe)) return Promise.resolve((devicesCache = []));
+  return new Promise((resolve) => {
+    const p = spawn(exe, [], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, cwd: path.dirname(exe) });
+    let out = '';
+    const t = setTimeout(() => { try { p.kill(); } catch (e) { /* fini */ } }, 20000);
+    p.stdout.on('data', (d) => { out += d; });
+    p.on('error', () => { clearTimeout(t); resolve((devicesCache = [])); });
+    p.on('close', () => {
+      clearTimeout(t);
+      try { devicesCache = JSON.parse(out.trim() || '[]'); } catch (e) { devicesCache = []; }
+      resolve(devicesCache);
+    });
+  });
+}
+// La carte la plus puissante : carte dédiée avant carte intégrée, puis la plus grande mémoire.
+function bestGpu(devices) {
+  const gpus = (devices || []).filter((d) => d.gpu >= 0);
+  if (!gpus.length) return null;
+  return gpus.slice().sort((a, b) => (b.kind === 'gpu') - (a.kind === 'gpu') || (b.total || 0) - (a.total || 0))[0];
+}
+// Option « device » : 'auto' (meilleure carte), 'cpu', ou le numéro d'une carte.
+function deviceArgs(devices, device) {
+  if (device === 'cpu') return { args: ['-ng'], label: 'processeur' };
+  const gpus = (devices || []).filter((d) => d.gpu >= 0);
+  let g = device === 'auto' || device === undefined || device === null ? bestGpu(devices) : gpus.find((d) => d.gpu === Number(device)) || bestGpu(devices);
+  if (!g) {
+    // Liste indisponible : le moteur prend sa première carte s'il en trouve une.
+    return devices && devices.length ? { args: ['-ng'], label: 'processeur' } : { args: [], label: 'automatique' };
+  }
+  return { args: ['-dev', String(g.gpu)], label: `${g.description || g.name} (${g.backend || 'carte graphique'})`, gpu: g };
+}
+
 function modelPath(dir, key) {
   const m = MODELS[key];
   return m ? path.join(dir, m.file) : null;
@@ -115,7 +154,7 @@ function parseJson(json) {
 const isFiller = (w) => FILLERS.test(String(w).toLowerCase().replace(/[.,!?;:…«»"]/g, ''));
 
 // Transcrit un fichier son. Renvoie { segments, language, seconds }.
-function transcribe(file, { modelFile, lang = 'fr', threads, prompt, onProgress, job = {}, log = () => {} }) {
+function transcribe(file, { modelFile, lang = 'fr', threads, prompt, onProgress, job = {}, log = () => {}, device = 'auto' }) {
   const bin = binPath();
   if (!bin) return Promise.reject(new Error("Le moteur de transcription n'est pas inclus dans cette version."));
   if (!modelFile || !fs.existsSync(modelFile)) return Promise.reject(new Error("Le modèle n'est pas encore téléchargé."));
@@ -135,19 +174,35 @@ function transcribe(file, { modelFile, lang = 'fr', threads, prompt, onProgress,
     try {
       // Whisper attend du 16 kHz mono.
       await run(ffmpegPath(), ['-hide_banner', '-nostdin', '-y', '-i', file, '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', wav]);
-      const th = threads || Math.max(2, Math.min(8, os.cpus().length - 1));
-      const args = ['-m', modelFile, '-f', wav, '-l', lang, '-t', String(th), '-ojf', '-of', path.join(tmp, 'texte'), '-pp', '-sns'];
-      if (prompt) args.push('--prompt', prompt);
-      log(`transcription : ${path.basename(file)} (${path.basename(modelFile)}, ${th} fils)`);
-      await run(bin, args, (s) => {
-        if (onProgress) for (const m of s.matchAll(/progress\s*=\s*(\d+)%/g)) onProgress(Math.min(1, Number(m[1]) / 100));
-      });
+      const devices = await listDevices();
+      let dev = deviceArgs(devices, device);
+      const cpuThreads = Math.max(2, Math.min(16, os.cpus().length - 1));
+      const go = async (d) => {
+        // Sur carte graphique, peu de fils suffisent ; sur processeur, on les utilise presque tous.
+        const th = threads || (d.args.includes('-ng') ? cpuThreads : Math.min(4, cpuThreads));
+        const args = ['-m', modelFile, '-f', wav, '-l', lang, '-t', String(th), '-ojf', '-of', path.join(tmp, 'texte'), '-pp', '-sns', ...d.args];
+        if (prompt) args.push('--prompt', prompt);
+        log(`transcription : ${path.basename(file)} (${path.basename(modelFile)}, calcul : ${d.label}, ${th} fils)`);
+        await run(bin, args, (s) => {
+          if (onProgress) for (const m of s.matchAll(/progress\s*=\s*(\d+)%/g)) onProgress(Math.min(1, Number(m[1]) / 100));
+        });
+      };
+      try {
+        await go(dev);
+      } catch (e) {
+        if (job.canceled || dev.args.includes('-ng')) throw e;
+        // La carte graphique a échoué (pilote, mémoire) : on recommence sur le processeur.
+        log(`transcription sur carte graphique impossible (${e.message}) : reprise sur le processeur`);
+        dev = { args: ['-ng'], label: 'processeur (après échec de la carte graphique)' };
+        if (onProgress) onProgress(0);
+        await go(dev);
+      }
       const json = JSON.parse(fs.readFileSync(path.join(tmp, 'texte.json'), 'utf8'));
-      return { segments: parseJson(json), language: (json.result && json.result.language) || lang, seconds: Math.round((Date.now() - t0) / 1000) };
+      return { segments: parseJson(json), language: (json.result && json.result.language) || lang, seconds: Math.round((Date.now() - t0) / 1000), device: dev.label };
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   })();
 }
 
-module.exports = { MODELS, binPath, modelPath, modelsStatus, downloadModel, parseJson, transcribe, isFiller, HALLU, FILLERS, BASE_URL };
+module.exports = { listDevices, bestGpu, deviceArgs, MODELS, binPath, modelPath, modelsStatus, downloadModel, parseJson, transcribe, isFiller, HALLU, FILLERS, BASE_URL };

@@ -77,7 +77,7 @@ contextBridge.exposeInMainWorld('studio', {
     fileUrl: (rel) => ipcRenderer.invoke('post:fileUrl', rel),
     videoPreview: (req) => ipcRenderer.invoke('post:videoPreview', req),
     thumbnail: (req) => ipcRenderer.invoke('post:thumbnail', req),
-    whisperStatus: () => ipcRenderer.invoke('post:whisperStatus'),
+    whisperStatus: (force) => ipcRenderer.invoke('post:whisperStatus', force),
     whisperDownload: (key) => ipcRenderer.invoke('post:whisperDownload', key),
     whisperCancel: () => ipcRenderer.invoke('post:whisperCancel'),
     whisperDelete: (key) => ipcRenderer.invoke('post:whisperDelete', key),

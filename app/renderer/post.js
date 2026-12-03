@@ -3613,12 +3613,27 @@ const PostUI = (() => {
     sel.textContent = '';
     for (const [k, m] of Object.entries(trStatus.models)) sel.appendChild(el('option', { value: k, text: `${m.label}${m.present ? ' — téléchargé' : ''}` }));
     sel.value = cur;
+    // Moyens de calcul : la carte graphique la plus puissante est choisie d'office.
+    const ds = $('tr-device');
+    const gpus = (trStatus.devices || []).filter((d) => d.gpu >= 0);
+    const best = gpus.slice().sort((a, b) => (b.kind === 'gpu') - (a.kind === 'gpu') || (b.total || 0) - (a.total || 0))[0];
+    const gName = (d) => `${d.description || d.name}${d.total ? `, ${Math.round(d.total / 1e9)} Go` : ''}${d.backend ? ` (${d.backend})` : ''}`;
+    const prevDev = ds.value || (prefs.tr && prefs.tr.device) || 'auto';
+    ds.textContent = '';
+    ds.appendChild(el('option', { value: 'auto', text: best ? `Automatique : ${gName(best)}` : 'Automatique' }));
+    for (const g of gpus) ds.appendChild(el('option', { value: String(g.gpu), text: `Carte graphique : ${gName(g)}` }));
+    ds.appendChild(el('option', { value: 'cpu', text: 'Processeur seul (plus lent)' }));
+    ds.value = [...ds.options].some((o) => o.value === prevDev) ? prevDev : 'auto';
     updateTrUi();
   }
   function updateTrUi() {
     if (!trStatus) return;
     const m = trStatus.models[$('tr-model').value];
-    $('tr-engine').textContent = trStatus.engine ? (navigator.platform.startsWith('Mac') ? 'Sur Mac à puce Apple, le calcul utilise la carte graphique : environ 5 à 10 fois plus rapide que la durée du son.' : 'Sur Windows, le calcul utilise le processeur : comptez à peu près la durée du son avec le modèle recommandé, moins avec le rapide.') : "Le moteur de transcription n'est pas présent dans cette version de l'app (il est inclus dans les versions installées depuis la 0.1.26).";
+    const gpus = (trStatus.devices || []).filter((d) => d.gpu >= 0);
+    $('tr-engine').textContent = !trStatus.engine ? "Le moteur de transcription n'est pas présent dans cette version de l'app (il est inclus dans les versions installées)."
+      : gpus.length ? `${gpus.length} carte${gpus.length > 1 ? 's' : ''} graphique${gpus.length > 1 ? 's' : ''} détectée${gpus.length > 1 ? 's' : ''} ; la plus puissante est choisie automatiquement (bien plus rapide que la durée du son). Si elle échoue, le calcul reprend tout seul sur le processeur.`
+      : (trStatus.devices || []).length ? "Aucune carte graphique utilisable détectée (pilote à jour ?) : calcul sur le processeur, à peu près la durée du son avec le modèle recommandé, moins avec le rapide."
+      : 'Le calcul utilisera la carte graphique si possible, sinon le processeur.';
     $('tr-model-status').textContent = m.present ? 'Modèle présent sur cet ordinateur.' : "Modèle pas encore téléchargé (une seule fois ; il reste ensuite sur l'ordinateur).";
     $('tr-download').hidden = m.present; $('tr-delete').hidden = !m.present;
     const ids = [...document.querySelectorAll('#tr-tracks input:checked')].map((c) => c.value);
@@ -3660,7 +3675,8 @@ const PostUI = (() => {
     const ids = [...document.querySelectorAll('#tr-tracks input:checked')].map((c) => c.value);
     const model = $('tr-model').value, lang = $('tr-lang').value === 'auto' ? 'auto' : $('tr-lang').value, fillers = $('tr-fillers').checked;
     const replace = $('tr-replace').checked;
-    prefs.tr = { model, lang: $('tr-lang').value, fillers }; savePrefs();
+    const device = $('tr-device').value || 'auto';
+    prefs.tr = { model, lang: $('tr-lang').value, fillers, device }; savePrefs();
     const todo = ids.filter((id) => replace || !transcripts.has(id));
     if (!todo.length) { announce('Ces pistes sont déjà transcrites (cochez « Refaire » pour recommencer).'); return; }
     announce(`Transcription de ${todo.length} piste${todo.length > 1 ? 's' : ''} lancée. L'avancement est annoncé.`, 'Transcription lancée.');
@@ -3668,7 +3684,7 @@ const PostUI = (() => {
     for (const id of todo) {
       const t = trackById(id);
       if (!t) continue;
-      const r = await studio.post.transcribe({ trackId: id, rel: t.file, model, lang, prompt: fillers ? 'Euh, alors, hum, bon, euh… Voilà, donc, euh, on commence.' : '' });
+      const r = await studio.post.transcribe({ trackId: id, rel: t.file, model, lang, prompt: fillers ? 'Euh, alors, hum, bon, euh… Voilà, donc, euh, on commence.' : '', device });
       if (!r.ok) { if (r.canceled) { announce('Transcription arrêtée.'); return; } announce(`Transcription impossible pour « ${t.name} » : ${r.message}`, null, true); continue; }
       const d = r.data;
       // Phrases inventées dans les silences : exclues des sous-titres (gardées, réactivables).
@@ -3682,7 +3698,7 @@ const PostUI = (() => {
       n++;
       beep('done');
       const words = d.segments.reduce((s, x) => s + x.words.length, 0);
-      announce(`« ${t.name} » transcrite : ${words} mots en ${T.say(d.seconds)}${hid ? ` ; ${hid} phrase${hid > 1 ? 's' : ''} probablement inventée${hid > 1 ? 's' : ''} dans un silence, exclue${hid > 1 ? 's' : ''} des sous-titres` : ''}.`, 'Piste transcrite.');
+      announce(`« ${t.name} » transcrite : ${words} mots en ${T.say(d.seconds)}${d.device ? `, calcul : ${d.device}` : ''}${hid ? ` ; ${hid} phrase${hid > 1 ? 's' : ''} probablement inventée${hid > 1 ? 's' : ''} dans un silence, exclue${hid > 1 ? 's' : ''} des sous-titres` : ''}.`, 'Piste transcrite.');
     }
     if (n) announce(`Transcription terminée. Menu Texte › « Texte de l'épisode et sous-titres » pour relire, corriger et exporter.`);
   }
