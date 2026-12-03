@@ -1476,30 +1476,39 @@ const PostUI = (() => {
     return Array.from({ length: n }, (_, i) => Math.round(-span + (2 * span * i) / (n - 1)));
   }
 
-  function renderPlacement(reset) {
-    const mode = $('exp-channels').value;
-    const box = $('exp-placement-list');
-    const show = mode === 'placement' || mode === 'binaural';
-    $('exp-placement').hidden = !show;
-    if (!show) return;
-    const ids = exportChecked();
+  function placementSliders(box, mode, ids, reset) {
     const max = mode === 'binaural' ? 90 : 100;
     const saved = (project.exportPlacement && project.exportPlacement[mode]) || {};
-    const spread = defaultSpread(ids.length, mode === 'binaural' ? 60 : 60);
-    $('exp-placement-help').textContent = mode === 'binaural'
-      ? 'Angle de chaque voix autour de l\'auditeur, de −90° (tout à gauche) à +90° (tout à droite). Effet à écouter au casque.'
-      : 'Position de chaque voix, de −100 (tout à gauche) à +100 (tout à droite). 0 = au centre.';
+    const spread = defaultSpread(ids.length, 60);
     box.textContent = '';
     ids.forEach((id, i) => {
       const t = trackById(id);
       const v = reset || saved[id] === undefined ? spread[i] : saved[id];
-      const inputId = `exp-pl-${id}`;
-      const input = el('input', { type: 'range', id: inputId, min: -max, max, step: 5, value: v, 'data-track': id });
+      const inputId = `exp-pl-${mode}-${id}`;
+      const input = el('input', { type: 'range', id: inputId, min: -max, max, step: 5, value: v, 'data-track': id, 'data-mode': mode });
       const out = el('output', { for: inputId, 'aria-hidden': 'true', text: placementSpeech(mode, v) });
       input.setAttribute('aria-valuetext', placementSpeech(mode, v));
       input.addEventListener('input', () => { const x = +input.value; out.textContent = placementSpeech(mode, x); input.setAttribute('aria-valuetext', placementSpeech(mode, x)); });
-      box.appendChild(el('div', { class: 'placement-row' }, el('label', { for: inputId, text: t.name }), input, out));
+      const label = mode === 'binaural' && box.id === 'exp-placement-bin' ? `${t.name} (version casque)` : t.name;
+      box.appendChild(el('div', { class: 'placement-row' }, el('label', { for: inputId, text: label }), input, out));
     });
+  }
+
+  function renderPlacement(reset) {
+    const mode = $('exp-channels').value;
+    const what = (document.querySelector('input[name="exp-what"]:checked') || {}).value;
+    const main = mode === 'placement' || mode === 'binaural';
+    const extra = $('exp-binaural-extra').checked && what !== 'tracks' && mode !== 'binaural';
+    $('exp-placement').hidden = !main && !extra;
+    const ids = exportChecked();
+    $('exp-placement-help').hidden = !main;
+    $('exp-placement-help').textContent = mode === 'binaural'
+      ? 'Angle de chaque voix autour de l\'auditeur, de −90° (tout à gauche) à +90° (tout à droite). Effet à écouter au casque.'
+      : 'Position de chaque voix, de −100 (tout à gauche) à +100 (tout à droite). 0 = au centre.';
+    if (main) placementSliders($('exp-placement-list'), mode, ids, reset); else $('exp-placement-list').textContent = '';
+    $('exp-placement-bin-title').hidden = !extra;
+    $('exp-placement-bin-help').hidden = !extra;
+    if (extra) placementSliders($('exp-placement-bin'), 'binaural', ids, reset); else $('exp-placement-bin').textContent = '';
   }
 
   function exportChapters(t0, t1) {
@@ -1522,7 +1531,9 @@ const PostUI = (() => {
     const ids = exportChecked();
     const fmt = $('exp-format').value;
     const { t0, t1 } = exportRange();
-    const n = (what !== 'tracks' ? 1 : 0) + (what !== 'mix' ? ids.length : 0);
+    const extraBin = $('exp-binaural-extra').checked && what !== 'tracks' && $('exp-channels').value !== 'binaural';
+    $('exp-binaural-extra').disabled = what === 'tracks' || $('exp-channels').value === 'binaural';
+    const n = (what !== 'tracks' ? 1 : 0) + (what !== 'mix' ? ids.length : 0) + (extraBin ? 1 : 0);
     const chapters = exportChapters(t0, t1);
     $('exp-chapters-label').textContent = `Inclure les chapitres dans le fichier (${chapters.length} chapitre${chapters.length > 1 ? 's' : ''})`;
     const noChap = fmt === 'wav';
@@ -1583,6 +1594,7 @@ const PostUI = (() => {
     exportCover = ep.cover || '';
     $('exp-cover-name').textContent = exportCover ? `Image : ${exportCover.split(/[\\/]/).pop()}` : 'Aucune image.';
     $('exp-chapters').checked = !!ep.chapters;
+    $('exp-binaural-extra').checked = !!ep.binauralExtra;
     $('exp-youtube').checked = !!ep.youtube;
     exportDir = ep.dirMode === 'custom' && ep.dir ? ep.dir : await studio.post.exportDefaultDir();
     $('exp-dir').value = exportDir;
@@ -1616,6 +1628,9 @@ const PostUI = (() => {
     };
     const placements = {};
     for (const inp of document.querySelectorAll('#exp-placement-list input')) placements[inp.dataset.track] = +inp.value;
+    const binPlacements = {};
+    for (const inp of document.querySelectorAll('#exp-placement-bin input')) binPlacements[inp.dataset.track] = +inp.value;
+    const extraBin = $('exp-binaural-extra').checked && what !== 'tracks' && settings.channels !== 'binaural';
     const meta = {
       title: $('exp-title-input').value.trim() || project.name,
       artist: $('exp-artist').value.trim(), album: $('exp-album').value.trim(), episode: $('exp-episode').value.trim(),
@@ -1625,18 +1640,20 @@ const PostUI = (() => {
     const defaultDir = await studio.post.exportDefaultDir();
     prefs.export = {
       ...exportPrefs(), what, preset: $('exp-preset').value, ...settings, artist: meta.artist, album: meta.album, cover: exportCover,
-      chapters: $('exp-chapters').checked, youtube: $('exp-youtube').checked,
+      chapters: $('exp-chapters').checked, youtube: $('exp-youtube').checked, binauralExtra: $('exp-binaural-extra').checked,
       dirMode: exportDir && exportDir !== defaultDir ? 'custom' : 'project', dir: exportDir,
     };
     savePrefs();
     project.exportMeta = { title: meta.title, episode: meta.episode, description: meta.description, year: meta.year };
-    if (settings.channels === 'placement' || settings.channels === 'binaural') {
-      project.exportPlacement = { ...(project.exportPlacement || {}), [settings.channels]: { ...((project.exportPlacement || {})[settings.channels] || {}), ...placements } };
-    }
+    const pl = { ...(project.exportPlacement || {}) };
+    if (settings.channels === 'placement' || settings.channels === 'binaural') pl[settings.channels] = { ...(pl[settings.channels] || {}), ...placements };
+    if (extraBin) pl.binaural = { ...(pl.binaural || {}), ...binPlacements };
+    project.exportPlacement = pl;
     saveSoon();
     const base = `${meta.episode ? `${meta.episode} - ` : ''}${meta.title}${part ? ' - extrait' : ''}`;
     const outputs = [];
     if (what !== 'tracks') outputs.push({ kind: 'mix', label: 'piste fusionnée', trackIds: ids, fileBase: `${base} - podcast` });
+    if (extraBin) outputs.push({ kind: 'mix', label: 'version casque (binaurale)', trackIds: ids, fileBase: `${base} - podcast casque (binaural)`, channels: 'binaural', placements: binPlacements });
     if (what !== 'mix') for (const id of ids) { const t = trackById(id); outputs.push({ kind: 'track', label: t.name, trackIds: [id], fileBase: `${base} - ${t.name}` }); }
     const chapters = $('exp-chapters').checked || $('exp-youtube').checked ? exportChapters(t0, t1) : [];
     const req = {
@@ -1734,6 +1751,8 @@ const PostUI = (() => {
     $('exp-preset').addEventListener('change', () => { applyPreset($('exp-preset').value); renderPlacement(false); updateExportSummary(); });
     for (const rb of document.querySelectorAll('input[name="exp-what"], input[name="exp-range"]')) rb.addEventListener('change', updateExportSummary);
     for (const id of ['exp-chapters', 'exp-youtube']) $(id).addEventListener('change', updateExportSummary);
+    $('exp-binaural-extra').addEventListener('change', () => { renderPlacement(false); updateExportSummary(); });
+    for (const rb of document.querySelectorAll('input[name="exp-what"]')) rb.addEventListener('change', () => renderPlacement(false));
     $('exp-spread').addEventListener('click', () => { renderPlacement(true); announce('Voix réparties automatiquement.'); });
     $('exp-cover-pick').addEventListener('click', async () => {
       const f = await studio.post.pickCover();

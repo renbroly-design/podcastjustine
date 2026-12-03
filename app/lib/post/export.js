@@ -160,9 +160,10 @@ class ExportQueue {
     const s = j.settings;
     const tracks = out.trackIds.map((id) => j.tracks.find((t) => t.id === id)).filter(Boolean)
       .map((t) => ({ ...t, path: (j.resolvePath || this.resolvePath)(t.file) }));
-    const mode = s.channels;
+    const mode = out.channels || s.channels;
+    const placements = out.placements || j.placements;
     const channels = mode === 'mono' ? 1 : 2;
-    const binaural = mode === 'binaural' ? tracks.map((t) => new BinauralSource((j.placements[t.id] || 0), RATE)) : null;
+    const binaural = mode === 'binaural' ? tracks.map((t) => new BinauralSource((placements[t.id] || 0), RATE)) : null;
     const fadeIn = Number(s.fadeIn) || 0, fadeOut = Number(s.fadeOut) || 0;
     const total = j.t1 - j.t0;
     const render = (t, frames) => {
@@ -175,7 +176,7 @@ class ExportQueue {
         tracks.forEach((tr, k) => {
           const mono = engine.render({ tracks: [tr], cuts: j.cuts, t0: t, frames, rate: RATE });
           if (binaural) binaural[k].addTo(out2, mono);
-          else addPanned(out2, mono, (j.placements[tr.id] || 0) / 100);
+          else addPanned(out2, mono, (placements[tr.id] || 0) / 100);
         });
       }
       // Fondus d'entrée et de sortie.
@@ -218,7 +219,7 @@ class ExportQueue {
     // Espace disque : estimation large d'après le débit.
     let free = Infinity;
     try { const st = fs.statfsSync(j.dir); free = st.bavail * st.bsize; } catch (e) { /* inconnu */ }
-    const need = j.outputs.length * estimateBytes(s, total, s.channels === 'mono' ? 1 : 2);
+    const need = j.outputs.reduce((sum, o) => sum + estimateBytes(s, total, (o.channels || s.channels) === 'mono' ? 1 : 2), 0);
     if (free < need) throw new Error(`Espace disque insuffisant : il faut environ ${Math.ceil(need / 1048576)} Mo, il reste ${Math.floor(free / 1048576)} Mo.`);
 
     const metaTmp = path.join(os.tmpdir(), `acc-export-${process.pid}-${j.id}.txt`);

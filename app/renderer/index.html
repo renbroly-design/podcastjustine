@@ -414,10 +414,19 @@
         <p class="help">Un limiteur empêche toujours toute saturation (crêtes à −1 dB au plus).</p>
       </fieldset>
 
+      <fieldset>
+        <legend>Version pour le casque</legend>
+        <div class="field check"><input id="exp-binaural-extra" type="checkbox"><label for="exp-binaural-extra">Créer aussi une version binaurale 3D de la piste fusionnée (en plus du fichier choisi ci-dessus)</label></div>
+        <p class="help">Utile pour proposer aux auditeurs une version spéciale casque, à côté de la version habituelle.</p>
+      </fieldset>
+
       <fieldset id="exp-placement" hidden>
         <legend>Placement des voix</legend>
         <p id="exp-placement-help" class="help"></p>
         <div id="exp-placement-list"></div>
+        <h3 id="exp-placement-bin-title" hidden>Version binaurale (casque)</h3>
+        <p id="exp-placement-bin-help" class="help" hidden>Angle de chaque voix autour de l'auditeur, de −90° (tout à gauche) à +90° (tout à droite).</p>
+        <div id="exp-placement-bin"></div>
         <div class="actions"><button type="button" id="exp-spread">Répartir automatiquement</button></div>
       </fieldset>
 
