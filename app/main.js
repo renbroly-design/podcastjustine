@@ -200,6 +200,28 @@ function buildMenu() {
     ],
   });
   template.push({
+    label: 'Vidéo',
+    submenu: [
+      { label: 'Effets de la vidéo (flou ou fond, retouches)…', accelerator: 'CmdOrCtrl+Alt+F', click: postAction('vfx') },
+      { label: 'Montage multicaméra…', accelerator: 'CmdOrCtrl+Alt+M', click: postAction('multicam') },
+      { label: 'Montrer tout le monde (grille) à partir de la tête de lecture', click: postAction('shot-grid') },
+      { label: 'Retirer le changement de plan le plus proche', click: postAction('shot-remove') },
+      { type: 'separator' },
+      { label: 'Habillage (bandeaux, logo, transitions, fondus)…', accelerator: 'CmdOrCtrl+Alt+H', click: postAction('dress') },
+      { label: 'Ajouter un bandeau de nom…', accelerator: 'CmdOrCtrl+Alt+B', click: postAction('add-banner') },
+      { label: "Ajouter une image à l'écran…", click: postAction('add-image') },
+      { label: "Ajouter une image dans l'image…", click: postAction('add-pip') },
+      { label: 'Insérer un carton de titre…', accelerator: 'CmdOrCtrl+Alt+T', click: postAction('card') },
+      { label: 'Insérer un générique de fin…', click: postAction('credits') },
+      { label: 'Ralenti ou accéléré sur la sélection…', click: postAction('speed') },
+      { type: 'separator' },
+      { label: "Aperçu de l'image (5 secondes)…", accelerator: 'CmdOrCtrl+Alt+P', click: postAction('video-preview') },
+      { label: 'Miniature YouTube…', click: postAction('thumbnail') },
+      { label: 'Créer un audiogramme…', click: postAction('audiogram') },
+      { label: 'Exporter une vidéo…', click: postAction('export-video') },
+    ],
+  });
+  template.push({
     label: 'Affichage',
     submenu: [
       { label: 'Production', type: 'radio', checked: currentTab === 'production', accelerator: 'CmdOrCtrl+1', click: menuAction('tab:production') },
@@ -575,6 +597,12 @@ function registerIpc() {
 }
 
 // ---------- Démarrage ----------
+// Détection de la silhouette (flou, fond, recadrage) : fichiers servis par un protocole interne ;
+// si la carte graphique est indisponible, le moteur graphique logiciel prend le relais.
+const segmenter = require('./lib/post/segmenter');
+segmenter.registerScheme();
+app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -591,6 +619,7 @@ if (!app.requestSingleInstanceLock()) {
       copyright: 'Logiciel libre et gratuit pour le podcast À contre clichés',
     });
     config = new Config(app, safeStorage);
+    segmenter.handleScheme();
     nativeTheme.themeSource = currentTheme();
     try {
       for (const r of repairInterrupted(config.publicView().recordingsDir)) {

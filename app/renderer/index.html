@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; media-src 'self' blob: mediastream: file:; connect-src 'self' https: wss: http://localhost:* ws://localhost:*; worker-src 'self' blob:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob: file:; media-src 'self' blob: mediastream: file:; connect-src 'self' https: wss: http://localhost:* ws://localhost:*; worker-src 'self' blob:">
 <title>À contre clichés Studio</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -504,6 +504,17 @@
         <div class="field"><label for="vx-source">Vidéo à exporter</label><select id="vx-source"></select></div>
         <div class="field check"><input type="radio" name="vx-range" id="vx-range-all" value="all"><label for="vx-range-all" id="vx-range-all-label">Tout le montage</label></div>
         <div class="field check"><input type="radio" name="vx-range" id="vx-range-sel" value="selection"><label for="vx-range-sel" id="vx-range-sel-label">Seulement la sélection</label></div>
+        <div class="settings-grid">
+          <div class="field"><label for="vx-aspect">Format de l'image</label>
+            <select id="vx-aspect"><option value="16:9">Horizontal (comme la vidéo, YouTube)</option><option value="9:16">Vertical 9:16 (Shorts, Reels, TikTok)</option><option value="1:1">Carré 1:1 (Instagram, Facebook)</option></select>
+          </div>
+          <div class="field" id="vx-reframe-wrap"><label for="vx-reframe">Cadrage du vertical ou du carré</label>
+            <select id="vx-reframe"><option value="face">Suivre la personne automatiquement</option><option value="center">Centre de l'image</option><option value="manual">Position fixe choisie</option></select>
+          </div>
+          <div class="field" id="vx-reframe-x-wrap"><label for="vx-reframe-x">Position du cadre (0 = tout à gauche, 100 = tout à droite)</label><input id="vx-reframe-x" type="number" min="0" max="100" step="5" value="50"></div>
+        </div>
+        <p id="vx-effects-summary" class="help"></p>
+        <div class="actions"><button type="button" id="vx-preview">Aperçu de 5 secondes à la tête de lecture…</button></div>
       </fieldset>
       <fieldset>
         <legend>Son de la vidéo</legend>
@@ -609,7 +620,8 @@
         <legend>Image dans une vidéo exportée, pendant ce son</legend>
         <div class="field"><label for="ins-fill">Fond</label><select id="ins-fill"><option value="black">Noir</option><option value="color">Une couleur</option><option value="image">Une image (logo, couverture…)</option></select></div>
         <div class="field" id="ins-color-wrap"><label for="ins-color">Couleur</label><input id="ins-color" type="color" value="#8a2c0f"></div>
-        <div class="field" id="ins-image-wrap"><p id="ins-image-name" class="help">Aucune image.</p><div class="actions"><button type="button" id="ins-image-pick">Choisir une image…</button></div></div>
+        <div class="field" id="ins-image-wrap"><p id="ins-image-name" class="help">Aucune image.</p><div class="actions"><button type="button" id="ins-image-pick">Choisir une image…</button></div>
+          <label for="ins-zoom">Mouvement de l'image</label><select id="ins-zoom"><option value="none">Image fixe</option><option value="in">Zoom avant lent</option><option value="out">Zoom arrière lent</option></select></div>
       </fieldset>
       <fieldset id="ins-lib-set">
         <legend>Bibliothèque</legend>
@@ -650,6 +662,256 @@
       <button type="button" id="vo-stop" disabled>Arrêter et placer la voix off</button>
       <button type="button" id="vo-cancel">Fermer</button>
     </div>
+  </dialog>
+
+  <!-- ===== Étape 5 : traitement de l'image ===== -->
+  <dialog id="vfx-dialog" aria-labelledby="vfx-title" class="wide">
+    <form id="vfx-form" method="dialog">
+      <h2 id="vfx-title">Effets de la vidéo</h2>
+      <p class="help">Tous facultatifs et réversibles : la vidéo d'origine n'est jamais modifiée. L'aperçu de 5 secondes montre le résultat avant l'export.</p>
+      <fieldset>
+        <legend>Arrière-plan (détection de la personne par l'IA, sur l'ordinateur, sans Internet)</legend>
+        <div class="field"><label for="vfx-bg">Arrière-plan</label>
+          <select id="vfx-bg"><option value="none">Inchangé</option><option value="blur">Flouter l'arrière-plan</option><option value="image">Remplacer par une image</option><option value="color">Remplacer par une couleur unie</option></select>
+        </div>
+        <div class="field" id="vfx-strength-wrap"><label for="vfx-strength">Intensité du flou</label><input id="vfx-strength" type="range" min="20" max="100" step="10" value="60" aria-valuetext="60 %"></div>
+        <div class="field" id="vfx-color-wrap"><label for="vfx-color">Couleur du fond</label><input id="vfx-color" type="color" value="#1e3a5f"></div>
+        <div class="field" id="vfx-image-wrap"><p id="vfx-image-name" class="help">Aucune image.</p><div class="actions"><button type="button" id="vfx-image-pick">Choisir une image de fond…</button></div></div>
+        <div id="vfx-zone-wrap">
+          <div class="field check"><input type="radio" name="vfx-zone" id="vfx-zone-all" value="all"><label for="vfx-zone-all">Sur toute la vidéo</label></div>
+          <div class="field check"><input type="radio" name="vfx-zone" id="vfx-zone-sel" value="sel"><label for="vfx-zone-sel" id="vfx-zone-sel-label">Seulement sur la sélection (s'ajoute aux zones déjà choisies)</label></div>
+          <p id="vfx-zone-help" class="help"></p>
+        </div>
+        <p id="vfx-mask-help" class="help"></p>
+      </fieldset>
+      <fieldset>
+        <legend>Retouches de l'image</legend>
+        <div class="settings-grid">
+          <div class="field"><label for="vfx-rotate">Rotation</label><select id="vfx-rotate"><option value="0">Aucune</option><option value="90">Quart de tour à droite</option><option value="270">Quart de tour à gauche</option><option value="180">Demi-tour</option></select></div>
+          <div class="field check"><input id="vfx-flip" type="checkbox"><label for="vfx-flip">Effet miroir (gauche-droite)</label></div>
+          <div class="field check"><input id="vfx-stab" type="checkbox"><label for="vfx-stab">Stabiliser une image qui tremble</label></div>
+        </div>
+        <p class="label-like">Recadrer (pourcentage retiré de chaque bord)</p>
+        <div class="settings-grid">
+          <div class="field"><label for="vfx-crop-l">Gauche</label><input id="vfx-crop-l" type="number" min="0" max="45" step="1" value="0"></div>
+          <div class="field"><label for="vfx-crop-r">Droite</label><input id="vfx-crop-r" type="number" min="0" max="45" step="1" value="0"></div>
+          <div class="field"><label for="vfx-crop-t">Haut</label><input id="vfx-crop-t" type="number" min="0" max="45" step="1" value="0"></div>
+          <div class="field"><label for="vfx-crop-b">Bas</label><input id="vfx-crop-b" type="number" min="0" max="45" step="1" value="0"></div>
+        </div>
+        <div class="field"><label for="vfx-color-mode">Couleurs et lumière</label><select id="vfx-color-mode"><option value="none">Inchangées</option><option value="auto">Correction automatique</option><option value="manual">Réglage manuel</option></select></div>
+        <div class="settings-grid" id="vfx-manual-wrap">
+          <div class="field"><label for="vfx-bright">Luminosité (−50 à +50)</label><input id="vfx-bright" type="number" min="-50" max="50" step="5" value="0"></div>
+          <div class="field"><label for="vfx-contrast">Contraste (−50 à +50)</label><input id="vfx-contrast" type="number" min="-50" max="50" step="5" value="0"></div>
+          <div class="field"><label for="vfx-sat">Saturation des couleurs (−100 à +100)</label><input id="vfx-sat" type="number" min="-100" max="100" step="10" value="0"></div>
+          <div class="field"><label for="vfx-temp">Teinte : froide (−100) à chaude (+100)</label><input id="vfx-temp" type="number" min="-100" max="100" step="10" value="0"></div>
+        </div>
+      </fieldset>
+      <div class="field check"><input id="vfx-all" type="checkbox"><label for="vfx-all">Appliquer aussi aux autres vidéos du projet</label></div>
+      <div class="actions">
+        <button type="submit" value="ok" class="primary">Appliquer</button>
+        <button type="button" id="vfx-preview">Aperçu de 5 secondes…</button>
+        <button type="submit" value="reset">Tout remettre d'origine</button>
+        <button type="submit" value="cancel" formnovalidate>Annuler</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="mc-dialog" aria-labelledby="mc-title" class="wide">
+    <form id="mc-form" method="dialog">
+      <h2 id="mc-title">Montage multicaméra</h2>
+      <p class="help">La vidéo exportée passe d'une caméra à l'autre. Automatique : on montre la personne qui parle. Vous pouvez ensuite ajouter ou retirer des changements de plan à la main (clic droit ou menu Vidéo).</p>
+      <div class="field check"><input id="mc-on" type="checkbox"><label for="mc-on">Activer le montage multicaméra</label></div>
+      <fieldset id="mc-set">
+        <legend>Caméras</legend>
+        <div id="mc-cams"></div>
+        <div class="settings-grid">
+          <div class="field"><label for="mc-min">Durée minimale d'un plan</label><select id="mc-min"><option value="2">2 secondes</option><option value="3">3 secondes</option><option value="5">5 secondes</option><option value="8">8 secondes</option></select></div>
+          <div class="field"><label for="mc-wide">Quand plusieurs personnes parlent, ou personne</label><select id="mc-wide"><option value="grid">Montrer tout le monde (grille)</option><option value="keep">Garder la caméra en cours</option></select></div>
+        </div>
+        <div class="field check"><input id="mc-auto" type="checkbox"><label for="mc-auto">Créer (ou recréer) les changements de plan automatiquement selon qui parle</label></div>
+        <p id="mc-help" class="help"></p>
+      </fieldset>
+      <div class="actions">
+        <button type="submit" value="ok" class="primary">Appliquer</button>
+        <button type="submit" value="cancel" formnovalidate>Annuler</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dress-dialog" aria-labelledby="dress-title" class="wide">
+    <form id="dress-form" method="dialog">
+      <h2 id="dress-title">Habillage de la vidéo</h2>
+      <p class="help">Bandeaux de nom, images, image dans l'image, logo, transitions et fondus. Tous facultatifs ; s'appliquent à toutes les vidéos exportées.</p>
+      <fieldset>
+        <legend>Éléments à l'écran</legend>
+        <label for="dress-list">Éléments (dans l'ordre d'apparition)</label>
+        <select id="dress-list" size="6"></select>
+        <div class="actions">
+          <button type="button" id="dress-add-banner">Ajouter un bandeau de nom…</button>
+          <button type="button" id="dress-add-image">Ajouter une image…</button>
+          <button type="button" id="dress-add-pip">Ajouter une image dans l'image…</button>
+          <button type="button" id="dress-edit">Modifier…</button>
+          <button type="button" id="dress-goto">Aller au début de l'élément</button>
+          <button type="button" id="dress-del">Supprimer</button>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Logo (filigrane)</legend>
+        <div class="field check"><input id="logo-on" type="checkbox"><label for="logo-on">Afficher un logo pendant toute la vidéo</label></div>
+        <div id="logo-wrap">
+          <p id="logo-name" class="help">Aucune image.</p>
+          <div class="actions"><button type="button" id="logo-pick">Choisir le logo…</button></div>
+          <div class="settings-grid">
+            <div class="field"><label for="logo-pos">Position</label><select id="logo-pos"><option value="tr">En haut à droite</option><option value="tl">En haut à gauche</option><option value="br">En bas à droite</option><option value="bl">En bas à gauche</option></select></div>
+            <div class="field"><label for="logo-size">Taille (% de la largeur)</label><input id="logo-size" type="number" min="3" max="40" step="1" value="10"></div>
+            <div class="field"><label for="logo-opacity">Opacité (%)</label><input id="logo-opacity" type="number" min="10" max="100" step="10" value="80"></div>
+          </div>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Transitions et fondus au noir</legend>
+        <div class="settings-grid">
+          <div class="field"><label for="tr-kind">Transition aux coupes et passages insérés</label><select id="tr-kind"><option value="none">Coupe franche</option><option value="crossfade">Fondu enchaîné</option><option value="black">Fondu au noir</option></select></div>
+          <div class="field"><label for="tr-at">Où</label><select id="tr-at"><option value="cuts">À chaque coupe et passage inséré</option><option value="inserts">Seulement autour des passages insérés</option></select></div>
+          <div class="field"><label for="tr-dur">Durée</label><select id="tr-dur"><option value="0.3">0,3 seconde</option><option value="0.5">0,5 seconde</option><option value="1">1 seconde</option><option value="1.5">1,5 seconde</option></select></div>
+          <div class="field"><label for="fade-start">Fondu au noir de l'image au début</label><select id="fade-start"><option value="0">Aucun</option><option value="0.5">0,5 seconde</option><option value="1">1 seconde</option><option value="2">2 secondes</option></select></div>
+          <div class="field"><label for="fade-end">Fondu au noir de l'image à la fin</label><select id="fade-end"><option value="0">Aucun</option><option value="0.5">0,5 seconde</option><option value="1">1 seconde</option><option value="2">2 secondes</option><option value="3">3 secondes</option></select></div>
+        </div>
+        <p class="help">Le son n'est pas modifié par les transitions : sa durée reste identique.</p>
+      </fieldset>
+      <div class="actions">
+        <button type="submit" value="ok" class="primary">Appliquer</button>
+        <button type="button" id="dress-preview">Aperçu de 5 secondes…</button>
+        <button type="submit" value="cancel" formnovalidate>Annuler</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="ov-dialog" aria-labelledby="ov-title">
+    <form id="ov-form" method="dialog">
+      <h2 id="ov-title">Bandeau de nom</h2>
+      <div id="ov-banner-wrap">
+        <div class="field"><label for="ov-name">Nom</label><input id="ov-name" type="text" maxlength="80"></div>
+        <div class="field"><label for="ov-sub">Deuxième ligne (rôle, sujet…), facultative</label><input id="ov-sub" type="text" maxlength="120"></div>
+        <div class="settings-grid">
+          <div class="field"><label for="ov-bgcolor">Couleur du bandeau</label><input id="ov-bgcolor" type="color" value="#8a2c0f"></div>
+          <div class="field"><label for="ov-fgcolor">Couleur du texte</label><input id="ov-fgcolor" type="color" value="#ffffff"></div>
+        </div>
+      </div>
+      <div id="ov-image-wrap"><p id="ov-image-name" class="help">Aucune image.</p><div class="actions"><button type="button" id="ov-image-pick">Choisir l'image…</button></div></div>
+      <div class="field" id="ov-cam-wrap"><label for="ov-cam">Vidéo affichée dans le cadre</label><select id="ov-cam"></select></div>
+      <div class="settings-grid">
+        <div class="field"><label for="ov-start">Début (secondes du montage)</label><input id="ov-start" type="number" min="0" step="0.5"></div>
+        <div class="field"><label for="ov-dur">Durée (secondes)</label><input id="ov-dur" type="number" min="0.5" step="0.5" value="6"></div>
+        <div class="field"><label for="ov-pos">Position</label><select id="ov-pos"><option value="bl">En bas à gauche</option><option value="bc">En bas au centre</option><option value="br">En bas à droite</option><option value="tl">En haut à gauche</option><option value="tc">En haut au centre</option><option value="tr">En haut à droite</option><option value="c">Au centre</option></select></div>
+        <div class="field"><label for="ov-size">Taille (% de la largeur)</label><input id="ov-size" type="number" min="5" max="100" step="5" value="35"></div>
+        <div class="field"><label for="ov-fade">Apparition et disparition en fondu</label><select id="ov-fade"><option value="0">Non</option><option value="0.3">Rapide (0,3 s)</option><option value="0.8">Douce (0,8 s)</option></select></div>
+        <div class="field"><label for="ov-opacity">Opacité (%)</label><input id="ov-opacity" type="number" min="10" max="100" step="10" value="100"></div>
+      </div>
+      <div class="field check" id="ov-border-wrap"><input id="ov-border" type="checkbox"><label for="ov-border">Bordure blanche autour du cadre</label></div>
+      <p id="ov-help" class="help"></p>
+      <div class="actions">
+        <button type="submit" value="ok" class="primary" id="ov-go">Ajouter</button>
+        <button type="submit" value="cancel" formnovalidate>Annuler</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="card-dialog" aria-labelledby="card-title" class="wide">
+    <form id="card-form" method="dialog">
+      <h2 id="card-title">Carton de titre ou générique de fin</h2>
+      <p class="help">Un écran de texte inséré dans le montage (la suite est décalée). On peut y ajouter une musique ; sinon il est silencieux.</p>
+      <div class="field"><label for="card-kind">Type</label><select id="card-kind"><option value="title">Carton de titre (début ou chapitre)</option><option value="credits">Générique de fin (plusieurs lignes)</option></select></div>
+      <div class="field"><label for="card-text1">Titre</label><input id="card-text1" type="text" maxlength="120"></div>
+      <div class="field"><label for="card-text2">Sous-titre ou lignes du générique (une ligne par personne ou mention)</label><textarea id="card-text2" rows="4" maxlength="2000"></textarea></div>
+      <div class="settings-grid">
+        <div class="field"><label for="card-bg">Fond</label><select id="card-bg"><option value="color">Couleur unie</option><option value="image">Image</option></select></div>
+        <div class="field" id="card-color-wrap"><label for="card-color">Couleur du fond</label><input id="card-color" type="color" value="#8a2c0f"></div>
+        <div class="field"><label for="card-fg">Couleur du texte</label><input id="card-fg" type="color" value="#ffffff"></div>
+        <div class="field"><label for="card-dur">Durée</label><select id="card-dur"><option value="3">3 secondes</option><option value="5">5 secondes</option><option value="8">8 secondes</option><option value="12">12 secondes</option><option value="20">20 secondes</option></select></div>
+        <div class="field"><label for="card-zoom">Mouvement</label><select id="card-zoom"><option value="none">Fixe</option><option value="in">Zoom avant lent</option><option value="out">Zoom arrière lent</option></select></div>
+        <div class="field"><label for="card-pos">Où</label><select id="card-pos"><option value="start">Au début</option><option value="head">À la tête de lecture</option><option value="end">À la fin</option></select></div>
+      </div>
+      <div id="card-image-wrap"><p id="card-image-name" class="help">Aucune image.</p><div class="actions"><button type="button" id="card-image-pick">Choisir l'image de fond…</button></div></div>
+      <p id="card-music-name" class="help">Sans musique (silence).</p>
+      <div class="actions"><button type="button" id="card-music-pick">Choisir une musique…</button><button type="button" id="card-music-clear">Sans musique</button></div>
+      <div class="actions">
+        <button type="submit" value="ok" class="primary">Insérer</button>
+        <button type="submit" value="cancel" formnovalidate>Annuler</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="speed-dialog" aria-labelledby="speed-title">
+    <form id="speed-form" method="dialog">
+      <h2 id="speed-title">Ralenti ou accéléré</h2>
+      <p id="speed-help" class="help"></p>
+      <div class="field"><label for="speed-k">Vitesse de l'image sur la sélection</label>
+        <select id="speed-k"><option value="0.25">Très ralentie (×0,25)</option><option value="0.5">Ralentie (×0,5)</option><option value="0.75">Un peu ralentie (×0,75)</option><option value="1.5">Un peu accélérée (×1,5)</option><option value="2">Accélérée (×2)</option><option value="4">Très accélérée (×4)</option></select>
+      </div>
+      <div class="actions">
+        <button type="submit" value="ok" class="primary">Appliquer</button>
+        <button type="submit" value="remove">Retirer les ralentis et accélérés de la sélection</button>
+        <button type="submit" value="cancel" formnovalidate>Annuler</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="thumb-dialog" aria-labelledby="thumb-title" class="wide">
+    <form id="thumb-form" method="dialog">
+      <h2 id="thumb-title">Miniature YouTube</h2>
+      <p class="help">Image 1280 × 720 prise à la tête de lecture, avec vos effets (fond, retouches, logo). Moins de 2 Mo, comme le demande YouTube.</p>
+      <div class="field"><label for="thumb-source">Vidéo</label><select id="thumb-source"></select></div>
+      <div class="field"><label for="thumb-text">Texte sur la miniature (facultatif)</label><input id="thumb-text" type="text" maxlength="80"></div>
+      <div class="settings-grid">
+        <div class="field"><label for="thumb-pos">Position du texte</label><select id="thumb-pos"><option value="bc">En bas</option><option value="tc">En haut</option><option value="c">Au centre</option></select></div>
+        <div class="field"><label for="thumb-fg">Couleur du texte</label><input id="thumb-fg" type="color" value="#ffffff"></div>
+        <div class="field"><label for="thumb-band">Bandeau derrière le texte</label><input id="thumb-band" type="color" value="#8a2c0f"></div>
+      </div>
+      <img id="thumb-img" alt="" hidden>
+      <p id="thumb-help" class="help" aria-live="polite"></p>
+      <div class="actions">
+        <button type="button" id="thumb-go" class="primary">Créer la miniature</button>
+        <button type="button" id="thumb-open">Afficher le fichier</button>
+        <button type="submit" value="cancel" formnovalidate>Fermer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="ag-dialog" aria-labelledby="ag-title" class="wide">
+    <form id="ag-form" method="dialog">
+      <h2 id="ag-title">Audiogramme</h2>
+      <p class="help">Une vidéo pour les réseaux sociaux à partir du son seul : fond, onde qui bouge avec la voix et titre.</p>
+      <div class="field check"><input type="radio" name="ag-range" id="ag-range-sel" value="sel"><label for="ag-range-sel" id="ag-range-sel-label">La sélection</label></div>
+      <div class="field check"><input type="radio" name="ag-range" id="ag-range-all" value="all"><label for="ag-range-all" id="ag-range-all-label">Tout le montage</label></div>
+      <div class="settings-grid">
+        <div class="field"><label for="ag-aspect">Format</label><select id="ag-aspect"><option value="1:1">Carré (Instagram, Facebook)</option><option value="9:16">Vertical (Reels, Shorts, TikTok)</option><option value="16:9">Horizontal (YouTube)</option></select></div>
+        <div class="field"><label for="ag-bg">Fond</label><select id="ag-bg"><option value="color">Couleur unie</option><option value="image">Image (couverture du podcast…)</option></select></div>
+        <div class="field" id="ag-color-wrap"><label for="ag-color">Couleur du fond</label><input id="ag-color" type="color" value="#8a2c0f"></div>
+        <div class="field"><label for="ag-wave">Style</label><select id="ag-wave"><option value="line">Onde</option><option value="bars">Barres (fréquences)</option></select></div>
+        <div class="field"><label for="ag-wcolor">Couleur de l'onde</label><input id="ag-wcolor" type="color" value="#ffffff"></div>
+        <div class="field"><label for="ag-res">Taille</label><select id="ag-res"><option value="1080">Haute (1080)</option><option value="720">Moyenne (720)</option></select></div>
+      </div>
+      <div id="ag-image-wrap"><p id="ag-image-name" class="help">Aucune image.</p><div class="actions"><button type="button" id="ag-image-pick">Choisir l'image…</button></div></div>
+      <div class="field"><label for="ag-text">Titre affiché</label><input id="ag-text" type="text" maxlength="120"></div>
+      <div class="field"><label for="ag-sub">Deuxième ligne (facultative)</label><input id="ag-sub" type="text" maxlength="120"></div>
+      <p class="label-like">Pistes du son</p><div id="ag-tracks"></div>
+      <p id="ag-summary" class="help"></p>
+      <div class="actions">
+        <button type="submit" value="ok" class="primary" id="ag-go">Créer l'audiogramme</button>
+        <button type="button" id="ag-preview">Aperçu de 5 secondes…</button>
+        <button type="submit" value="cancel" formnovalidate>Annuler</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="vprev-dialog" aria-labelledby="vprev-title" class="wide">
+    <form method="dialog">
+      <h2 id="vprev-title">Aperçu</h2>
+      <p id="vprev-help" class="help"></p>
+      <video id="vprev-video" class="preview" controls loop playsinline></video>
+      <div class="actions"><button type="submit" value="close" class="primary">Fermer</button></div>
+    </form>
   </dialog>
 
   <dialog id="fx-dialog" aria-labelledby="fx-title">

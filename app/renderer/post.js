@@ -731,6 +731,11 @@ const PostUI = (() => {
   }
 
   function syncPreview(force) {
+    // En multicaméra, l'aperçu montre la caméra choisie à cet instant.
+    if (project && multicamOn()) {
+      const c = shotAt(T.toSource(playhead, project.cuts));
+      if (c && c !== 'grid' && c !== previewId && videoMedia.has(c)) { setPreviewSource(c, false); return; }
+    }
     const vid = $('post-preview');
     if (!previewId || !vid.src || !project) return;
     const t = trackById(previewId);
@@ -1444,6 +1449,7 @@ const PostUI = (() => {
         { id: 'export-video', label: `Exporter une vidéo… (${mod} + Alt + E)` },
       );
     }
+    items.push({ type: 'separator' }, { label: 'Vidéo', submenu: videoMenuItems() });
     items.push(
       { type: 'separator' },
       { id: 'undo', label: u ? `Annuler : ${u}` : 'Annuler', enabled: !!u },
@@ -1456,9 +1462,39 @@ const PostUI = (() => {
     if (choice) runAction(choice, id);
   }
 
+  function videoMenuItems() {
+    const has = camList().length > 0;
+    const r = selectionRange();
+    const items = [
+      { id: 'vfx', label: "Effets de la vidéo (flou ou fond, retouches)…", enabled: has },
+      { id: 'multicam', label: 'Montage multicaméra…', enabled: camList().length > 1 },
+    ];
+    if (multicamOn()) {
+      items.push({ type: 'separator' });
+      for (const c of V().multicam.cams) items.push({ id: 'shot:' + c, label: `Montrer « ${camName(c)} » à partir d'ici` });
+      items.push({ id: 'shot-grid', label: "Montrer tout le monde (grille) à partir d'ici" }, { id: 'shot-remove', label: 'Retirer le changement de plan le plus proche' });
+    }
+    items.push(
+      { type: 'separator' },
+      { id: 'dress', label: 'Habillage (bandeaux, logo, transitions, fondus)…' },
+      { id: 'add-banner', label: r ? 'Ajouter un bandeau de nom sur la sélection…' : "Ajouter un bandeau de nom ici…" },
+      { id: 'add-image', label: 'Ajouter une image à l\'écran ici…' },
+      { id: 'add-pip', label: "Ajouter une image dans l'image ici…", enabled: has },
+      { id: 'card', label: 'Insérer un carton de titre…' },
+      { id: 'credits', label: 'Insérer un générique de fin…' },
+      { id: 'speed', label: 'Ralenti ou accéléré sur la sélection…', enabled: !!r && has },
+      { type: 'separator' },
+      { id: 'video-preview', label: "Aperçu de l'image (5 s) à la tête de lecture…", enabled: has },
+      { id: 'thumbnail', label: 'Miniature YouTube à la tête de lecture…', enabled: has },
+      { id: 'audiogram', label: 'Créer un audiogramme…' },
+    );
+    return items;
+  }
+
   function runAction(a, id = focusLane) {
     const t = trackById(id);
     if (a.startsWith('show:')) { setIncluded(a.slice(5), true); return; }
+    if (a.startsWith('shot:')) { addShot(a.slice(5)); return; }
     switch (a) {
       case 'play': togglePlay(); break;
       case 'start': setPlayhead(0); announce('Début.'); break;
@@ -1508,7 +1544,21 @@ const PostUI = (() => {
       case 'mix-audio': { const tr = trackById(id); if (tr) setMixAudio(id, !tr.mixAudio); break; }
       case 'undo': undo(); break;
       case 'redo': redo(); break;
-      case 'position': announce(`Position : ${sayT(playhead)} sur ${T.say(duration())}.`); break;
+      case 'position': { const c = shotAt(sOf(playhead)); announce(`Position : ${sayT(playhead)} sur ${T.say(duration())}.${c ? ` Caméra : ${camName(c)}.` : ''}`); break; }
+      case 'vfx': openVfx(id); break;
+      case 'multicam': openMulticam(); break;
+      case 'shot-grid': addShot('grid'); break;
+      case 'shot-remove': removeShot(); break;
+      case 'dress': openDress(); break;
+      case 'add-banner': openOverlay('banner', null, true); break;
+      case 'add-image': openOverlay('image', null, true); break;
+      case 'add-pip': openOverlay('pip', null, true); break;
+      case 'card': openCard('title'); break;
+      case 'credits': openCard('credits'); break;
+      case 'speed': openSpeed(); break;
+      case 'video-preview': { const c = camList(); if (!c.length) { announce('Pas de vidéo dans le projet.'); break; } previewFive(videoSpec(multicamOn() ? V().multicam.cams[0] : (c.find((x) => x.id === previewId) || c[0]).id, { multicam: true })); break; }
+      case 'thumbnail': openThumb(); break;
+      case 'audiogram': openAudiogram(); break;
       default: break;
     }
   }
@@ -1591,6 +1641,7 @@ const PostUI = (() => {
       lines.push(`Projet « ${project.name} » (${project.source}), ${projectFile}`);
       lines.push(`Durée du montage : ${T.say(duration())} ; coupes : ${project.cuts.length} ; marqueurs : ${project.markers.length}`);
       lines.push(`Historique : ${history.stack.length} état(s), position ${history.index}`);
+      if (project.vfx) { try { lines.push(effectsSummary(null, multicamOn()) + ' Détail : ' + JSON.stringify(project.vfx).slice(0, 1500)); } catch (e) { lines.push('Effets vidéo : ' + e.message); } }
       for (const t of project.tracks) {
         const a = analyses.get(t.file);
         lines.push(`- ${t.name} : ${t.included ? 'incluse' : 'masquée'}, ${t.variant || 'fichier'}, niveau ${dbText(t.gainDb || 0)}, ${t.silences.length} silence(s), ${a && a.meta ? `${T.say(a.meta.duration)} à ${a.meta.rate} Hz, ${a.meta.channels} canal(aux)` : a && a.error ? 'erreur : ' + a.error : 'analyse en cours'} — ${t.file}`);
@@ -1958,7 +2009,7 @@ const PostUI = (() => {
 
 
   // ---------- Export vidéo ----------
-  const DEFAULT_VIDEO = { sound: 'original', channels: 'stereo', loudness: '-14', fadeIn: '0', fadeOut: '0', format: 'mp4-h264', res: 'source', quality: 'high', hw: true, chapters: true, youtube: true, dirMode: 'project', dir: '' };
+  const DEFAULT_VIDEO = { aspect: '16:9', reframe: 'face', reframeX: 50, sound: 'original', channels: 'stereo', loudness: '-14', fadeIn: '0', fadeOut: '0', format: 'mp4-h264', res: 'source', quality: 'high', hw: true, chapters: true, youtube: true, dirMode: 'project', dir: '' };
   let vxDir = '';
   let encodersInfo = null;
 
@@ -1977,12 +2028,17 @@ const PostUI = (() => {
     $('vx-chapters-label').textContent = `Inclure les chapitres dans la vidéo (${ch.length})`;
     $('vx-chapters').disabled = !ch.length || $('vx-format').value.startsWith('webm');
     $('vx-youtube').disabled = !ch.length;
-    const t = trackById($('vx-source').value);
+    const mcSel = $('vx-source').value === '__mc';
+    const t = mcSel ? trackById((V().multicam.cams || [])[0]) : trackById($('vx-source').value);
+    const asp = $('vx-aspect').value;
+    $('vx-reframe-wrap').hidden = asp === '16:9';
+    $('vx-reframe-x-wrap').hidden = asp === '16:9' || $('vx-reframe').value !== 'manual';
+    if (t) $('vx-effects-summary').textContent = effectsSummary(t.id, mcSel);
     const mixIds = [...document.querySelectorAll('#vx-tracks input:checked')].map((c) => c.value);
     const needMix = (sound === 'mix' || sound === 'both') && !mixIds.length;
     $('vx-go').disabled = !t || needMix;
     $('vx-summary').textContent = !t ? 'Aucune vidéo prête.' : needMix ? 'Cochez au moins une piste pour la piste fusionnée.'
-      : `Vidéo « ${t.name} », ${$('vx-format').selectedOptions[0].textContent.split(' (')[0]}, durée ${T.say(t1 - t0)}.`;
+      : `${mcSel ? 'Montage multicaméra' : `Vidéo « ${t.name} »`}${asp !== '16:9' ? `, format ${asp === '9:16' ? 'vertical' : 'carré'}` : ''}, ${$('vx-format').selectedOptions[0].textContent.split(' (')[0]}, durée ${T.say(t1 - t0)}.`;
   }
 
   async function openVideoExport(opts = {}) {
@@ -1992,8 +2048,9 @@ const PostUI = (() => {
     const vp = videoPrefs();
     const sel = $('vx-source');
     sel.textContent = '';
+    if (multicamOn()) sel.appendChild(el('option', { value: '__mc', text: `Montage multicaméra (${(V().multicam.cams || []).length} caméras, ${(V().multicam.shots || []).length} plans)` }));
     for (const t of vids) sel.appendChild(el('option', { value: t.id, text: t.name }));
-    const want = opts.track && vids.some((t) => t.id === opts.track) ? opts.track : vids.some((t) => t.name === vp.lastSourceName) ? vids.find((t) => t.name === vp.lastSourceName).id : (vids.find((t) => t.id === previewId) || vids[0]).id;
+    const want = opts.track && vids.some((t) => t.id === opts.track) ? opts.track : multicamOn() && vp.lastSourceName === '__mc' ? '__mc' : vids.some((t) => t.name === vp.lastSourceName) ? vids.find((t) => t.name === vp.lastSourceName).id : (vids.find((t) => t.id === previewId) || vids[0]).id;
     sel.value = want;
     const r = selectionRange();
     $('vx-range-sel').disabled = !r;
@@ -2016,6 +2073,7 @@ const PostUI = (() => {
       $(`vx-${k}`).value = vp[key];
     }
     $('vx-hw').checked = !!vp.hw;
+    $('vx-aspect').value = opts.aspect || vp.aspect || '16:9'; $('vx-reframe').value = vp.reframe || 'face'; $('vx-reframe-x').value = String(vp.reframeX ?? 50);
     $('vx-chapters').checked = !!vp.chapters;
     $('vx-youtube').checked = !!vp.youtube;
     $('vx-title-input').value = (project.exportMeta && project.exportMeta.title) || defaultTitle();
@@ -2043,13 +2101,19 @@ const PostUI = (() => {
         return { s: g.s, kind: 'video', rel: c.video, anchor: c.anchor, duration: m ? m.duration : fileDur(c), fadeIn: c.fadeIn || 0, fadeOut: c.fadeOut || 0 };
       }
       const f = (c && c.videoFill) || { kind: 'color', color: '#000000' };
-      return { s: g.s, kind: f.kind === 'image' && f.image ? 'image' : 'color', path: f.image, color: f.color || '#000000' };
+      const hasImg = f.kind === 'image' && (f.image || f.imageRel);
+      return { s: g.s, kind: hasImg ? 'image' : 'color', path: f.imageRel ? undefined : f.image, imageRel: f.imageRel, zoom: f.zoom || 'none', color: f.color || '#000000' };
     });
   }
 
+  function vxSpecFromDialog() {
+    const mcSel = $('vx-source').value === '__mc';
+    const id = mcSel ? (V().multicam.cams || [])[0] : $('vx-source').value;
+    return videoSpec(id, { multicam: mcSel, aspect: $('vx-aspect').value, reframe: $('vx-reframe').value, reframeX: Math.max(0, Math.min(100, +$('vx-reframe-x').value || 50)) / 100 });
+  }
   async function startVideoExport() {
-    const t = trackById($('vx-source').value);
-    const m = videoMedia.get(t.id);
+    const mcSel = $('vx-source').value === '__mc';
+    const t = mcSel ? trackById((V().multicam.cams || [])[0]) : trackById($('vx-source').value);
     const { t0, t1, part } = vxRange();
     const sound = $('vx-sound').value;
     const mixIds = [...document.querySelectorAll('#vx-tracks input:checked')].map((c) => c.value);
@@ -2058,7 +2122,8 @@ const PostUI = (() => {
     const defaultDir = await studio.post.exportDefaultDir();
     prefs.videoExport = {
       ...videoPrefs(), sound, ...settings, format: $('vx-format').value, res: $('vx-res').value, quality: $('vx-quality').value,
-      hw: $('vx-hw').checked, chapters: $('vx-chapters').checked, youtube: $('vx-youtube').checked, lastSourceName: t.name,
+      hw: $('vx-hw').checked, chapters: $('vx-chapters').checked, youtube: $('vx-youtube').checked, lastSourceName: mcSel ? '__mc' : t.name,
+      aspect: $('vx-aspect').value, reframe: $('vx-reframe').value, reframeX: +$('vx-reframe-x').value || 50,
       dirMode: vxDir && vxDir !== defaultDir ? 'custom' : 'project', dir: vxDir,
     };
     savePrefs();
@@ -2068,9 +2133,14 @@ const PostUI = (() => {
     const chapters = exportChapters(t0, t1);
     const ids = [...new Set([t.id, ...mixIds])];
     const placements = (project.exportPlacement && project.exportPlacement[settings.channels]) || {};
+    const asp = $('vx-aspect').value;
+    const srcName = mcSel ? 'multicaméra' : t.name;
+    const fmtName = asp === '9:16' ? ' - vertical' : asp === '1:1' ? ' - carré' : '';
     const base = `${(project.exportMeta && project.exportMeta.episode) ? project.exportMeta.episode + ' - ' : ''}${title}${part ? ' - extrait' : ''}`;
+    const spec = vxSpecFromDialog();
+    if (!(await ensureMasks(masksNeeded(spec)))) return;
     const req = {
-      label: `${base} — vidéo « ${t.name} » (${$('vx-format').selectedOptions[0].textContent.split(' (')[0]})`,
+      label: `${base} — vidéo « ${srcName} »${fmtName} (${$('vx-format').selectedOptions[0].textContent.split(' (')[0]})`,
       baseName: base,
       dir: vxDir || undefined,
       tracks: ids.map((id) => trackReq(trackById(id))),
@@ -2079,11 +2149,8 @@ const PostUI = (() => {
       chapters: $('vx-chapters').checked && container !== 'webm' ? chapters : [],
       youtubeChapters: chapters,
       youtubeList: $('vx-youtube').checked && chapters.length > 0,
-      outputs: [{ kind: 'video', label: t.name, trackIds: [], fileBase: `${base} - ${t.name}` }],
-      video: {
-        videoRel: t.video, trackId: t.id, mixIds, sound, container, codec, resolution: $('vx-res').value, quality: $('vx-quality').value,
-        hw: $('vx-hw').checked, fps: m.fps, width: m.w, height: m.h, duration: m.duration, offset: t.offset || 0, gapFills: gapFills(),
-      },
+      outputs: [{ kind: 'video', label: srcName, trackIds: [], fileBase: `${base} - ${srcName}${fmtName}` }],
+      video: { ...spec, mixIds, sound, container, codec, resolution: $('vx-res').value, quality: $('vx-quality').value, hw: $('vx-hw').checked },
     };
     const res = await studio.post.exportStart(req);
     if (!res.ok) { announce('Export impossible : ' + res.message, null, true); return; }
@@ -2093,7 +2160,8 @@ const PostUI = (() => {
   }
 
   function initVideoExport() {
-    for (const id of ['vx-source', 'vx-sound', 'vx-format', 'vx-res', 'vx-quality', 'vx-channels', 'vx-loudness']) $(id).addEventListener('change', updateVideoSummary);
+    for (const id of ['vx-source', 'vx-sound', 'vx-format', 'vx-res', 'vx-quality', 'vx-channels', 'vx-loudness', 'vx-aspect', 'vx-reframe']) $(id).addEventListener('change', updateVideoSummary);
+    $('vx-preview').addEventListener('click', () => previewFive(vxSpecFromDialog()));
     for (const rb of document.querySelectorAll('input[name="vx-range"]')) rb.addEventListener('change', updateVideoSummary);
     $('vx-dir-pick').addEventListener('click', async () => { const d = await studio.post.pickExportDir(vxDir); if (d) { vxDir = d; $('vx-dir').value = d; announce('Dossier choisi.'); } });
     $('vx-dir-reset').addEventListener('click', async () => { vxDir = await studio.post.exportDefaultDir(); $('vx-dir').value = vxDir; announce('Dossier « Exports » du projet.'); });
@@ -2117,7 +2185,7 @@ const PostUI = (() => {
     const v = (n) => (document.querySelector(`input[name="${n}"]:checked`) || {}).value;
     return {
       pos: v('ins-pos'), mode: v('ins-mode'), fadeIn: $('ins-fadein').value, fadeOut: $('ins-fadeout').value, xfade: $('ins-xfade').value,
-      duck: $('ins-duck').checked, duckDb: $('ins-duck-db').value, fill: $('ins-fill').value, color: $('ins-color').value, image: ins.image,
+      duck: $('ins-duck').checked, duckDb: $('ins-duck-db').value, fill: $('ins-fill').value, color: $('ins-color').value, image: ins.image, zoom: $('ins-zoom').value,
     };
   }
 
@@ -2126,7 +2194,7 @@ const PostUI = (() => {
     for (const rb of document.querySelectorAll('input[name="ins-mode"]')) rb.checked = rb.value === st.mode;
     $('ins-fadein').value = String(st.fadeIn); $('ins-fadeout').value = String(st.fadeOut); $('ins-xfade').value = String(st.xfade);
     $('ins-duck').checked = !!st.duck; $('ins-duck-db').value = String(st.duckDb);
-    $('ins-fill').value = st.fill; $('ins-color').value = st.color || '#8a2c0f';
+    $('ins-fill').value = st.fill; $('ins-color').value = st.color || '#8a2c0f'; $('ins-zoom').value = st.zoom || 'none';
     ins.image = st.image || '';
     $('ins-image-name').textContent = ins.image ? `Image : ${ins.image.split(/[\\/]/).pop()}` : 'Aucune image.';
   }
@@ -2166,7 +2234,7 @@ const PostUI = (() => {
     if (ins.editId) {
       const t = trackById(ins.editId);
       const f = t.videoFill || {};
-      st = { ...st, fadeIn: String(t.fadeIn || 0), fadeOut: String(t.fadeOut || 0), duck: !!(t.duck && t.duck.on), duckDb: String((t.duck && t.duck.db) || -12), fill: f.kind || 'black', color: f.color || '#8a2c0f', image: f.image || '' };
+      st = { ...st, fadeIn: String(t.fadeIn || 0), fadeOut: String(t.fadeOut || 0), duck: !!(t.duck && t.duck.on), duckDb: String((t.duck && t.duck.db) || -12), fill: f.kind || 'black', color: f.color || '#8a2c0f', image: f.image || (f.imageRel ? f.imageRel : ''), zoom: f.zoom || 'none' };
     }
     if (opts.pos) st.pos = opts.pos;
     writeInsertForm(st);
@@ -2194,7 +2262,7 @@ const PostUI = (() => {
       const tr = {
         ...prep.track, id, clip: true, included: true, fadeIn: +st.fadeIn || 0, fadeOut: +st.fadeOut || 0,
         duck: st.duck ? { on: true, db: +st.duckDb } : undefined,
-        videoFill: { kind: st.fill || 'black', color: st.color, image: st.image },
+        videoFill: { kind: st.fill || 'black', color: st.color, image: st.image, imageRel: st.imageRel, zoom: st.zoom || 'none' },
       };
       if (tr.kind === 'video') tr.mixAudio = true;
       if (st.mode === 'insert') {
@@ -2227,7 +2295,7 @@ const PostUI = (() => {
         const g = (p.gaps || []).find((y) => y.clipId === t.id);
         if (g) { x.fadeIn = Math.max(x.fadeIn, g.fadeOut || 0); x.fadeOut = Math.max(x.fadeOut, g.fadeIn || 0); }
         x.duck = st.duck ? { on: true, db: +st.duckDb } : undefined;
-        x.videoFill = { kind: st.fill, color: st.color, image: st.image };
+        x.videoFill = { ...(x.videoFill || {}), kind: st.fill, color: st.color, image: st.image || (x.videoFill || {}).image, zoom: st.zoom };
       });
       rebuildLanes();
       return;
@@ -2628,6 +2696,827 @@ const PostUI = (() => {
     });
   }
 
+  // ======================= Étape 5 : traitement de l'image =======================
+  // Tout est rangé dans project.vfx (temps du projet) ; rien n'est appliqué tant qu'on ne l'a pas choisi.
+  const V = () => (project && project.vfx) || {};
+  const camSet = (id) => (V().cams || {})[id] || {};
+  const camList = () => videoTracks().filter((t) => !T.isAnchored(t) && videoMedia.has(t.id));
+  const tlOf = (S) => T.toTimeline(S, project.cuts).t;
+  const sOf = (t) => T.toSource(t, project.cuts);
+  const selParts = () => { const r = selectionRange(); return r ? T.segments(r.a, r.b, project.cuts).map((g) => ({ s: g.src0, e: g.src1 })) : []; };
+  const bgText = { blur: 'arrière-plan flouté', image: 'arrière-plan remplacé par une image', color: 'arrière-plan remplacé par une couleur' };
+  const multicamOn = () => !!(V().multicam && V().multicam.on && (V().multicam.cams || []).length);
+
+  function shotAt(S) {
+    const mc = V().multicam;
+    if (!multicamOn()) return null;
+    let cam = null;
+    for (const sh of mc.shots || []) { if (sh.s <= S + 1e-6) cam = sh.cam; else break; }
+    return cam || (mc.cams || [])[0];
+  }
+  const camName = (id) => (id === 'grid' ? 'tout le monde (grille)' : (trackById(id) || {}).name || id);
+
+  // Description complète de l'image pour l'export, l'aperçu et la miniature.
+  function videoSpec(mainId, extra = {}) {
+    const v = V();
+    const cams = {};
+    for (const t of camList()) {
+      const m = videoMedia.get(t.id);
+      const c = camSet(t.id);
+      cams[t.id] = { videoRel: t.video, offset: t.offset || 0, duration: m.duration, w: m.w, h: m.h, adj: c.adj, bg: c.bg && c.bg.mode && c.bg.mode !== 'none' ? { ...c.bg, imageRel: c.bg.image } : null };
+    }
+    const useMc = extra.multicam && multicamOn();
+    const mc = v.multicam || {};
+    const id = useMc ? (mc.cams || [])[0] : mainId;
+    const main = trackById(id);
+    const m = videoMedia.get(id);
+    const out = {
+      videoRel: main.video, trackId: id, fps: m.fps, width: m.w, height: m.h, duration: m.duration, offset: main.offset || 0,
+      gapFills: gapFills(), cams,
+      shots: useMc ? (mc.shots || []) : [], grid: useMc ? mc.cams : [],
+      overlays: (v.overlays || []).map((o) => ({ ...o, kind: o.kind === 'pip' ? 'pip' : 'png', rel: o.kind === 'pip' ? undefined : (o.png || o.image) })),
+      logo: v.logo && v.logo.on && v.logo.image ? { ...v.logo, rel: v.logo.image } : null,
+      transition: v.transition, fade: v.fade, speed: v.speed || [],
+    };
+    delete extra.multicam;
+    return { ...out, ...extra };
+  }
+
+  function effectsSummary(mainId, multicam) {
+    const v = V();
+    const parts = [];
+    for (const t of camList()) {
+      const c = camSet(t.id);
+      if (multicam ? !(v.multicam.cams || []).includes(t.id) : t.id !== mainId) continue;
+      const bits = [];
+      if (c.bg && c.bg.mode && c.bg.mode !== 'none') bits.push(bgText[c.bg.mode] + (c.bg.zones ? ` (${c.bg.zones.length} zone${c.bg.zones.length > 1 ? 's' : ''})` : ''));
+      const a = c.adj || {};
+      if (a.rotate) bits.push('rotation');
+      if (a.flip) bits.push('miroir');
+      if (a.crop && (a.crop.l || a.crop.r || a.crop.t || a.crop.b)) bits.push('recadrage');
+      if (a.stabilize) bits.push('stabilisation');
+      if (a.color && a.color.mode && a.color.mode !== 'none') bits.push(a.color.mode === 'auto' ? 'couleurs automatiques' : 'couleurs réglées');
+      if (bits.length) parts.push(`${t.name} : ${bits.join(', ')}`);
+    }
+    if (multicam) parts.push(`multicaméra (${(v.multicam.shots || []).length} plans)`);
+    if ((v.overlays || []).length) parts.push(`${v.overlays.length} élément${v.overlays.length > 1 ? 's' : ''} d'habillage`);
+    if (v.logo && v.logo.on && v.logo.image) parts.push('logo');
+    if (v.transition && v.transition.kind && v.transition.kind !== 'none') parts.push(v.transition.kind === 'black' ? 'fondus au noir aux coupes' : 'fondus enchaînés');
+    if (v.fade && (+v.fade.start || +v.fade.end)) parts.push("fondu au noir de l'image");
+    if ((v.speed || []).length) parts.push(`${v.speed.length} ralenti${v.speed.length > 1 ? 's' : ''} ou accéléré${v.speed.length > 1 ? 's' : ''}`);
+    return parts.length ? 'Effets de l\'image : ' + parts.join(' ; ') + '.' : "Aucun effet d'image (menu Vidéo pour en ajouter).";
+  }
+
+  // Détection de la personne (une fois par vidéo, gardée en cache), avec progression annoncée.
+  const maskBusy = new Map();
+  async function ensureMasks(ids) {
+    const list = [...new Set(ids)].map(trackById).filter((t) => t && t.video);
+    if (!list.length) return true;
+    const st = await studio.post.maskStatus(list.map((t) => t.video));
+    for (const t of list) {
+      if (st[t.video]) continue;
+      if (!maskBusy.has(t.id)) {
+        announce(`Détection de la personne dans « ${t.name} » (IA sur l'ordinateur). Cela prend un moment, environ la moitié de la durée de la vidéo ; la progression est annoncée.`, `Détection de la personne dans ${t.name}.`);
+        maskBusy.set(t.id, studio.post.mask(t.id, t.video).then((r) => { maskBusy.delete(t.id); return r; }));
+      }
+      const r = await maskBusy.get(t.id);
+      if (!r.ok) { announce(`Détection de la personne impossible pour « ${t.name} » : ${r.message}`, null, true); return false; }
+      beep('done');
+      announce(`Personne détectée dans « ${t.name} ».`);
+    }
+    return true;
+  }
+  const lastMaskSay = new Map();
+  function onMaskProgress(trackId, ratio) {
+    const step = Math.floor(ratio * 4);
+    if (lastMaskSay.get(trackId) === step || ratio >= 1) return;
+    lastMaskSay.set(trackId, step);
+    const t = trackById(trackId);
+    setStatus(`Détection de la personne${t ? ' dans ' + t.name : ''} : ${Math.round(ratio * 100)} %`);
+    if (step > 0) announce(`Détection de la personne : ${step * 25} %.`);
+  }
+  function masksNeeded(spec) {
+    const ids = [];
+    const shown = spec.shots && spec.shots.length ? [...new Set([...(spec.grid || []), ...spec.shots.map((s) => s.cam)])] : [spec.trackId];
+    for (const id of Object.keys(spec.cams || {})) if (spec.cams[id].bg) ids.push(id);
+    if ((spec.aspect === '9:16' || spec.aspect === '1:1') && spec.reframe === 'face') ids.push(...shown.filter((x) => x !== 'grid' && spec.cams[x]));
+    return ids;
+  }
+
+  // Aperçu de quelques secondes (sans son) avec tous les effets.
+  async function previewFive(spec, opts = {}) {
+    if (!project) return;
+    if (!(await ensureMasks(masksNeeded(spec)))) return;
+    const t0 = Math.max(0, Math.min(playhead, duration() - 0.5));
+    const t1 = Math.min(duration(), t0 + 5);
+    announce("Préparation de l'aperçu de 5 secondes…");
+    const res = await studio.post.videoPreview({ video: spec, t0, t1, cuts: project.cuts, gaps: gaps(), height: 480, ...opts });
+    if (!res.ok) { announce("Aperçu impossible : " + res.message, null, true); return; }
+    const vid = $('vprev-video');
+    vid.src = res.url;
+    $('vprev-help').textContent = `De ${T.clock(t0)} à ${T.clock(t1)}${opts.audioRel ? '' : ', sans le son'}. Le fichier exporté sera en pleine qualité.`;
+    $('vprev-dialog').showModal();
+    vid.play().catch(() => {});
+    announce(`Aperçu prêt, de ${T.say(t0)} à ${T.say(t1)}. Il se répète ; Échap pour fermer.`, 'Aperçu prêt.');
+  }
+
+  // ---------- Effets d'une vidéo (fond, retouches) ----------
+  let vfxTarget = null;
+  let vfxImage = '';
+  function vfxTargetId(id) {
+    const t = trackById(id);
+    if (t && t.kind === 'video' && !T.isAnchored(t) && videoMedia.has(id)) return id;
+    if (previewId && camList().some((x) => x.id === previewId)) return previewId;
+    return camList().length ? camList()[0].id : null;
+  }
+  function updateVfxUi() {
+    const bg = $('vfx-bg').value;
+    $('vfx-strength-wrap').hidden = bg !== 'blur';
+    $('vfx-color-wrap').hidden = bg !== 'color';
+    $('vfx-image-wrap').hidden = bg !== 'image';
+    $('vfx-zone-wrap').hidden = bg === 'none';
+    $('vfx-manual-wrap').hidden = $('vfx-color-mode').value !== 'manual';
+    $('vfx-image-name').textContent = vfxImage ? `Image : ${vfxImage.split(/[\\/]/).pop()}` : 'Aucune image.';
+    $('vfx-strength').setAttribute('aria-valuetext', `${$('vfx-strength').value} %`);
+  }
+  function openVfx(id) {
+    if (!project) { announce("Ouvrez d'abord un projet."); return; }
+    vfxTarget = vfxTargetId(id);
+    if (!vfxTarget) { announce("Ce projet ne contient pas de vidéo prête. Ajoutez-en une avec « Ajouter des fichiers audio ou vidéo ».", null, true); return; }
+    const t = trackById(vfxTarget);
+    const c = camSet(vfxTarget);
+    const last = prefs.vfxLast || {};
+    const bg = c.bg || { mode: 'none', strength: last.strength || 60, color: last.color || '#1e3a5f' };
+    const a = c.adj || {};
+    $('vfx-title').textContent = `Effets de la vidéo « ${t.name} »`;
+    $('vfx-bg').value = bg.mode || 'none';
+    $('vfx-strength').value = String(bg.strength || 60);
+    $('vfx-color').value = bg.color || '#1e3a5f';
+    vfxImage = bg.image || last.image || '';
+    const r = selectionRange();
+    $('vfx-zone-sel').disabled = !r;
+    $('vfx-zone-sel-label').textContent = r ? `Seulement de ${T.clock(r.a)} à ${T.clock(r.b)} (s'ajoute aux zones déjà choisies)` : 'Seulement sur la sélection (aucune sélection)';
+    $('vfx-zone-all').checked = !bg.zones;
+    $('vfx-zone-sel').checked = !!bg.zones && !!r;
+    $('vfx-zone-help').textContent = bg.zones ? `Zones actuelles : ${bg.zones.map((z) => `${T.clock(tlOf(z.s))} à ${T.clock(tlOf(z.e))}`).join(', ')}.` : '';
+    $('vfx-rotate').value = String(a.rotate || 0);
+    $('vfx-flip').checked = !!a.flip;
+    $('vfx-stab').checked = !!a.stabilize;
+    for (const k of ['l', 'r', 't', 'b']) $(`vfx-crop-${k}`).value = String((a.crop || {})[k] || 0);
+    const col = a.color || {};
+    $('vfx-color-mode').value = col.mode || 'none';
+    $('vfx-bright').value = String(col.brightness || 0); $('vfx-contrast').value = String(col.contrast || 0);
+    $('vfx-sat').value = String(col.saturation || 0); $('vfx-temp').value = String(col.temperature || 0);
+    $('vfx-all').checked = false;
+    $('vfx-mask-help').textContent = "La première fois, l'IA analyse la vidéo (environ la moitié de sa durée) ; ensuite c'est immédiat.";
+    updateVfxUi();
+    $('vfx-dialog').showModal();
+    $('vfx-bg').focus();
+    announce(`Effets de la vidéo ${t.name}. Réglages actuels repris.`, 'Effets de la vidéo.');
+  }
+  function readVfx(existing) {
+    const mode = $('vfx-bg').value;
+    const n = (id) => Math.max(-100, Math.min(100, parseFloat($(id).value) || 0));
+    let zones = null;
+    if (mode !== 'none' && $('vfx-zone-sel').checked) {
+      const prev = (existing && existing.zones) || [];
+      zones = T.normalize(prev.concat(selParts()));
+    }
+    return {
+      bg: mode === 'none' ? undefined : { mode, strength: +$('vfx-strength').value, color: $('vfx-color').value, image: vfxImage, zones },
+      adj: {
+        rotate: +$('vfx-rotate').value, flip: $('vfx-flip').checked, stabilize: $('vfx-stab').checked,
+        crop: { l: Math.min(45, Math.max(0, n('vfx-crop-l'))), r: Math.min(45, Math.max(0, n('vfx-crop-r'))), t: Math.min(45, Math.max(0, n('vfx-crop-t'))), b: Math.min(45, Math.max(0, n('vfx-crop-b'))) },
+        color: { mode: $('vfx-color-mode').value, brightness: n('vfx-bright'), contrast: n('vfx-contrast'), saturation: n('vfx-sat'), temperature: n('vfx-temp') },
+      },
+    };
+  }
+  function applyVfx(reset) {
+    const t = trackById(vfxTarget);
+    const ids = $('vfx-all').checked ? camList().map((x) => x.id) : [vfxTarget];
+    const val = reset ? null : readVfx(camSet(vfxTarget).bg);
+    if (val && val.bg && val.bg.mode === 'image' && !val.bg.image) { announce("Choisissez d'abord une image de fond.", null, true); return; }
+    if (val) { prefs.vfxLast = { strength: val.bg ? val.bg.strength : 60, color: val.bg ? val.bg.color : '#1e3a5f', image: vfxImage }; savePrefs(); }
+    const what = reset ? `Effets de « ${t.name} » remis d'origine` : `Effets de la vidéo ${ids.length > 1 ? 'appliqués à toutes les vidéos' : `« ${t.name} »`}${val.bg ? ' : ' + bgText[val.bg.mode] : ''}`;
+    commit(what, (p) => {
+      p.vfx = p.vfx || {};
+      p.vfx.cams = p.vfx.cams || {};
+      for (const id of ids) { if (reset) delete p.vfx.cams[id]; else p.vfx.cams[id] = JSON.parse(JSON.stringify(val)); }
+    });
+    if (val && val.bg) ensureMasks(ids);
+  }
+
+  // ---------- Multicaméra ----------
+  function voiceFor(cam) {
+    const t = trackById(cam);
+    const base = t.name.replace(/^Vidéo de\s+/i, '').replace(/\s*\(\d+\)$/, '').toLowerCase();
+    const aud = tracks().filter((x) => x.kind !== 'video' && !T.isAnchored(x));
+    return (aud.find((x) => x.name.toLowerCase() === base) || aud.find((x) => x.name.toLowerCase().includes(base) || base.includes(x.name.toLowerCase())) || {}).id || '';
+  }
+  function openMulticam() {
+    if (!project) { announce("Ouvrez d'abord un projet."); return; }
+    const cams = camList();
+    if (cams.length < 2) { announce('Le montage multicaméra demande au moins deux vidéos dans le projet.', null, true); return; }
+    const mc = V().multicam || {};
+    const box = $('mc-cams');
+    box.textContent = '';
+    const aud = tracks().filter((x) => x.kind !== 'video' && !T.isAnchored(x));
+    for (const t of cams) {
+      const cb = el('input', { type: 'checkbox', id: `mc-cam-${t.id}`, value: t.id });
+      cb.checked = mc.cams ? mc.cams.includes(t.id) : true;
+      const sel = el('select', { id: `mc-voice-${t.id}` });
+      sel.appendChild(el('option', { value: '', text: '— Aucune —' }));
+      for (const a of aud) sel.appendChild(el('option', { value: a.id, text: a.name }));
+      sel.value = (mc.voices && mc.voices[t.id]) || voiceFor(t.id);
+      box.appendChild(el('div', { class: 'settings-grid' },
+        el('div', { class: 'field check' }, cb, el('label', { for: cb.id, text: `Utiliser « ${t.name} »` })),
+        el('div', { class: 'field' }, el('label', { for: sel.id, text: `Voix de la personne filmée par « ${t.name} »` }), sel)));
+    }
+    $('mc-on').checked = mc.on !== undefined ? !!mc.on : true;
+    $('mc-min').value = String(mc.min || 3);
+    $('mc-wide').value = mc.wide || 'grid';
+    $('mc-auto').checked = !(mc.shots && mc.shots.length);
+    $('mc-help').textContent = mc.shots && mc.shots.length ? `${mc.shots.length} changements de plan actuellement. Cocher la case ci-dessus les recrée (vos changements manuels seraient remplacés).` : 'Aucun changement de plan pour le moment.';
+    $('mc-dialog').showModal();
+    $('mc-on').focus();
+    announce('Montage multicaméra. Réglages actuels repris.', 'Multicaméra.');
+  }
+  // Qui parle, toutes les 0,25 s : la caméra de la personne la plus forte (au moins 6 dB devant).
+  function autoShots(camIds, voices, min, wide) {
+    const RATE = 4;
+    const total = sourceDuration();
+    const n = Math.ceil(total * RATE);
+    const levels = camIds.map((c) => {
+      const a = trackById(voices[c]);
+      const an = a && analyses.get(a.file);
+      if (!an || !an.meta || !an.peaks) return null;
+      const env = envelope(an, RATE);
+      const out = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        const ft = T.fileTime(a, i / RATE, gaps(), an.meta.duration);
+        const v = ft === null ? 0 : env[Math.min(env.length - 1, Math.max(0, Math.floor(ft * RATE)))] || 0;
+        out[i] = 20 * Math.log10(v + 1e-6);
+      }
+      return out;
+    });
+    const want = new Array(n);
+    for (let i = 0; i < n; i++) {
+      let best = -1, bv = -Infinity, second = -Infinity;
+      levels.forEach((l, k) => { if (!l) return; const v = l[i]; if (v > bv) { second = bv; bv = v; best = k; } else if (v > second) second = v; });
+      if (bv < -36) want[i] = null; // personne ne parle
+      else if (second > -36 && bv - second < 6) want[i] = 'both';
+      else want[i] = camIds[best];
+    }
+    const shots = [];
+    let cur = null, curStart = 0, cand = null, candStart = 0;
+    for (let i = 0; i < n; i++) {
+      let w = want[i];
+      if (w === 'both' || w === null) w = wide === 'grid' && (w === 'both' || i - candStart > RATE * 4) ? 'grid' : cur;
+      if (cur === null) { cur = w || camIds[0]; shots.push({ s: 0, cam: cur }); curStart = 0; continue; }
+      if (w !== cand) { cand = w; candStart = i; }
+      if (cand && cand !== cur && i - candStart >= RATE * 0.75 && (candStart - curStart) / RATE >= min) {
+        cur = cand; curStart = candStart;
+        shots.push({ s: candStart / RATE, cam: cur });
+      }
+    }
+    return shots.length ? shots : [{ s: 0, cam: camIds[0] }];
+  }
+  function applyMulticam() {
+    const cams = camList().filter((t) => $(`mc-cam-${t.id}`) && $(`mc-cam-${t.id}`).checked).map((t) => t.id);
+    if ($('mc-on').checked && cams.length < 2) { announce('Cochez au moins deux caméras.', null, true); return; }
+    const voices = {};
+    for (const id of cams) voices[id] = $(`mc-voice-${id}`).value;
+    const min = +$('mc-min').value, wide = $('mc-wide').value;
+    const old = V().multicam || {};
+    let shots = (old.shots || []).filter((s) => cams.includes(s.cam) || s.cam === 'grid');
+    if ($('mc-on').checked && ($('mc-auto').checked || !shots.length)) {
+      if (cams.some((c) => !voices[c])) announce("Certaines caméras n'ont pas de voix associée : elles ne seront montrées qu'en grille ou à la main.");
+      shots = autoShots(cams, voices, min, wide);
+    }
+    commit($('mc-on').checked ? `Multicaméra : ${shots.length} plan${shots.length > 1 ? 's' : ''}` : 'Multicaméra désactivé', (p) => {
+      p.vfx = p.vfx || {};
+      p.vfx.multicam = { on: $('mc-on').checked, cams, voices, min, wide, shots };
+    });
+  }
+  function addShot(cam) {
+    if (!multicamOn()) { announce("Activez d'abord le montage multicaméra (menu Vidéo)."); return; }
+    const S = sOf(playhead);
+    commit(`Plan : ${camName(cam)} à partir de ${T.say(playhead)}`, (p) => {
+      const mc = p.vfx.multicam;
+      mc.shots = (mc.shots || []).filter((x) => Math.abs(x.s - S) > 0.05).concat([{ s: S, cam }]).sort((a, b) => a.s - b.s);
+    }, { brief: 'Plan ajouté.' });
+  }
+  function removeShot() {
+    const mc = V().multicam;
+    if (!multicamOn() || !(mc.shots || []).length) { announce('Aucun changement de plan.'); return; }
+    const S = sOf(playhead);
+    const list = mc.shots.filter((x) => x.s > 1e-6);
+    if (!list.length) { announce('Aucun changement de plan à retirer.'); return; }
+    const near = list.reduce((a, b) => (Math.abs(b.s - S) < Math.abs(a.s - S) ? b : a));
+    commit(`Changement de plan retiré à ${T.say(tlOf(near.s))} (${camName(near.cam)})`, (p) => { p.vfx.multicam.shots = p.vfx.multicam.shots.filter((x) => x !== p.vfx.multicam.shots.find((y) => Math.abs(y.s - near.s) < 1e-6)); });
+  }
+
+  // ---------- Graphismes (bandeaux, cartons, titres) dessinés ici puis enregistrés en PNG ----------
+  const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
+  function roundRect(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+  function wrapLines(ctx, text, maxW) {
+    const out = [];
+    for (const para of String(text).split('\n')) {
+      let line = '';
+      for (const w of para.split(/\s+/)) {
+        const tryL = line ? line + ' ' + w : w;
+        if (ctx.measureText(tryL).width > maxW && line) { out.push(line); line = w; } else line = tryL;
+      }
+      out.push(line);
+    }
+    return out;
+  }
+  async function saveCanvas(cv, name) {
+    const blob = await new Promise((ok) => cv.toBlob(ok, 'image/png'));
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    return studio.post.saveGraphic(name, bytes);
+  }
+  function loadImage(url) { return new Promise((ok, ko) => { const im = new Image(); im.onload = () => ok(im); im.onerror = ko; im.src = url; }); }
+  // Bandeau de nom : largeur naturelle pour une image de 1920 de large (à l'échelle 2).
+  async function bannerGraphic(name, sub, bg, fg) {
+    const S2 = 2;
+    const cv = document.createElement('canvas');
+    const ctx = cv.getContext('2d');
+    const f1 = `bold ${56 * S2}px ${FONT}`, f2 = `${36 * S2}px ${FONT}`;
+    ctx.font = f1; const w1 = ctx.measureText(name).width;
+    ctx.font = f2; const w2 = sub ? ctx.measureText(sub).width : 0;
+    const pad = 36 * S2, bar = 12 * S2;
+    cv.width = Math.ceil(Math.max(w1, w2) + pad * 2 + bar);
+    cv.height = Math.ceil((sub ? 56 + 14 + 36 : 56) * S2 + pad * 1.3);
+    ctx.globalAlpha = 0.92; ctx.fillStyle = bg; roundRect(ctx, 0, 0, cv.width, cv.height, 14 * S2); ctx.fill();
+    ctx.globalAlpha = 1; ctx.fillStyle = fg; ctx.fillRect(0, 0, bar, cv.height);
+    ctx.textBaseline = 'top';
+    ctx.font = f1; ctx.fillText(name, bar + pad, pad * 0.65);
+    if (sub) { ctx.font = f2; ctx.globalAlpha = 0.9; ctx.fillText(sub, bar + pad, pad * 0.65 + (56 + 14) * S2); }
+    const r = await saveCanvas(cv, 'bandeau ' + name);
+    return { ...r, natural: (cv.width / S2) / 1920 * 100 };
+  }
+  // Carton plein écran (titre ou générique de fin).
+  async function cardGraphic(o) {
+    const cv = document.createElement('canvas');
+    cv.width = 1920; cv.height = 1080;
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = o.color; ctx.fillRect(0, 0, 1920, 1080);
+    if (o.bg === 'image' && o.imageUrl) {
+      try {
+        const im = await loadImage(o.imageUrl);
+        const k = Math.max(1920 / im.width, 1080 / im.height);
+        ctx.drawImage(im, (1920 - im.width * k) / 2, (1080 - im.height * k) / 2, im.width * k, im.height * k);
+        ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(0, 0, 1920, 1080);
+      } catch (e) { /* image illisible : fond uni */ }
+    }
+    ctx.fillStyle = o.fg; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 12;
+    ctx.font = `bold 96px ${FONT}`;
+    const tl = wrapLines(ctx, o.title || '', 1600);
+    ctx.font = `${o.kind === 'credits' ? 48 : 56}px ${FONT}`;
+    const sl = o.sub ? wrapLines(ctx, o.sub, 1600) : [];
+    const lh1 = 112, lh2 = o.kind === 'credits' ? 66 : 74;
+    const totalH = tl.length * lh1 + (sl.length ? 40 + sl.length * lh2 : 0);
+    let y = (1080 - totalH) / 2 + lh1 / 2;
+    ctx.font = `bold 96px ${FONT}`;
+    for (const l of tl) { ctx.fillText(l, 960, y); y += lh1; }
+    y += 40 - lh1 / 2 + lh2 / 2;
+    ctx.font = `${o.kind === 'credits' ? 48 : 56}px ${FONT}`;
+    for (const l of sl) { ctx.fillText(l, 960, y); y += lh2; }
+    return saveCanvas(cv, (o.kind === 'credits' ? 'generique ' : 'carton ') + (o.title || ''));
+  }
+  // Titre transparent (miniature, audiogramme) : texte sur un bandeau, image de w×h.
+  async function textGraphic(text, sub, fg, band, w, h, pos) {
+    const cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    const ctx = cv.getContext('2d');
+    const size = Math.round(w / 16);
+    ctx.font = `bold ${size}px ${FONT}`;
+    const lines = wrapLines(ctx, text, w * 0.86);
+    const subSize = Math.round(size * 0.6);
+    const blockH = lines.length * size * 1.2 + (sub ? subSize * 1.5 : 0) + size * 0.6;
+    const y0 = pos === 'tc' ? h * 0.06 : pos === 'c' ? (h - blockH) / 2 : h - blockH - h * 0.06;
+    if (band) { ctx.globalAlpha = 0.88; ctx.fillStyle = band; roundRect(ctx, w * 0.04, y0, w * 0.92, blockH, size * 0.25); ctx.fill(); ctx.globalAlpha = 1; }
+    ctx.fillStyle = fg; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    let y = y0 + size * 0.3;
+    for (const l of lines) { ctx.font = `bold ${size}px ${FONT}`; ctx.fillText(l, w / 2, y); y += size * 1.2; }
+    if (sub) { ctx.font = `${subSize}px ${FONT}`; ctx.fillText(sub, w / 2, y); }
+    return saveCanvas(cv, 'titre ' + text);
+  }
+
+  // ---------- Habillage : bandeaux, images, image dans l'image, logo, transitions, fondus ----------
+  let dressState = null; // copie modifiable de l'habillage pendant que la fenêtre est ouverte
+  let logoImage = '';
+  const ovLabel = (o) => {
+    const when = `de ${T.clock(tlOf(o.s))} à ${T.clock(tlOf(o.e))}`;
+    if (o.kind === 'banner') return `Bandeau « ${o.name}${o.sub ? ' — ' + o.sub : ''} », ${when}`;
+    if (o.kind === 'pip') return `Image dans l'image : ${camName(o.cam)}, ${when}`;
+    return `Image « ${(o.image || '').split(/[\\/]/).pop()} », ${when}`;
+  };
+  function renderDressList(selectId) {
+    const list = $('dress-list');
+    list.textContent = '';
+    const items = (dressState.overlays || []).slice().sort((a, b) => a.s - b.s);
+    if (!items.length) list.appendChild(el('option', { value: '', text: 'Aucun élément pour le moment.' }));
+    for (const o of items) list.appendChild(el('option', { value: o.id, text: ovLabel(o) }));
+    list.value = selectId || (items[0] ? items[0].id : '');
+    for (const b of ['dress-edit', 'dress-del', 'dress-goto']) $(b).disabled = !items.length;
+  }
+  function updateLogoUi() {
+    $('logo-wrap').hidden = !$('logo-on').checked;
+    $('logo-name').textContent = logoImage ? `Logo : ${logoImage.split(/[\\/]/).pop()}` : 'Aucune image.';
+    $('tr-at').disabled = $('tr-dur').disabled = $('tr-kind').value === 'none';
+  }
+  function openDress() {
+    if (!project) { announce("Ouvrez d'abord un projet."); return; }
+    const v = V();
+    dressState = { overlays: JSON.parse(JSON.stringify(v.overlays || [])) };
+    const lg = v.logo || prefs.logoLast || {};
+    $('logo-on').checked = !!(v.logo && v.logo.on);
+    logoImage = lg.image || '';
+    $('logo-pos').value = lg.pos || 'tr'; $('logo-size').value = String(lg.size || 10); $('logo-opacity').value = String(lg.opacity || 80);
+    const tr = v.transition || {};
+    $('tr-kind').value = tr.kind || 'none'; $('tr-at').value = tr.at || 'cuts'; $('tr-dur').value = String(tr.dur || 0.5);
+    $('fade-start').value = String((v.fade || {}).start || 0); $('fade-end').value = String((v.fade || {}).end || 0);
+    renderDressList();
+    updateLogoUi();
+    $('dress-dialog').showModal();
+    $('dress-list').focus();
+    announce(`Habillage de la vidéo : ${(dressState.overlays || []).length} élément(s).`, 'Habillage.');
+  }
+  function readDress() {
+    return {
+      overlays: dressState.overlays,
+      logo: { on: $('logo-on').checked, image: logoImage, pos: $('logo-pos').value, size: Math.max(3, Math.min(40, +$('logo-size').value || 10)), opacity: Math.max(10, Math.min(100, +$('logo-opacity').value || 80)) },
+      transition: { kind: $('tr-kind').value, at: $('tr-at').value, dur: +$('tr-dur').value },
+      fade: { start: +$('fade-start').value, end: +$('fade-end').value },
+    };
+  }
+  function applyDress() {
+    const d = readDress();
+    if (d.logo.on && !d.logo.image) { announce("Choisissez l'image du logo, ou décochez le logo.", null, true); return; }
+    prefs.logoLast = { ...d.logo, on: undefined }; savePrefs();
+    commit(`Habillage : ${d.overlays.length} élément(s)${d.logo.on ? ', logo' : ''}${d.transition.kind !== 'none' ? ', transitions' : ''}`, (p) => {
+      p.vfx = p.vfx || {};
+      Object.assign(p.vfx, JSON.parse(JSON.stringify(d)));
+    }, { brief: 'Habillage appliqué.' });
+  }
+
+  // Fenêtre d'un élément (bandeau, image, image dans l'image). « direct » : ajouté sans passer par l'habillage.
+  const ov = { kind: 'banner', edit: null, image: '', direct: false };
+  function updateOvUi() {
+    $('ov-banner-wrap').hidden = ov.kind !== 'banner';
+    $('ov-image-wrap').hidden = ov.kind !== 'image';
+    $('ov-cam-wrap').hidden = ov.kind !== 'pip';
+    $('ov-border-wrap').hidden = ov.kind !== 'pip';
+    $('ov-image-name').textContent = ov.image ? `Image : ${ov.image.split(/[\\/]/).pop()}` : 'Aucune image.';
+    document.querySelector('label[for="ov-size"]').textContent = ov.kind === 'banner' ? 'Taille du bandeau (100 = normale)' : 'Taille (% de la largeur de l\'image)';
+  }
+  function openOverlay(kind, editId, direct) {
+    if (!project) { announce("Ouvrez d'abord un projet."); return; }
+    if (kind === 'pip' && !camList().length) { announce("Il faut une vidéo dans le projet pour l'image dans l'image.", null, true); return; }
+    if (direct) dressState = { overlays: JSON.parse(JSON.stringify(V().overlays || [])) };
+    ov.direct = !!direct;
+    const o = editId ? dressState.overlays.find((x) => x.id === editId) : null;
+    ov.kind = o ? o.kind : kind; ov.edit = o ? o.id : null; ov.image = o ? (o.image || '') : '';
+    const last = (prefs.ovLast || {})[ov.kind] || {};
+    const r = selectionRange();
+    const start = o ? tlOf(o.s) : r ? r.a : playhead;
+    const dur = o ? Math.max(0.5, tlOf(o.e) - tlOf(o.s)) : r ? Math.max(0.5, r.b - r.a) : (ov.kind === 'banner' ? 6 : 10);
+    $('ov-title').textContent = { banner: 'Bandeau de nom', image: 'Image à l\'écran', pip: "Image dans l'image" }[ov.kind] + (o ? ' : modifier' : '');
+    $('ov-name').value = o ? o.name || '' : '';
+    $('ov-sub').value = o ? o.sub || '' : '';
+    $('ov-bgcolor').value = (o && o.bg) || last.bg || '#8a2c0f';
+    $('ov-fgcolor').value = (o && o.fg) || last.fg || '#ffffff';
+    const cs = $('ov-cam');
+    cs.textContent = '';
+    for (const t of camList()) cs.appendChild(el('option', { value: t.id, text: t.name }));
+    cs.value = (o && o.cam) || (camList().find((t) => t.id !== previewId) || camList()[0] || {}).id || '';
+    $('ov-start').value = String(Math.round(start * 10) / 10);
+    $('ov-dur').value = String(Math.round(dur * 10) / 10);
+    $('ov-pos').value = (o && o.pos) || last.pos || { banner: 'bl', image: 'tr', pip: 'br' }[ov.kind];
+    $('ov-size').value = String((o && o.userSize) || last.userSize || { banner: 100, image: 25, pip: 28 }[ov.kind]);
+    $('ov-fade').value = String((o && o.fadeIn) || last.fade || (ov.kind === 'banner' ? 0.3 : 0));
+    $('ov-opacity').value = String((o && o.opacity) || 100);
+    $('ov-border').checked = o ? !!o.border : last.border !== false;
+    $('ov-go').textContent = o ? 'Appliquer' : 'Ajouter';
+    $('ov-help').textContent = r && !o ? 'Début et durée repris de la sélection.' : 'Début repris de la tête de lecture.';
+    updateOvUi();
+    $('ov-dialog').showModal();
+    (ov.kind === 'banner' ? $('ov-name') : ov.kind === 'image' ? $('ov-image-pick') : $('ov-cam')).focus();
+  }
+  async function confirmOverlay() {
+    const start = Math.max(0, parseFloat(String($('ov-start').value).replace(',', '.')) || 0);
+    const dur = Math.max(0.5, parseFloat(String($('ov-dur').value).replace(',', '.')) || 5);
+    const userSize = Math.max(5, Math.min(300, +$('ov-size').value || 30));
+    const fade = +$('ov-fade').value;
+    const o = { id: ov.edit || 'o' + Date.now().toString(36), kind: ov.kind, s: sOf(start), e: sOf(Math.min(duration(), start + dur)), pos: $('ov-pos').value, userSize, size: userSize, fadeIn: fade, fadeOut: fade, opacity: Math.max(10, Math.min(100, +$('ov-opacity').value || 100)) };
+    if (o.e <= o.s) o.e = o.s + dur;
+    if (ov.kind === 'banner') {
+      const name = $('ov-name').value.trim();
+      if (!name) { announce('Écrivez le nom du bandeau.', null, true); return false; }
+      Object.assign(o, { name, sub: $('ov-sub').value.trim(), bg: $('ov-bgcolor').value, fg: $('ov-fgcolor').value });
+      const g = await bannerGraphic(name, o.sub, o.bg, o.fg);
+      if (!g) { announce('Bandeau impossible à créer.', null, true); return false; }
+      o.png = g.rel; o.size = Math.round(g.natural * userSize) / 100;
+    } else if (ov.kind === 'image') {
+      if (!ov.image) { announce("Choisissez d'abord l'image.", null, true); return false; }
+      o.image = ov.image;
+    } else {
+      o.cam = $('ov-cam').value; o.border = $('ov-border').checked;
+    }
+    prefs.ovLast = { ...(prefs.ovLast || {}), [ov.kind]: { bg: o.bg, fg: o.fg, pos: o.pos, userSize, fade, border: o.border } };
+    savePrefs();
+    dressState.overlays = dressState.overlays.filter((x) => x.id !== o.id).concat([o]);
+    if (ov.direct) {
+      commit(`${ov.edit ? 'Modifié' : 'Ajouté'} : ${ovLabel(o)}`, (p) => { p.vfx = p.vfx || {}; p.vfx.overlays = JSON.parse(JSON.stringify(dressState.overlays)); }, { brief: ov.edit ? 'Modifié.' : 'Ajouté.' });
+    } else {
+      renderDressList(o.id);
+      announce(`${ovLabel(o)}. Cliquez sur Appliquer dans l'habillage pour valider.`);
+    }
+    return true;
+  }
+
+  // ---------- Carton de titre / générique de fin ----------
+  const card = { image: '', music: null };
+  function updateCardUi() {
+    $('card-color-wrap').hidden = $('card-bg').value !== 'color';
+    $('card-image-wrap').hidden = $('card-bg').value !== 'image';
+    $('card-image-name').textContent = card.image ? `Image : ${card.image.split(/[\\/]/).pop()}` : 'Aucune image.';
+    $('card-music-name').textContent = card.music ? `Musique : « ${card.music.track.name} » (${T.say(card.music.duration)}) ; le carton dure le temps de la musique.` : 'Sans musique (silence).';
+    $('card-dur').disabled = !!card.music;
+  }
+  function openCard(kind) {
+    if (!project) { announce("Ouvrez d'abord un projet."); return; }
+    const last = prefs.cardLast || {};
+    card.image = last.image || ''; card.music = null;
+    $('card-kind').value = kind || last.kind || 'title';
+    $('card-text1').value = kind === 'credits' ? 'Merci de nous avoir écoutés' : ((project.exportMeta && project.exportMeta.title) || defaultTitle());
+    $('card-text2').value = '';
+    $('card-bg').value = last.bg || 'color'; $('card-color').value = last.color || '#8a2c0f'; $('card-fg').value = last.fg || '#ffffff';
+    $('card-dur').value = String(last.dur || 5); $('card-zoom').value = last.zoom || 'none';
+    $('card-pos').value = kind === 'credits' ? 'end' : (last.pos || 'start');
+    updateCardUi();
+    $('card-dialog').showModal();
+    $('card-text1').focus();
+    announce('Carton de titre ou générique de fin.');
+  }
+  async function confirmCard() {
+    const o = { kind: $('card-kind').value, title: $('card-text1').value.trim(), sub: $('card-text2').value.trim(), bg: $('card-bg').value, color: $('card-color').value, fg: $('card-fg').value, dur: +$('card-dur').value, zoom: $('card-zoom').value, pos: $('card-pos').value };
+    if (!o.title && !o.sub) { announce('Écrivez au moins un titre.', null, true); return; }
+    prefs.cardLast = { ...o, image: card.image, title: undefined, sub: undefined }; savePrefs();
+    if (o.bg === 'image' && card.image) o.imageUrl = await studio.post.fileUrl(card.image);
+    const g = await cardGraphic(o);
+    if (!g) { announce('Carton impossible à créer.', null, true); return; }
+    let prep = card.music;
+    if (!prep) {
+      // Silence de la durée choisie, enregistré dans le dossier du projet.
+      const rel = `insertions/${o.kind === 'credits' ? 'Générique de fin' : 'Carton'} - ${Date.now().toString(36)}.wav`;
+      const id = await studio.post.wavOpen(rel, 48000);
+      await studio.post.wavWrite(id, new Float32Array(Math.round(o.dur * 48000)));
+      await studio.post.wavClose(id);
+      prep = { track: { id: newTrackId(), kind: 'audio', name: o.kind === 'credits' ? 'Générique de fin' : `Carton : ${o.title || o.sub}`.slice(0, 60), file: rel, view: prefs.view || 'wave', gainDb: 0, silences: [], included: true }, duration: o.dur };
+    } else prep = { ...prep, track: { ...prep.track, name: `${o.kind === 'credits' ? 'Générique de fin' : 'Carton'} (${prep.track.name})` } };
+    doInsert(prep, { ...DEFAULT_INSERT, mode: 'insert', pos: o.pos, fill: 'image', image: '', imageRel: g.rel, zoom: o.zoom });
+  }
+
+  // ---------- Ralenti / accéléré ----------
+  function openSpeed() {
+    const r = selectionRange();
+    if (!project || !r) { announce("Sélectionnez d'abord le passage à ralentir ou accélérer."); return; }
+    $('speed-help').textContent = `Sélection de ${T.clock(r.a)} à ${T.clock(r.b)}. Seule l'image change de vitesse ; le son et la durée restent identiques (idéal pour un plan de coupe ou une réaction).`;
+    $('speed-k').value = String((prefs.speedLast) || 0.5);
+    $('speed-dialog').showModal();
+    $('speed-k').focus();
+  }
+  function applySpeed(remove) {
+    const parts = selParts();
+    if (!parts.length) return;
+    const k = +$('speed-k').value;
+    if (!remove) { prefs.speedLast = k; savePrefs(); }
+    commit(remove ? 'Ralentis et accélérés retirés de la sélection' : `Image ${k < 1 ? 'ralentie' : 'accélérée'} (×${String(k).replace('.', ',')}) sur la sélection`, (p) => {
+      p.vfx = p.vfx || {};
+      let list = p.vfx.speed || [];
+      for (const pr of parts) {
+        const out = [];
+        for (const z of list) {
+          if (z.e <= pr.s || z.s >= pr.e) { out.push(z); continue; }
+          if (z.s < pr.s) out.push({ ...z, e: pr.s });
+          if (z.e > pr.e) out.push({ ...z, s: pr.e });
+        }
+        list = out;
+        if (!remove) list.push({ s: pr.s, e: pr.e, k });
+      }
+      p.vfx.speed = list.sort((a, b) => a.s - b.s);
+    });
+  }
+
+  // ---------- Miniature YouTube ----------
+  let thumbFile = null;
+  function openThumb() {
+    if (!project) { announce("Ouvrez d'abord un projet."); return; }
+    const vids = videoTracks().filter((t) => videoMedia.has(t.id));
+    if (!vids.length) { announce('Ce projet ne contient pas de vidéo prête.', null, true); return; }
+    const sel = $('thumb-source');
+    sel.textContent = '';
+    if (multicamOn()) sel.appendChild(el('option', { value: '__mc', text: 'Montage multicaméra (caméra affichée à cet instant)' }));
+    for (const t of vids) sel.appendChild(el('option', { value: t.id, text: t.name }));
+    sel.value = multicamOn() ? '__mc' : (vids.find((t) => t.id === previewId) || vids[0]).id;
+    const last = prefs.thumbLast || {};
+    $('thumb-text').value = last.text !== undefined ? last.text : ((project.exportMeta && project.exportMeta.title) || '');
+    $('thumb-pos').value = last.pos || 'bc'; $('thumb-fg').value = last.fg || '#ffffff'; $('thumb-band').value = last.band || '#8a2c0f';
+    $('thumb-img').hidden = true; thumbFile = null; $('thumb-open').disabled = true;
+    $('thumb-help').textContent = `Image prise à ${T.clock(playhead)} (tête de lecture).`;
+    $('thumb-dialog').showModal();
+    $('thumb-source').focus();
+    announce(`Miniature YouTube, image à ${T.say(playhead)}.`, 'Miniature YouTube.');
+  }
+  async function makeThumb() {
+    const src = $('thumb-source').value;
+    const text = $('thumb-text').value.trim();
+    prefs.thumbLast = { text, pos: $('thumb-pos').value, fg: $('thumb-fg').value, band: $('thumb-band').value }; savePrefs();
+    const mc = src === '__mc';
+    const id = mc ? null : src;
+    const spec = videoSpec(id || (V().multicam.cams || [])[0], { multicam: mc, aspect: '16:9', resolution: '720' });
+    if (text) {
+      const g = await textGraphic(text, '', $('thumb-fg').value, $('thumb-band').value, 1280, 720, $('thumb-pos').value);
+      spec.overlays = spec.overlays.concat([{ kind: 'png', rel: g.rel, s: -1e9, e: 1e9, pos: 'c', size: 100 }]);
+    }
+    if (!(await ensureMasks(masksNeeded(spec)))) return;
+    $('thumb-help').textContent = 'Création de la miniature…';
+    const res = await studio.post.thumbnail({ video: spec, t0: playhead, cuts: project.cuts, gaps: gaps(), name: `${(project.exportMeta && project.exportMeta.title) || defaultTitle()} - miniature` });
+    if (!res.ok) { $('thumb-help').textContent = 'Miniature impossible : ' + res.message; announce('Miniature impossible : ' + res.message, null, true); return; }
+    thumbFile = res.file;
+    const img = $('thumb-img');
+    img.src = res.url; img.alt = `Miniature créée (${res.w} × ${res.h})${text ? ', avec le texte « ' + text + ' »' : ''}`; img.hidden = false;
+    $('thumb-open').disabled = false;
+    $('thumb-help').textContent = `Miniature enregistrée : ${res.file} (${Math.round(res.size / 1024)} Ko).`;
+    beep('done');
+    announce(`Miniature enregistrée dans ${res.file}, ${Math.round(res.size / 1024)} kilo-octets.`, 'Miniature enregistrée.');
+  }
+
+  // ---------- Audiogramme ----------
+  let agImage = '';
+  function agRange() {
+    const r = selectionRange();
+    return $('ag-range-sel').checked && r ? { t0: r.a, t1: r.b } : { t0: 0, t1: duration() };
+  }
+  function updateAgUi() {
+    $('ag-color-wrap').hidden = $('ag-bg').value !== 'color';
+    $('ag-image-wrap').hidden = $('ag-bg').value !== 'image';
+    $('ag-image-name').textContent = agImage ? `Image : ${agImage.split(/[\\/]/).pop()}` : 'Aucune image.';
+    const ids = [...document.querySelectorAll('#ag-tracks input:checked')].map((c) => c.value);
+    const { t0, t1 } = agRange();
+    $('ag-go').disabled = !ids.length;
+    $('ag-summary').textContent = ids.length ? `Durée ${T.say(t1 - t0)}${t1 - t0 > 90 ? ' (les réseaux sociaux préfèrent souvent moins de 90 secondes : sélectionnez un extrait)' : ''}.` : 'Cochez au moins une piste.';
+  }
+  function openAudiogram() {
+    if (!project) { announce("Ouvrez d'abord un projet."); return; }
+    const last = prefs.agLast || {};
+    const r = selectionRange();
+    $('ag-range-sel').disabled = !r;
+    $('ag-range-sel-label').textContent = r ? `La sélection, de ${T.clock(r.a)} à ${T.clock(r.b)} (${T.say(r.b - r.a)})` : 'La sélection (aucune sélection)';
+    $('ag-range-all-label').textContent = `Tout le montage (${T.say(duration())})`;
+    $('ag-range-sel').checked = !!r; $('ag-range-all').checked = !r;
+    $('ag-aspect').value = last.aspect || '1:1'; $('ag-bg').value = last.bg || 'color'; $('ag-color').value = last.color || '#8a2c0f';
+    $('ag-wave').value = last.wave || 'line'; $('ag-wcolor').value = last.waveColor || '#ffffff'; $('ag-res').value = last.res || '1080';
+    agImage = last.image || '';
+    $('ag-text').value = (project.exportMeta && project.exportMeta.title) || defaultTitle();
+    $('ag-sub').value = last.sub || 'À contre clichés';
+    const box = $('ag-tracks');
+    box.textContent = '';
+    for (const t of visibleTracks().filter((x) => x.kind !== 'video' || x.mixAudio)) {
+      const cb = el('input', { type: 'checkbox', id: `ag-tr-${t.id}`, value: t.id });
+      cb.checked = true;
+      cb.addEventListener('change', updateAgUi);
+      box.appendChild(el('div', { class: 'field check' }, cb, el('label', { for: cb.id, text: t.kind === 'video' ? `Son de « ${t.name} »` : t.name })));
+    }
+    updateAgUi();
+    $('ag-dialog').showModal();
+    $('ag-aspect').focus();
+    announce('Audiogramme. Réglages de la dernière fois repris.', 'Audiogramme.');
+  }
+  async function agSpec(t0, t1) {
+    const o = { aspect: $('ag-aspect').value, bg: $('ag-bg').value, color: $('ag-color').value, wave: $('ag-wave').value, waveColor: $('ag-wcolor').value, res: $('ag-res').value, image: agImage, sub: $('ag-sub').value.trim() };
+    prefs.agLast = o; savePrefs();
+    if (o.bg === 'image' && !agImage) { announce("Choisissez d'abord l'image de fond.", null, true); return null; }
+    const text = $('ag-text').value.trim();
+    const overlays = [];
+    if (text || o.sub) {
+      const vertical = o.aspect === '9:16';
+      const g = await textGraphic(text || o.sub, text ? o.sub : '', '#ffffff', o.bg === 'image' ? 'rgba(0,0,0,0.55)' : '', 1600, vertical ? 1200 : 700, 'c');
+      overlays.push({ kind: 'png', rel: g.rel, s: t0 - 1, e: t1 + 1, pos: 'tc', size: 92 });
+    }
+    return {
+      audiogram: { bg: o.bg, color: o.color, wave: o.wave, waveColor: o.waveColor, imageRel: o.bg === 'image' ? agImage : undefined },
+      aspect: o.aspect, resolution: o.res, overlays, fps: 30, trackId: null, path: null,
+    };
+  }
+  async function startAudiogram() {
+    const ids = [...document.querySelectorAll('#ag-tracks input:checked')].map((c) => c.value);
+    const { t0, t1 } = agRange();
+    const spec = await agSpec(t0, t1);
+    if (!spec) return;
+    const title = (project.exportMeta && project.exportMeta.title) || defaultTitle();
+    const base = `${title} - audiogramme${t1 - t0 < duration() - 0.1 ? ' (extrait)' : ''}`;
+    const req = {
+      label: `${title} — audiogramme ${spec.aspect}`, baseName: base,
+      tracks: ids.map((id) => trackReq(trackById(id))), cuts: project.cuts, gaps: gaps(), t0, t1,
+      settings: { channels: 'stereo', loudness: '-14', fadeIn: '0.3', fadeOut: '0.5' }, placements: {},
+      meta: { title, artist: exportPrefs().artist, album: exportPrefs().album, description: '', year: '' },
+      chapters: [], youtubeChapters: [], youtubeList: false,
+      outputs: [{ kind: 'video', label: 'audiogramme', trackIds: [], fileBase: base }],
+      video: { ...spec, mixIds: ids, sound: 'mix', container: 'mp4', codec: 'h264', quality: 'high', hw: videoPrefs().hw },
+    };
+    const res = await studio.post.exportStart(req);
+    if (!res.ok) { announce('Audiogramme impossible : ' + res.message, null, true); return; }
+    exportJobs.set(res.id, { label: req.label, dir: res.dir, last: -1 });
+    renderExport({ id: res.id, label: req.label, state: 'queued', ratio: 0, dir: res.dir, results: [] });
+    announce(`Audiogramme lancé : ${T.say(t1 - t0)}. La fin sera annoncée.`, 'Audiogramme lancé.');
+  }
+
+  function initVideoFx() {
+    // Effets d'une vidéo.
+    for (const id of ['vfx-bg', 'vfx-color-mode']) $(id).addEventListener('change', updateVfxUi);
+    $('vfx-strength').addEventListener('input', updateVfxUi);
+    $('vfx-image-pick').addEventListener('click', async () => { const r = await studio.post.pickImage('Image de fond'); if (r) { vfxImage = r.rel; updateVfxUi(); announce('Image choisie : ' + r.name); } });
+    $('vfx-preview').addEventListener('click', async () => {
+      const val = readVfx(camSet(vfxTarget).bg);
+      if (val.bg && val.bg.mode === 'image' && !val.bg.image) { announce("Choisissez d'abord une image de fond.", null, true); return; }
+      const spec = videoSpec(vfxTarget, { overlays: [], logo: null, transition: null, fade: null });
+      spec.cams[vfxTarget] = { ...spec.cams[vfxTarget], adj: val.adj, bg: val.bg ? { ...val.bg, imageRel: val.bg.image } : null };
+      previewFive(spec);
+    });
+    $('vfx-dialog').addEventListener('close', () => { const rv = $('vfx-dialog').returnValue; if (rv === 'ok') applyVfx(false); else if (rv === 'reset') applyVfx(true); focusBody(focusLane); });
+    // Multicaméra.
+    $('mc-on').addEventListener('change', () => { $('mc-set').disabled = !$('mc-on').checked; });
+    $('mc-dialog').addEventListener('close', () => { if ($('mc-dialog').returnValue === 'ok') applyMulticam(); focusBody(focusLane); });
+    // Habillage.
+    $('logo-on').addEventListener('change', updateLogoUi);
+    $('tr-kind').addEventListener('change', updateLogoUi);
+    $('logo-pick').addEventListener('click', async () => { const r = await studio.post.pickImage('Logo (PNG transparent conseillé)'); if (r) { logoImage = r.rel; updateLogoUi(); announce('Logo choisi : ' + r.name); } });
+    $('dress-add-banner').addEventListener('click', () => openOverlay('banner'));
+    $('dress-add-image').addEventListener('click', () => openOverlay('image'));
+    $('dress-add-pip').addEventListener('click', () => openOverlay('pip'));
+    $('dress-edit').addEventListener('click', () => { if ($('dress-list').value) openOverlay(null, $('dress-list').value); });
+    $('dress-goto').addEventListener('click', () => { const o = dressState.overlays.find((x) => x.id === $('dress-list').value); if (o) { setPlayhead(tlOf(o.s)); announce(`Tête de lecture à ${T.say(tlOf(o.s))}.`); } });
+    $('dress-del').addEventListener('click', () => {
+      const id = $('dress-list').value;
+      const o = dressState.overlays.find((x) => x.id === id);
+      if (!o) return;
+      dressState.overlays = dressState.overlays.filter((x) => x.id !== id);
+      renderDressList();
+      announce(`Retiré : ${ovLabel(o)}. Cliquez sur Appliquer pour valider.`);
+      $('dress-list').focus();
+    });
+    $('dress-list').addEventListener('keydown', (e) => { if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); $('dress-del').click(); } else if (e.key === 'Enter') { e.preventDefault(); $('dress-edit').click(); } });
+    $('dress-preview').addEventListener('click', () => {
+      const vids = camList();
+      if (!vids.length) { announce('Pas de vidéo dans le projet.', null, true); return; }
+      const d = readDress();
+      const spec = videoSpec(multicamOn() ? vids[0].id : (vids.find((t) => t.id === previewId) || vids[0]).id, { multicam: true });
+      Object.assign(spec, { overlays: d.overlays.map((o) => ({ ...o, kind: o.kind === 'pip' ? 'pip' : 'png', rel: o.kind === 'pip' ? undefined : (o.png || o.image) })), logo: d.logo.on && d.logo.image ? { ...d.logo, rel: d.logo.image } : null, transition: d.transition, fade: d.fade });
+      previewFive(spec);
+    });
+    $('dress-dialog').addEventListener('close', () => { if ($('dress-dialog').returnValue === 'ok') applyDress(); focusBody(focusLane); });
+    // Élément d'habillage.
+    $('ov-image-pick').addEventListener('click', async () => { const r = await studio.post.pickImage('Image à afficher'); if (r) { ov.image = r.rel; updateOvUi(); announce('Image choisie : ' + r.name); } });
+    $('ov-form').addEventListener('submit', async (e) => {
+      if (e.submitter && e.submitter.value === 'ok') { e.preventDefault(); if (await confirmOverlay()) $('ov-dialog').close('ok'); }
+    });
+    $('ov-dialog').addEventListener('close', () => { if (ov.direct || !$('dress-dialog').open) focusBody(focusLane); else $('dress-list').focus(); });
+    // Carton.
+    $('card-bg').addEventListener('change', updateCardUi);
+    $('card-image-pick').addEventListener('click', async () => { const r = await studio.post.pickImage('Image de fond du carton'); if (r) { card.image = r.rel; updateCardUi(); announce('Image choisie : ' + r.name); } });
+    $('card-music-pick').addEventListener('click', async () => { const r = await studio.post.insertPrepare(); if (r && r.ok) { card.music = r; updateCardUi(); announce(`Musique choisie : ${r.track.name}, ${T.say(r.duration)}.`); } else if (r && !r.canceled) announce('Musique impossible : ' + r.message, null, true); });
+    $('card-music-clear').addEventListener('click', () => { card.music = null; updateCardUi(); announce('Sans musique.'); });
+    $('card-dialog').addEventListener('close', () => { if ($('card-dialog').returnValue === 'ok') confirmCard(); focusBody(focusLane); });
+    // Vitesse.
+    $('speed-dialog').addEventListener('close', () => { const rv = $('speed-dialog').returnValue; if (rv === 'ok' || rv === 'remove') applySpeed(rv === 'remove'); focusBody(focusLane); });
+    // Miniature.
+    $('thumb-go').addEventListener('click', makeThumb);
+    $('thumb-open').addEventListener('click', () => { if (thumbFile) studio.openPath(thumbFile.replace(/[\\/][^\\/]*$/, '')); });
+    $('thumb-dialog').addEventListener('close', () => focusBody(focusLane));
+    // Audiogramme.
+    for (const id of ['ag-bg', 'ag-aspect']) $(id).addEventListener('change', updateAgUi);
+    for (const rb of document.querySelectorAll('input[name="ag-range"]')) rb.addEventListener('change', updateAgUi);
+    $('ag-image-pick').addEventListener('click', async () => { const r = await studio.post.pickImage("Image de fond de l'audiogramme"); if (r) { agImage = r.rel; updateAgUi(); announce('Image choisie : ' + r.name); } });
+    $('ag-preview').addEventListener('click', async () => {
+      const ids = [...document.querySelectorAll('#ag-tracks input:checked')].map((c) => c.value);
+      if (!ids.length) return;
+      const t0 = Math.max(0, Math.min(playhead, duration() - 0.5));
+      const spec = await agSpec(t0, t0 + 5);
+      if (!spec) return;
+      const t = trackById(ids[0]);
+      previewFive(spec, { audioRel: t.kind === 'video' ? t.file : t.file, audioAt: T.fileTime(t, sOf(t0), gaps(), fileDur(t)) || 0 });
+    });
+    $('ag-dialog').addEventListener('close', () => { if ($('ag-dialog').returnValue === 'ok') startAudiogram(); focusBody(focusLane); });
+    // Aperçu.
+    $('vprev-dialog').addEventListener('close', () => { const v = $('vprev-video'); v.pause(); v.removeAttribute('src'); v.load(); });
+    studio.post.onProgress((trackId, ratio, kind) => { if (kind === 'masque') onMaskProgress(trackId, ratio); });
+  }
+
   // ---------- Commandes des menus ----------
   async function menu(action) {
     if (action !== 'diagnostic') showTab('post');
@@ -2668,6 +3557,12 @@ const PostUI = (() => {
     [`${mod} + S`, 'Enregistrer le projet'],
     [`${mod} + E`, 'Exporter le son (pistes séparées, piste fusionnée, formats, volume, chapitres…)'],
     [`${mod} + Alt + E`, 'Exporter une vidéo (découpée selon le montage, son au choix)'],
+    [`${mod} + Alt + F`, 'Effets de la vidéo (flou ou fond par IA, rotation, recadrage, stabilisation, couleurs)'],
+    [`${mod} + Alt + M`, 'Montage multicaméra'],
+    [`${mod} + Alt + H`, 'Habillage : bandeaux, logo, transitions, fondus'],
+    [`${mod} + Alt + B`, 'Ajouter un bandeau de nom'],
+    [`${mod} + Alt + T`, 'Insérer un carton de titre'],
+    [`${mod} + Alt + P`, "Aperçu de l'image (5 secondes, avec les effets)"],
     [`${mod} + Maj + S`, 'Enregistrer une nouvelle version'],
     [`${mod} + Z / ${isMac ? 'Cmd + Maj + Z' : 'Ctrl + Y'}`, 'Annuler / Rétablir (avec le nom de l\'action)'],
     ['Espace ou Entrée', 'Lire ou mettre en pause (la sélection si elle existe)'],
@@ -2706,6 +3601,7 @@ const PostUI = (() => {
     $('post-export-video').addEventListener('click', () => menu('export-video'));
     initExport();
     initVideoExport();
+    initVideoFx();
     initStep4();
     $('post-save-version').addEventListener('click', () => menu('save-version'));
     $('post-add-files').addEventListener('click', () => menu('add-files'));

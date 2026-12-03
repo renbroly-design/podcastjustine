@@ -213,6 +213,14 @@ const Timeline = (() => {
       if (t.denoise) t.denoise = t.denoise.map(shiftRange);
       if (isAnchored(t) && t.anchor >= x - EPS) t.anchor += d;
     }
+    // Traitement de l'image : changements de plan, habillage, ralentis, zones de fond.
+    const vfx = project.vfx;
+    if (vfx) {
+      if (vfx.multicam && vfx.multicam.shots) vfx.multicam.shots = vfx.multicam.shots.map((s) => ({ ...s, s: s.s > EPS ? sh(s.s) : s.s }));
+      if (vfx.overlays) vfx.overlays = vfx.overlays.map(shiftRange);
+      if (vfx.speed) vfx.speed = vfx.speed.map(shiftRange);
+      for (const c of Object.values(vfx.cams || {})) if (c.bg && c.bg.zones) c.bg.zones = c.bg.zones.map(shiftRange);
+    }
   }
 
   // Écriture lisible d'une durée : « 1 h 02 min 03,4 s », « 4 min 05,2 s », « 3,25 s ».
