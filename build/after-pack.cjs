@@ -16,6 +16,12 @@ exports.default = async function afterPack(context) {
     console.log('Signature ad hoc de', ffmpeg);
     execFileSync('codesign', ['--force', '--sign', '-', ffmpeg], { stdio: 'inherit' });
   }
+  // Moteur de transcription (whisper.cpp), lui aussi programme à part.
+  const whisper = path.join(appPath, 'Contents', 'Resources', 'whisper', 'whisper-cli');
+  if (fs.existsSync(whisper)) {
+    console.log('Signature ad hoc de', whisper);
+    execFileSync('codesign', ['--force', '--sign', '-', whisper], { stdio: 'inherit' });
+  }
   console.log('Signature ad hoc de', appPath);
   execFileSync('codesign', ['--force', '--deep', '--sign', '-', appPath], { stdio: 'inherit' });
 };

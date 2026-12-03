@@ -62,6 +62,37 @@ jobs:
           npm_config_arch=arm64 node node_modules/ffmpeg-static/install.js
           file node_modules/ffmpeg-static/ffmpeg
           file node_modules/ffmpeg-static/ffmpeg | grep -q arm64
+      # Transcription (étape 6) : whisper.cpp v1.9.6 (licence MIT) compilé ici.
+      # Mac : pour puce Apple, calcul sur la carte graphique (Metal). Windows : processeur (AVX2).
+      - name: Moteur de transcription (whisper.cpp) pour Mac
+        if: matrix.name == 'Mac'
+        run: |
+          git clone -q --depth 1 --branch v1.9.6 https://github.com/ggml-org/whisper.cpp ../whisper-src
+          cmake -S ../whisper-src -B ../whisper-build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+            -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DGGML_NATIVE=OFF \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
+            -DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON -DGGML_BLAS=ON
+          cmake --build ../whisper-build --config Release -j 4 --target whisper-cli
+          mkdir -p vendor/whisper/darwin-arm64
+          cp ../whisper-build/bin/whisper-cli vendor/whisper/darwin-arm64/
+          cp ../whisper-src/LICENSE vendor/whisper/darwin-arm64/LICENSE-whisper.cpp.txt
+          file vendor/whisper/darwin-arm64/whisper-cli | grep -q arm64
+          otool -L vendor/whisper/darwin-arm64/whisper-cli
+      - name: Moteur de transcription (whisper.cpp) pour Windows
+        if: matrix.name == 'Windows'
+        shell: bash
+        run: |
+          git clone -q --depth 1 --branch v1.9.6 https://github.com/ggml-org/whisper.cpp ../whisper-src
+          cmake -S ../whisper-src -B ../whisper-build -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF \
+            -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_OPENMP=OFF \
+            -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          cmake --build ../whisper-build --config Release -j 4 --target whisper-cli
+          mkdir -p vendor/whisper/win32-x64
+          cp ../whisper-build/bin/Release/whisper-cli.exe vendor/whisper/win32-x64/
+          cp ../whisper-src/LICENSE vendor/whisper/win32-x64/LICENSE-whisper.cpp.txt
+          # Essai réel avec le petit modèle de test fourni par whisper.cpp.
+          vendor/whisper/win32-x64/whisper-cli.exe -m ../whisper-src/models/for-tests-ggml-tiny.bin -f ../whisper-src/samples/jfk.wav -l en -ojf -of ../essai -np
+          test -s ../essai.json
       - name: Numéro de version
         shell: bash
         run: |

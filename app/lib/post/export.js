@@ -425,6 +425,11 @@ class ExportQueue {
       });
       fs.writeFileSync(metaFile, lines.join('\n') + '\n');
     }
+    // Sous-titres : fichier .srt à côté (YouTube), et/ou piste activable dans le fichier.
+    const subs = v.subtitles || {};
+    let subTmp = null;
+    if (subs.srt && subs.sidecar) fs.writeFileSync(file.replace(/\.[^.]+$/, '.srt'), '\ufeff' + subs.srt);
+    if (subs.srt && subs.embed) { subTmp = path.join(os.tmpdir(), `acc-st-${process.pid}-${j.id}.srt`); fs.writeFileSync(subTmp, subs.srt); }
     const available = media.detectEncoders();
     const attempt = async (useHw) => {
       const enc = videoEncoderArgs(v.codec, q, useHw, available, built.FH, mbps);
@@ -438,8 +443,11 @@ class ExportQueue {
       if (withAudio) args.push('-f', 'f32le', '-ar', String(RATE), '-ac', String(channels), '-i', 'pipe:0');
       const metaIndex = metaFile ? audioIndex + (withAudio ? 1 : 0) : -1;
       if (metaFile) args.push('-f', 'ffmetadata', '-i', metaFile);
+      const subIndex = subTmp ? audioIndex + (withAudio ? 1 : 0) + (metaFile ? 1 : 0) : -1;
+      if (subTmp) args.push('-i', subTmp);
       args.push('-filter_complex_script', graphFile, '-map', '[vout]');
       if (withAudio) args.push('-map', built.audioFromGraph ? '[aout]' : `${audioIndex}:a`);
+      if (subIndex >= 0) args.push('-map', `${subIndex}:s`, '-c:s', ext === 'mkv' ? 'srt' : ext === 'webm' ? 'webvtt' : 'mov_text', '-metadata:s:s:0', 'language=fre', '-metadata:s:s:0', 'title=Français');
       if (metaIndex >= 0) args.push('-map_chapters', String(metaIndex));
       args.push(...enc.args);
       if (withAudio) args.push(...(ext === 'webm' ? ['-c:a', 'libopus', '-b:a', '160k'] : ['-c:a', 'aac', '-b:a', '192k']), '-ar', '48000');
@@ -507,6 +515,8 @@ class ExportQueue {
       for (const c of built.cmdFiles) { try { fs.unlinkSync(path.join(os.tmpdir(), c.name)); } catch (e) { /* rien */ } }
     }
     if (metaFile) { try { fs.unlinkSync(metaFile); } catch (e) { /* rien */ } }
+    if (subTmp) { try { fs.unlinkSync(subTmp); } catch (e) { /* rien */ } }
+    if (subs.burn && subs.burn.dir && subs.burn.temporary) { try { fs.rmSync(subs.burn.dir, { recursive: true, force: true }); } catch (e) { /* rien */ } }
     step = steps;
     let dur = 0;
     try { dur = media.probe(file).duration; } catch (e) { /* vérification impossible */ }

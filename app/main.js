@@ -222,6 +222,19 @@ function buildMenu() {
     ],
   });
   template.push({
+    label: 'Texte',
+    submenu: [
+      { label: "Transcrire (Whisper, sur l'ordinateur)…", accelerator: 'CmdOrCtrl+Alt+W', click: postAction('transcribe') },
+      { label: "Texte de l'épisode et sous-titres…", accelerator: 'CmdOrCtrl+Alt+L', click: postAction('text') },
+      { label: 'Repérer les longs silences, bruits forts et hésitations…', accelerator: 'CmdOrCtrl+Alt+D', click: postAction('find') },
+      { type: 'separator' },
+      { label: 'Exporter les sous-titres (.srt)', click: postAction('export-srt') },
+      { label: "Exporter le texte de l'épisode (.txt)", click: postAction('export-txt') },
+      { type: 'separator' },
+      { label: 'Enregistrer une audiodescription…', click: postAction('voiceover-ad') },
+    ],
+  });
+  template.push({
     label: 'Affichage',
     submenu: [
       { label: 'Production', type: 'radio', checked: currentTab === 'production', accelerator: 'CmdOrCtrl+1', click: menuAction('tab:production') },
@@ -382,7 +395,7 @@ function showLicenses() {
   dialog.showMessageBox(win, {
     type: 'info',
     message: 'Logiciels libres inclus',
-    detail: "À contre clichés Studio utilise notamment FFmpeg (https://ffmpeg.org), sous licence GNU GPL version 3, pour encoder les fichiers exportés, et RNNoise (licence BSD) pour le filtre anti-bruit. Le code source de FFmpeg est disponible sur https://ffmpeg.org/download.html. Le bouton ci-dessous ouvre le texte complet de la licence.",
+    detail: "À contre clichés Studio utilise notamment FFmpeg (https://ffmpeg.org), sous licence GNU GPL version 3, pour encoder les fichiers exportés, RNNoise (licence BSD) pour le filtre anti-bruit, MediaPipe Selfie Segmentation (licence Apache 2.0) pour détecter la personne à l'image, et whisper.cpp (licence MIT) avec les modèles Whisper d'OpenAI (licence MIT) pour la transcription. Le code source de FFmpeg est disponible sur https://ffmpeg.org/download.html. Le bouton ci-dessous ouvre le texte complet de la licence.",
     buttons: ['Ouvrir le texte de la licence', 'Fermer'],
     defaultId: 1,
   }).then((r) => { if (r.response === 0) shell.openPath(p); });

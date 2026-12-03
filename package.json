@@ -80,6 +80,15 @@
       "language": "1036",
       "shortcutName": "À contre clichés Studio",
       "uninstallDisplayName": "À contre clichés Studio"
-    }
+    },
+    "extraResources": [
+      {
+        "from": "vendor/whisper/${platform}-${arch}",
+        "to": "whisper",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ]
   }
 }

@@ -435,6 +435,7 @@
       <fieldset>
         <legend>Version pour le casque</legend>
         <div class="field check"><input id="exp-binaural-extra" type="checkbox"><label for="exp-binaural-extra">Créer aussi une version binaurale 3D de la piste fusionnée (en plus du fichier choisi ci-dessus)</label></div>
+        <div class="field check"><input id="exp-ad-extra" type="checkbox"><label for="exp-ad-extra" id="exp-ad-extra-label">Audiodescription : version audiodécrite en plus (les autres fichiers sont sans audiodescription)</label></div>
         <p class="help">Utile pour proposer aux auditeurs une version spéciale casque, à côté de la version habituelle.</p>
       </fieldset>
 
@@ -513,6 +514,14 @@
           </div>
           <div class="field" id="vx-reframe-x-wrap"><label for="vx-reframe-x">Position du cadre (0 = tout à gauche, 100 = tout à droite)</label><input id="vx-reframe-x" type="number" min="0" max="100" step="5" value="50"></div>
         </div>
+        <div class="settings-grid">
+          <div class="field"><label for="vx-subs">Sous-titres (d'après la transcription)</label>
+            <select id="vx-subs"><option value="none">Aucun</option><option value="file">Fichier .srt à côté de la vidéo (YouTube : chacun les active ou non)</option><option value="embed">Fichier .srt + sous-titres activables dans la vidéo</option><option value="burn">Incrustés dans l'image (toujours visibles)</option><option value="burn-file">Incrustés + fichier .srt</option></select>
+          </div>
+          <div class="field check"><input id="vx-sub-names" type="checkbox"><label for="vx-sub-names">Nom de la personne quand elle prend la parole</label></div>
+          <div class="field check"><input id="vx-ad-extra" type="checkbox"><label for="vx-ad-extra" id="vx-ad-extra-label">Version audiodécrite en plus</label></div>
+        </div>
+        <p id="vx-subs-help" class="help"></p>
         <p id="vx-effects-summary" class="help"></p>
         <div class="actions"><button type="button" id="vx-preview">Aperçu de 5 secondes à la tête de lecture…</button></div>
       </fieldset>
@@ -656,12 +665,111 @@
     <div class="field check"><input type="radio" name="vo-mode" id="vo-mode-insert" value="insert"><label for="vo-mode-insert">Insérer (le montage est décalé de la durée de la voix off)</label></div>
     <div class="field check"><input id="vo-listen" type="checkbox"><label for="vo-listen">Écouter le montage pendant l'enregistrement (avec un casque)</label></div>
     <div class="field check"><input id="vo-filter" type="checkbox"><label for="vo-filter">Créer aussi une version filtrée (anti-bruit, volume), utilisée par défaut</label></div>
+    <div class="field check"><input id="vo-ad" type="checkbox"><label for="vo-ad">C'est une audiodescription (description de l'image pour les personnes aveugles ou malvoyantes) : exportée dans une version à part</label></div>
     <p id="vo-status" class="timer" aria-live="off">00:00:00</p>
     <div class="actions">
       <button type="button" id="vo-start" class="record">Commencer l'enregistrement</button>
       <button type="button" id="vo-stop" disabled>Arrêter et placer la voix off</button>
       <button type="button" id="vo-cancel">Fermer</button>
     </div>
+  </dialog>
+
+  <!-- ===== Étape 6 : repérage, transcription, sous-titres ===== -->
+  <dialog id="tr-dialog" aria-labelledby="tr-title" class="wide">
+    <form id="tr-form" method="dialog">
+      <h2 id="tr-title">Transcrire (texte de ce qui est dit)</h2>
+      <p class="help">Whisper fonctionne sur l'ordinateur : gratuit, sans compte, rien n'est envoyé sur Internet. Seul le modèle est téléchargé une fois.</p>
+      <p id="tr-engine" class="help"></p>
+      <fieldset>
+        <legend>Modèle</legend>
+        <div class="field"><label for="tr-model">Modèle</label><select id="tr-model"></select></div>
+        <p id="tr-model-status" class="help"></p>
+        <label for="tr-dl-prog" class="visually-hidden">Téléchargement du modèle</label>
+        <progress id="tr-dl-prog" max="100" value="0" hidden></progress>
+        <div class="actions">
+          <button type="button" id="tr-download">Télécharger ce modèle</button>
+          <button type="button" id="tr-dl-cancel" hidden>Arrêter le téléchargement</button>
+          <button type="button" id="tr-delete">Supprimer ce modèle de l'ordinateur</button>
+        </div>
+      </fieldset>
+      <div class="settings-grid">
+        <div class="field"><label for="tr-lang">Langue parlée</label><select id="tr-lang"><option value="fr">Français</option><option value="en">Anglais</option><option value="es">Espagnol</option><option value="de">Allemand</option><option value="it">Italien</option><option value="auto">Détection automatique</option></select></div>
+      </div>
+      <p class="label-like">Pistes à transcrire (une par personne : on sait qui parle)</p>
+      <div id="tr-tracks"></div>
+      <div class="field check"><input id="tr-fillers" type="checkbox"><label for="tr-fillers">Écrire aussi les hésitations (euh, hum) pour pouvoir les repérer</label></div>
+      <div class="field check"><input id="tr-replace" type="checkbox"><label for="tr-replace">Refaire les pistes déjà transcrites (vos corrections seraient perdues)</label></div>
+      <p id="tr-summary" class="help"></p>
+      <div class="actions">
+        <button type="submit" value="ok" class="primary" id="tr-go">Transcrire</button>
+        <button type="button" id="tr-stop">Arrêter la transcription en cours</button>
+        <button type="submit" value="cancel" formnovalidate>Fermer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="txt-dialog" aria-labelledby="txt-title" class="wide">
+    <form id="txt-form" method="dialog">
+      <h2 id="txt-title">Texte de l'épisode et sous-titres</h2>
+      <p id="txt-help" class="help"></p>
+      <div class="field"><label for="txt-search">Rechercher un mot (la liste ne garde que les passages qui le contiennent)</label><input id="txt-search" type="search" autocomplete="off"></div>
+      <label for="txt-list">Passages, dans l'ordre du montage (Entrée : aller à ce moment)</label>
+      <select id="txt-list" size="10"></select>
+      <div class="field"><label for="txt-edit">Corriger le passage choisi</label><textarea id="txt-edit" rows="3"></textarea></div>
+      <div class="actions">
+        <button type="button" id="txt-apply">Enregistrer la correction</button>
+        <button type="button" id="txt-goto">Aller à ce moment</button>
+        <button type="button" id="txt-play">Écouter ce passage</button>
+        <button type="button" id="txt-hide">Exclure des sous-titres</button>
+      </div>
+      <fieldset>
+        <legend>Exporter (dans le dossier d'export)</legend>
+        <div class="field check"><input id="txt-names" type="checkbox"><label for="txt-names">Nom de la personne quand elle prend la parole (sous-titres)</label></div>
+        <div class="actions">
+          <button type="button" id="txt-srt">Sous-titres .srt (YouTube…)</button>
+          <button type="button" id="txt-vtt">Sous-titres WebVTT</button>
+          <button type="button" id="txt-text">Texte de l'épisode (.txt)</button>
+        </div>
+      </fieldset>
+      <div class="actions"><button type="submit" value="close" class="primary">Fermer</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="find-dialog" aria-labelledby="find-title" class="wide">
+    <form id="find-form" method="dialog">
+      <h2 id="find-title">Repérer les passages à retravailler</h2>
+      <p class="help">Rien n'est modifié tant que vous ne choisissez pas une action. Tout s'annule.</p>
+      <div class="settings-grid">
+        <div class="field check"><input id="find-silence" type="checkbox"><label for="find-silence">Longs silences (personne ne parle)</label></div>
+        <div class="field"><label for="find-silence-min">Durée minimale d'un long silence</label><select id="find-silence-min"><option value="1.5">1,5 seconde</option><option value="2">2 secondes</option><option value="3">3 secondes</option><option value="5">5 secondes</option></select></div>
+        <div class="field check"><input id="find-noise" type="checkbox"><label for="find-noise">Bruits forts et soudains (choc, claquement, toux)</label></div>
+        <div class="field check"><input id="find-filler" type="checkbox"><label for="find-filler">Hésitations (euh, hum…)</label></div>
+      </div>
+      <p id="find-filler-help" class="help"></p>
+      <div class="actions"><button type="button" id="find-run" class="primary">Repérer</button></div>
+      <label for="find-list">Passages trouvés (Entrée : aller ; Espace : écouter)</label>
+      <select id="find-list" size="9"></select>
+      <div class="actions">
+        <button type="button" id="find-goto">Aller et sélectionner</button>
+        <button type="button" id="find-play">Écouter</button>
+        <button type="button" id="find-mute">Remplacer par un silence</button>
+        <button type="button" id="find-cut">Couper</button>
+        <button type="button" id="find-skip">Retirer de la liste</button>
+      </div>
+      <fieldset>
+        <legend>Pour tous les passages de la liste</legend>
+        <div class="settings-grid">
+          <div class="field"><label for="find-keep">Raccourcir les longs silences à</label><select id="find-keep"><option value="0.5">0,5 seconde</option><option value="0.8">0,8 seconde</option><option value="1">1 seconde</option><option value="1.5">1,5 seconde</option></select></div>
+        </div>
+        <div class="actions">
+          <button type="button" id="find-shorten-all">Raccourcir tous les longs silences</button>
+          <button type="button" id="find-cut-fillers">Couper toutes les hésitations</button>
+          <button type="button" id="find-mute-noises">Remplacer tous les bruits forts par un silence</button>
+          <button type="button" id="find-markers">Poser un marqueur sur chacun</button>
+        </div>
+      </fieldset>
+      <div class="actions"><button type="submit" value="close">Fermer</button></div>
+    </form>
   </dialog>
 
   <!-- ===== Étape 5 : traitement de l'image ===== -->
@@ -998,6 +1106,7 @@
 <script src="../../shared/chat-ui.js"></script>
 <script src="../../shared/timeline.js"></script>
 <script src="../../shared/sync.js"></script>
+<script src="../../shared/subtitles.js"></script>
 <script src="post.js"></script>
 <script src="app.js"></script>
 </body>
