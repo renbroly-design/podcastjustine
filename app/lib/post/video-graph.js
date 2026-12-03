@@ -465,6 +465,15 @@ function buildGraph(v, range, opts = {}) {
     G.add(`[${base}][${ll}]overlay=x=${x}:y=${y}:shortest=1[${o}]`);
     base = o;
   }
+  // Sous-titres incrustés : une suite d'images transparentes (une par sous-titre), en bas.
+  if (v.subtitles && v.subtitles.burn && v.subtitles.burn.list) {
+    const si = G.input('SUBS:' + v.subtitles.burn.list);
+    const sl = G.label('o');
+    G.add(`[${si}:v]scale=${FW}:-2,format=rgba[${sl}]`);
+    const o = G.label();
+    G.add(`[${base}][${sl}]overlay=x=0:y=main_h-overlay_h:eof_action=pass[${o}]`);
+    base = o;
+  }
   const fin = [];
   if (v.fade && +v.fade.start) fin.push(`fade=t=in:st=0:d=${num(+v.fade.start)}`);
   if (v.fade && +v.fade.end) fin.push(`fade=t=out:st=${num(Math.max(0, total - v.fade.end))}:d=${num(+v.fade.end)}`);
@@ -479,6 +488,7 @@ function inputArgs(inputs, total) {
   for (const inp of inputs) {
     if (inp.startsWith('IMG:')) args.push('-loop', '1', '-framerate', '25', '-t', String(Math.ceil(total + 2)), '-i', inp.slice(4));
     else if (inp.startsWith('ZIMG:')) args.push('-i', inp.slice(5));
+    else if (inp.startsWith('SUBS:')) args.push('-f', 'concat', '-safe', '0', '-i', inp.slice(5));
     else args.push('-i', inp);
   }
   return args;

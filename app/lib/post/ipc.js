@@ -560,6 +560,101 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
     return { ok: true, id, dir };
   });
   ipcMain.handle('post:exportCancel', (_e, id) => { queue.cancel(id); plog(`export annulé (${id})`); });
+  // ---------- Étape 6 : transcription (Whisper en local) et sous-titres ----------
+  const W = require('./whisper');
+  const { net } = require('electron');
+  const modelsDir = () => path.join(app.getPath('userData'), 'whisper');
+  const transcriptFile = (projectFile, id) => path.join(path.dirname(projectFile), 'transcriptions', `${String(id).replace(/[^\w-]/g, '_')}.json`);
+  let dlJob = null;
+  let trQueue = Promise.resolve();
+  const trJobs = new Set();
+  ipcMain.handle('post:whisperStatus', () => W.modelsStatus(modelsDir()));
+  ipcMain.handle('post:whisperDownload', async (e, key) => {
+    if (dlJob) return { ok: false, message: 'Un téléchargement est déjà en cours.' };
+    dlJob = {};
+    try {
+      plog(`téléchargement du modèle de transcription : ${key}`);
+      await W.downloadModel(modelsDir(), key, {
+        fetchImpl: (u) => net.fetch(u), job: dlJob,
+        onProgress: (r, got, total) => { if (!e.sender.isDestroyed()) e.sender.send('post:progress', '__whisper', r, 'modele', { got, total }); },
+      });
+      plog(`modèle téléchargé : ${key}`);
+      return { ok: true };
+    } catch (err) { return dlJob.canceled ? { ok: false, canceled: true, message: 'Téléchargement arrêté.' } : fail(err, 'téléchargement du modèle'); } finally { dlJob = null; }
+  });
+  ipcMain.handle('post:whisperCancel', () => {
+    if (dlJob) dlJob.canceled = true;
+    for (const j of trJobs) { j.canceled = true; for (const p of j.procs || []) { try { p.kill(); } catch (er) { /* fini */ } } }
+    return true;
+  });
+  // Suppression d'un modèle : seulement à la demande (bouton « Supprimer ce modèle »).
+  ipcMain.handle('post:whisperDelete', (_e, key) => {
+    const f = W.modelPath(modelsDir(), key);
+    try { if (f && fs.existsSync(f)) fs.unlinkSync(f); plog(`modèle supprimé : ${key}`); return { ok: true }; } catch (err) { return fail(err, 'suppression du modèle'); }
+  });
+  ipcMain.handle('post:transcribe', (e, req) => {
+    if (!current) return { ok: false, message: 'Aucun projet ouvert.' };
+    const projectFile = current;
+    const job = {};
+    trJobs.add(job);
+    const run = trQueue.then(async () => {
+      if (job.canceled) throw new Error('arrêté');
+      const file = P.trackPath(projectFile, req.rel);
+      const res = await W.transcribe(file, {
+        modelFile: W.modelPath(modelsDir(), req.model), lang: req.lang || 'fr', prompt: req.prompt, job, log: plog,
+        onProgress: (r) => { if (!e.sender.isDestroyed()) e.sender.send('post:progress', req.trackId, r, 'transcription'); },
+      });
+      const data = { trackId: req.trackId, file: req.rel, model: req.model, language: res.language, date: new Date().toISOString(), seconds: res.seconds, segments: res.segments };
+      const out = transcriptFile(projectFile, req.trackId);
+      fs.mkdirSync(path.dirname(out), { recursive: true });
+      fs.writeFileSync(out, JSON.stringify(data));
+      plog(`transcription terminée : ${path.basename(file)} (${res.segments.length} segments, ${res.seconds} s)`);
+      return { ok: true, data };
+    });
+    trQueue = run.catch(() => {});
+    return run.catch((err) => (job.canceled ? { ok: false, canceled: true, message: 'Transcription arrêtée.' } : fail(err, 'transcription'))).finally(() => trJobs.delete(job));
+  });
+  ipcMain.handle('post:transcriptLoad', (_e, ids) => {
+    if (!current) return {};
+    const out = {};
+    for (const id of ids || []) { try { out[id] = JSON.parse(fs.readFileSync(transcriptFile(current, id), 'utf8')); } catch (err) { /* pas de transcription */ } }
+    return out;
+  });
+  ipcMain.handle('post:transcriptSave', (_e, id, data) => {
+    if (!current) return false;
+    const f = transcriptFile(current, id);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    const tmp = f + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(data));
+    fs.renameSync(tmp, f);
+    return true;
+  });
+  // Texte exporté (sous-titres, texte de l'épisode) dans le dossier d'export.
+  ipcMain.handle('post:writeText', (_e, dir, base, ext, text) => {
+    if (!current) return { ok: false, message: 'Aucun projet ouvert.' };
+    try {
+      const d = dir || path.join(path.dirname(current), 'Exports');
+      fs.mkdirSync(d, { recursive: true });
+      const f = require('./export').uniqueFile(d, base, ext);
+      fs.writeFileSync(f, (ext === 'srt' || ext === 'txt' ? '﻿' : '') + text);
+      plog(`texte exporté : ${f}`);
+      return { ok: true, file: f };
+    } catch (err) { return fail(err, 'export du texte'); }
+  });
+  // Images des sous-titres incrustés (dessinées par la fenêtre) + liste de lecture pour FFmpeg.
+  ipcMain.handle('post:subtitleImages', (_e, images, plan) => {
+    if (!current) return { ok: false };
+    const dir = path.join(path.dirname(current), '.cache', `sous-titres-${Date.now().toString(36)}`);
+    fs.mkdirSync(dir, { recursive: true });
+    images.forEach((b, i) => fs.writeFileSync(path.join(dir, `${i}.png`), Buffer.from(b)));
+    const lines = ['ffconcat version 1.0'];
+    for (const p of plan) { lines.push(`file '${p.i}.png'`, `duration ${p.d.toFixed(3)}`); }
+    if (plan.length) lines.push(`file '${plan[plan.length - 1].i}.png'`);
+    const list = path.join(dir, 'liste.txt');
+    fs.writeFileSync(list, lines.join('\n') + '\n');
+    return { ok: true, list, dir };
+  });
+
   ipcMain.handle('post:exportDefaultDir', () => (current ? path.join(path.dirname(current), 'Exports') : ''));
   ipcMain.handle('post:pickExportDir', async (_e, cur) => {
     const r = await dialog.showOpenDialog(win(), { title: "Dossier d'export", defaultPath: cur || undefined, properties: ['openDirectory', 'createDirectory'] });

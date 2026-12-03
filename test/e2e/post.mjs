@@ -59,6 +59,10 @@ const totalSec = N / 48000;
 const userData = join(tmp, 'config', 'A contre cliche Studio');
 fs.mkdirSync(userData, { recursive: true });
 fs.writeFileSync(join(userData, 'reglages.json'), JSON.stringify({ recordingsDir: recDir, hostName: 'Justine' }));
+// Transcription : doublure de whisper-cli et faux modèle « recommandé » déjà téléchargé.
+process.env.ACC_WHISPER_BIN = join(root, 'test/fixtures/fake-whisper.js');
+fs.mkdirSync(join(userData, 'whisper'), { recursive: true });
+fs.writeFileSync(join(userData, 'whisper', 'ggml-large-v3-turbo-q5_0.bin'), Buffer.alloc(2e6));
 
 const electronBin = process.env.APP_BIN || join(root, 'node_modules/electron/dist/electron');
 const appArgs = process.env.APP_BIN ? [] : ['.'];
@@ -565,6 +569,86 @@ try {
     await page.screenshot({ path: process.env.SHOT.replace('.png', '-step5.png') });
     await page.$eval('#dress-form button[value="cancel"]', (b) => b.click());
   }
+
+  // ===== Étape 6 : transcription, texte, sous-titres, repérage, audiodescription =====
+  await page.evaluate(() => PostUI._test.run('transcribe'));
+  await page.waitForFunction(() => document.querySelector('#tr-dialog').open && document.querySelector('#tr-model').options.length === 3, { timeout: 15000, polling: 200 });
+  v5 = await axeOn('#tr-dialog');
+  check(v5.length === 0, `Accessibilité de « Transcrire »${v5.length ? ' → ' + v5.join(' | ') : ''}`);
+  await page.$eval('#tr-model', (s) => { s.value = 'recommande'; s.dispatchEvent(new Event('change')); });
+  const trInfo = await page.evaluate(() => ({ go: document.querySelector('#tr-go').disabled, n: document.querySelectorAll('#tr-tracks input:checked').length, names: [...document.querySelectorAll('#tr-tracks input:checked')].map((c) => c.labels[0].textContent).join(', '), st: document.querySelector('#tr-model-status').textContent, eng: document.querySelector('#tr-engine').textContent }));
+  check(!trInfo.go && trInfo.n === 3 && /présent/.test(trInfo.st), `Transcrire : modèle présent, ${trInfo.n} pistes cochées : ${trInfo.names}`);
+  await page.$eval('#tr-form button[value="ok"]', (b) => b.click());
+  await page.waitForFunction(() => /Transcription terminée/.test(window.__ann.join(' ')), { timeout: 60000, polling: 500 });
+  const trDir = join(session, 'Post-production', 'transcriptions');
+  const trFiles = fs.existsSync(trDir) ? fs.readdirSync(trDir) : [];
+  const tr0 = trFiles.length ? JSON.parse(fs.readFileSync(join(trDir, trFiles[0]), 'utf8')) : null;
+  check(trFiles.length === 3 && tr0.segments[1].hidden && tr0.segments[0].words.length === 6, `3 pistes transcrites, phrase inventée exclue (${trFiles.join(', ')})`);
+  // Texte : chercher, corriger, exclure, exporter.
+  await page.evaluate(() => PostUI._test.run('text'));
+  await wait(() => document.querySelector('#txt-dialog').open);
+  v5 = await axeOn('#txt-dialog');
+  check(v5.length === 0, `Accessibilité du texte de l'épisode${v5.length ? ' → ' + v5.join(' | ') : ''}`);
+  const nAll = await page.$$eval('#txt-list option', (o) => o.length);
+  await page.$eval('#txt-search', (i) => { i.value = 'podcast'; i.dispatchEvent(new Event('input')); });
+  const nFound = await page.$$eval('#txt-list option', (o) => o.length);
+  check(nAll === 6 && nFound === 3, `Recherche d'un mot : ${nFound} passages sur ${nAll}`);
+  await page.$eval('#txt-edit', (t) => { t.value = 'Bonjour et bienvenue dans le podcast À contre clichés.'; });
+  await page.$eval('#txt-apply', (b) => b.click());
+  await sleep(400);
+  check(/corrigé/.test(await page.$eval('#txt-list', (s) => s.selectedOptions[0].textContent)), 'Correction enregistrée');
+  await page.$eval('#txt-names', (c) => { c.checked = true; });
+  await page.$eval('#txt-srt', (b) => b.click());
+  await page.$eval('#txt-text', (b) => b.click());
+  await sleep(800);
+  const ex6 = join(session, 'Post-production', 'Exports');
+  const srtF = fs.readdirSync(ex6).find((f) => /sous-titres\.srt$/.test(f));
+  const srtTxt = srtF ? fs.readFileSync(join(ex6, srtF), 'utf8') : '';
+  check(/^\ufeff?1\n\d\d:\d\d:\d\d,\d{3} --> /.test(srtTxt) && !/Sous-titrage/.test(srtTxt) && / : /.test(srtTxt), `Sous-titres .srt exportés (noms, sans la phrase inventée) : ${srtTxt.slice(0, 80).replace(/\n/g, ' ')}`);
+  check(fs.readdirSync(ex6).some((f) => /texte\.txt$/.test(f)), "Texte de l'épisode exporté");
+  await page.$eval('#txt-form button[value="close"]', (b) => b.click());
+  // Repérer.
+  await page.evaluate(() => PostUI._test.run('find'));
+  await wait(() => document.querySelector('#find-dialog').open);
+  v5 = await axeOn('#find-dialog');
+  check(v5.length === 0, `Accessibilité de « Repérer »${v5.length ? ' → ' + v5.join(' | ') : ''}`);
+  await page.$eval('#find-run', (b) => b.click());
+  await sleep(500);
+  const finds = await page.$$eval('#find-list option', (o) => o.map((x) => x.textContent));
+  check(finds.length > 0 && finds.some((f) => /Long silence/.test(f)), `Repérage : ${finds.length} passages (${finds.slice(0, 3).join(' | ')})`);
+  const cutsBefore = (await st5()).cuts.length;
+  await page.$eval('#find-shorten-all', (b) => b.click());
+  await sleep(500);
+  check((await st5()).cuts.length >= cutsBefore + 1, 'Tous les longs silences raccourcis en une action');
+  await page.$eval('#find-form button[value="close"]', (b) => b.click());
+  await page.$eval('#post-undo', (b) => b.click());
+  await sleep(300);
+  check((await st5()).cuts.length === cutsBefore, 'Annuler : hésitations rétablies');
+  // Audiodescription : une piste marquée, export audio avec version audiodécrite en plus.
+  const adId = (await st5()).tracks.find((t) => t.kind !== 'video' && (t.anchor === undefined || t.anchor === null) && t.included !== false).id;
+  await page.evaluate((id) => PostUI._test.run('ad-toggle', id), adId);
+  check((await st5()).tracks.find((t) => t.id === adId).ad === true, 'Piste marquée comme audiodescription');
+  await page.evaluate(() => PostUI.menu('export'));
+  await wait(() => document.querySelector('#post-export-dialog').open);
+  check(await page.$eval('#exp-ad-extra', (c) => c.checked && !c.disabled), 'Export : version audiodécrite proposée');
+  await page.$eval('#exp-what-mix', (r) => r.click());
+  await page.$eval('#exp-go', (b) => b.click());
+  await page.waitForFunction(() => [...document.querySelectorAll('#post-exports > li')].some((li) => /Terminé|Erreur/.test((li.querySelector('.exp-status') || {}).textContent || '') && /audiodécrit/.test(li.textContent)), { timeout: 120000, polling: 500 });
+  check(fs.readdirSync(ex6).some((f) => /podcast audiodécrit\.mp3$/.test(f)), 'Version audiodécrite créée en plus');
+  await page.evaluate((id) => PostUI._test.run('ad-toggle', id), adId);
+  // Vidéo avec sous-titres incrustés et fichier .srt.
+  await page.evaluate(() => PostUI.menu('export-video'));
+  await wait(() => document.querySelector('#post-video-dialog').open);
+  await page.$eval('#vx-aspect', (s) => { s.value = '16:9'; s.dispatchEvent(new Event('change')); });
+  await page.$eval('#vx-subs', (s) => { s.value = 'burn-file'; s.dispatchEvent(new Event('change')); });
+  check(/Incrustés/.test(await page.$eval('#vx-subs-help', (p) => p.textContent)), 'Explication du choix des sous-titres');
+  await page.$eval('#vx-res', (s) => { s.value = '480'; s.dispatchEvent(new Event('change')); });
+  const nLi = await page.$$eval('#post-exports li', (l) => l.length);
+  await page.$eval('#vx-go', (b) => b.click());
+  await page.waitForFunction((n) => { const lis = [...document.querySelectorAll('#post-exports li')]; return lis.length > n && /Terminé|Erreur/.test(lis[0].querySelector('.exp-status').textContent); }, { timeout: 400000, polling: 1000 }, nLi);
+  const vsStatus = await page.$eval('#post-exports li', (li) => li.textContent);
+  check(/Terminé et vérifié/.test(vsStatus), `Vidéo sous-titrée : ${vsStatus.slice(0, 200)}`);
+  check(fs.readdirSync(ex6).filter((f) => /\.srt$/.test(f)).length >= 2, 'Fichier .srt à côté de la vidéo');
 
   // Rapport de diagnostic.
   await page.evaluate(() => PostUI.menu('diagnostic'));

@@ -189,6 +189,7 @@ const PostUI = (() => {
     stopPlayback(true);
     analyses.clear();
     videoMedia.clear();
+    transcripts.clear();
     thumbCache.clear();
     previewId = null;
     $('post-preview').removeAttribute('src');
@@ -211,6 +212,7 @@ const PostUI = (() => {
     updateUndoUi();
     rebuildLanes();
     ensureAnalyses();
+    loadTranscripts();
     showTab('post');
     $('post-project-title').focus();
     const n = project.tracks.length;
@@ -415,7 +417,7 @@ const PostUI = (() => {
     const lane = el('div', { class: 'lane' + (isMaster ? ' master' : ''), 'data-lane': id });
     const head = el('div', { class: 'lane-head' });
     const ck = !isMaster && clipKind(t);
-    head.appendChild(el('h3', { id: titleId, text: isMaster ? 'Timeline générale (toutes les pistes incluses)' : `${t.name}${t.kind === 'video' ? ' (vidéo et son)' : ''}${ck ? ` — ${ck}` : ''}` }));
+    head.appendChild(el('h3', { id: titleId, text: isMaster ? 'Timeline générale (toutes les pistes incluses)' : `${t.name}${t.kind === 'video' ? ' (vidéo et son)' : ''}${t.ad ? ' (audiodescription)' : ''}${ck ? ` — ${ck}` : ''}` }));
     if (!isMaster && t.kind === 'video') lane.classList.add('video');
     const ctrl = el('div', { class: 'lane-controls' });
     if (!isMaster) {
@@ -1433,7 +1435,7 @@ const PostUI = (() => {
           { id: 'preview', label: "Voir cette vidéo dans l'aperçu" },
           { id: 'mix-audio', label: 'Son de la vidéo dans la timeline générale', checked: !!t.mixAudio },
           { id: 'export-track', label: `Exporter la vidéo « ${t.name} »…` },
-        ] : [{ id: 'export-track', label: `Exporter ${t.name} seule…` }]),
+        ] : [{ id: 'ad-toggle', label: "Piste d'audiodescription (exportée à part)", checked: !!t.ad }, { id: 'export-track', label: `Exporter ${t.name} seule…` }]),
         { id: 'exclude', label: `Exclure ${t.name} du montage et la masquer (I)` },
       );
     } else {
@@ -1449,7 +1451,7 @@ const PostUI = (() => {
         { id: 'export-video', label: `Exporter une vidéo… (${mod} + Alt + E)` },
       );
     }
-    items.push({ type: 'separator' }, { label: 'Vidéo', submenu: videoMenuItems() });
+    items.push({ type: 'separator' }, { label: 'Vidéo', submenu: videoMenuItems() }, { label: 'Texte et repérage', submenu: textMenuItems() });
     items.push(
       { type: 'separator' },
       { id: 'undo', label: u ? `Annuler : ${u}` : 'Annuler', enabled: !!u },
@@ -1559,6 +1561,13 @@ const PostUI = (() => {
       case 'video-preview': { const c = camList(); if (!c.length) { announce('Pas de vidéo dans le projet.'); break; } previewFive(videoSpec(multicamOn() ? V().multicam.cams[0] : (c.find((x) => x.id === previewId) || c[0]).id, { multicam: true })); break; }
       case 'thumbnail': openThumb(); break;
       case 'audiogram': openAudiogram(); break;
+      case 'transcribe': openTranscribe(); break;
+      case 'text': openText(); break;
+      case 'find': openFind(); break;
+      case 'export-srt': if (!transcripts.size) { announce('Aucune transcription.'); break; } $('txt-names').checked = !!(prefs.txt && prefs.txt.names); exportText('srt'); break;
+      case 'export-txt': if (!transcripts.size) { announce('Aucune transcription.'); break; } exportText('txt'); break;
+      case 'voiceover-ad': openVoiceOver({ ad: true }); break;
+      case 'ad-toggle': toggleAd(id); break;
       default: break;
     }
   }
@@ -1641,6 +1650,7 @@ const PostUI = (() => {
       lines.push(`Projet « ${project.name} » (${project.source}), ${projectFile}`);
       lines.push(`Durée du montage : ${T.say(duration())} ; coupes : ${project.cuts.length} ; marqueurs : ${project.markers.length}`);
       lines.push(`Historique : ${history.stack.length} état(s), position ${history.index}`);
+      lines.push(`Transcriptions : ${transcripts.size} piste(s)${transcripts.size ? ' — ' + [...transcripts].map(([id, d]) => `${(trackById(id) || {}).name || id} (${d.model}, ${d.segments.length} passages, ${d.seconds} s)`).join(', ') : ''} ; pistes d'audiodescription : ${adTracks().length}`);
       if (project.vfx) { try { lines.push(effectsSummary(null, multicamOn()) + ' Détail : ' + JSON.stringify(project.vfx).slice(0, 1500)); } catch (e) { lines.push('Effets vidéo : ' + e.message); } }
       for (const t of project.tracks) {
         const a = analyses.get(t.file);
@@ -1835,6 +1845,7 @@ const PostUI = (() => {
     $('exp-cover-name').textContent = exportCover ? `Image : ${exportCover.split(/[\\/]/).pop()}` : 'Aucune image.';
     $('exp-chapters').checked = !!ep.chapters;
     $('exp-binaural-extra').checked = !!ep.binauralExtra;
+    { const nAd = adTracks().length; $('exp-ad-extra').checked = ep.adExtra !== false && nAd > 0; $('exp-ad-extra').disabled = !nAd; $('exp-ad-extra-label').textContent = nAd ? `Audiodescription : version audiodécrite en plus (${nAd} piste${nAd > 1 ? 's' : ''} ; les autres fichiers sont sans elle)` : "Audiodescription : version audiodécrite en plus (aucune piste d'audiodescription)"; }
     $('exp-youtube').checked = !!ep.youtube;
     exportDir = ep.dirMode === 'custom' && ep.dir ? ep.dir : await studio.post.exportDefaultDir();
     $('exp-dir').value = exportDir;
@@ -1880,7 +1891,7 @@ const PostUI = (() => {
     const defaultDir = await studio.post.exportDefaultDir();
     prefs.export = {
       ...exportPrefs(), what, preset: $('exp-preset').value, ...settings, artist: meta.artist, album: meta.album, cover: exportCover,
-      chapters: $('exp-chapters').checked, youtube: $('exp-youtube').checked, binauralExtra: $('exp-binaural-extra').checked,
+      chapters: $('exp-chapters').checked, youtube: $('exp-youtube').checked, binauralExtra: $('exp-binaural-extra').checked, adExtra: $('exp-ad-extra').disabled ? exportPrefs().adExtra : $('exp-ad-extra').checked,
       dirMode: exportDir && exportDir !== defaultDir ? 'custom' : 'project', dir: exportDir,
     };
     savePrefs();
@@ -1892,8 +1903,13 @@ const PostUI = (() => {
     saveSoon();
     const base = `${meta.episode ? `${meta.episode} - ` : ''}${meta.title}${part ? ' - extrait' : ''}`;
     const outputs = [];
-    if (what !== 'tracks') outputs.push({ kind: 'mix', label: 'piste fusionnée', trackIds: ids, fileBase: `${base} - podcast` });
-    if (extraBin) outputs.push({ kind: 'mix', label: 'version casque (binaurale)', trackIds: ids, fileBase: `${base} - podcast casque (binaural)`, channels: 'binaural', placements: binPlacements });
+    // Audiodescription : versions habituelles sans elle, et une version audiodécrite en plus.
+    const adIds = ids.filter((id) => trackById(id).ad);
+    const adExtra = $('exp-ad-extra').checked && adIds.length > 0 && what !== 'tracks';
+    const mainIds = adExtra ? ids.filter((id) => !adIds.includes(id)) : ids;
+    if (what !== 'tracks') outputs.push({ kind: 'mix', label: 'piste fusionnée', trackIds: mainIds, fileBase: `${base} - podcast` });
+    if (adExtra) outputs.push({ kind: 'mix', label: 'version audiodécrite', trackIds: ids, fileBase: `${base} - podcast audiodécrit` });
+    if (extraBin) outputs.push({ kind: 'mix', label: 'version casque (binaurale)', trackIds: mainIds, fileBase: `${base} - podcast casque (binaural)`, channels: 'binaural', placements: binPlacements });
     if (what !== 'mix') for (const id of ids) { const t = trackById(id); outputs.push({ kind: 'track', label: t.name, trackIds: [id], fileBase: `${base} - ${t.name}` }); }
     const chapters = $('exp-chapters').checked || $('exp-youtube').checked ? exportChapters(t0, t1) : [];
     const req = {
@@ -2034,6 +2050,7 @@ const PostUI = (() => {
     $('vx-reframe-wrap').hidden = asp === '16:9';
     $('vx-reframe-x-wrap').hidden = asp === '16:9' || $('vx-reframe').value !== 'manual';
     if (t) $('vx-effects-summary').textContent = effectsSummary(t.id, mcSel);
+    $('vx-subs-help').textContent = !transcripts.size ? 'Pour des sous-titres, transcrivez d\'abord (menu Texte › Transcrire).' : { none: '', file: 'YouTube : envoyez le fichier .srt dans « Sous-titres » ; chaque spectateur les affiche ou non.', embed: 'Le lecteur vidéo (VLC, QuickTime…) propose de les afficher ou non ; fichier .srt aussi pour YouTube.', burn: 'Toujours visibles, pratique pour les réseaux sociaux (vidéo regardée sans le son).', 'burn-file': 'Incrustés, et fichier .srt en plus.' }[$('vx-subs').value];
     const mixIds = [...document.querySelectorAll('#vx-tracks input:checked')].map((c) => c.value);
     const needMix = (sound === 'mix' || sound === 'both') && !mixIds.length;
     $('vx-go').disabled = !t || needMix;
@@ -2073,6 +2090,12 @@ const PostUI = (() => {
       $(`vx-${k}`).value = vp[key];
     }
     $('vx-hw').checked = !!vp.hw;
+    const nAd = adTracks().length;
+    $('vx-ad-extra').checked = vp.adExtra !== false && nAd > 0; $('vx-ad-extra').disabled = !nAd;
+    $('vx-ad-extra-label').textContent = nAd ? 'Version audiodécrite en plus (vidéo sans audiodescription + vidéo audiodécrite)' : "Version audiodécrite en plus (aucune piste d'audiodescription)";
+    $('vx-subs').disabled = !transcripts.size;
+    $('vx-subs').value = transcripts.size ? (vp.subs || 'file') : 'none';
+    $('vx-sub-names').checked = !!vp.subNames;
     $('vx-aspect').value = opts.aspect || vp.aspect || '16:9'; $('vx-reframe').value = vp.reframe || 'face'; $('vx-reframe-x').value = String(vp.reframeX ?? 50);
     $('vx-chapters').checked = !!vp.chapters;
     $('vx-youtube').checked = !!vp.youtube;
@@ -2124,6 +2147,7 @@ const PostUI = (() => {
       ...videoPrefs(), sound, ...settings, format: $('vx-format').value, res: $('vx-res').value, quality: $('vx-quality').value,
       hw: $('vx-hw').checked, chapters: $('vx-chapters').checked, youtube: $('vx-youtube').checked, lastSourceName: mcSel ? '__mc' : t.name,
       aspect: $('vx-aspect').value, reframe: $('vx-reframe').value, reframeX: +$('vx-reframe-x').value || 50,
+      subs: transcripts.size ? $('vx-subs').value : (videoPrefs().subs || 'file'), subNames: $('vx-sub-names').checked, adExtra: $('vx-ad-extra').disabled ? videoPrefs().adExtra : $('vx-ad-extra').checked,
       dirMode: vxDir && vxDir !== defaultDir ? 'custom' : 'project', dir: vxDir,
     };
     savePrefs();
@@ -2139,6 +2163,26 @@ const PostUI = (() => {
     const base = `${(project.exportMeta && project.exportMeta.episode) ? project.exportMeta.episode + ' - ' : ''}${title}${part ? ' - extrait' : ''}`;
     const spec = vxSpecFromDialog();
     if (!(await ensureMasks(masksNeeded(spec)))) return;
+    // Sous-titres d'après la transcription (fichier .srt, piste activable, incrustés).
+    const subsMode = transcripts.size ? $('vx-subs').value : 'none';
+    if (subsMode !== 'none') {
+      const cues = subtitleCues({ names: $('vx-sub-names').checked }).filter((c) => c.e > t0 && c.s < t1).map((c) => ({ ...c, s: Math.max(c.s, t0), e: Math.min(c.e, t1) }));
+      spec.subtitles = { srt: ST.srt(cues, t0), sidecar: subsMode !== 'burn', embed: subsMode === 'embed' };
+      if (subsMode.startsWith('burn')) {
+        announce('Préparation des sous-titres incrustés…');
+        const b = await burnList(cues, t0, t1, asp);
+        if (!b.ok) { announce('Sous-titres incrustés impossibles.', null, true); return; }
+        spec.subtitles.burn = { list: b.list, dir: b.dir };
+      }
+    }
+    // Audiodescription : vidéo sans elle, et une vidéo audiodécrite en plus.
+    const adIds = adTracks().map((x) => x.id);
+    const adExtra = $('vx-ad-extra').checked && adIds.length > 0;
+    const mainMix = adExtra ? mixIds.filter((id) => !adIds.includes(id)) : mixIds;
+    const jobs = [{ suffix: '', mix: mainMix, sound }];
+    if (adExtra) jobs.push({ suffix: ' - audiodécrit', mix: [...new Set([...mainMix, ...adIds])], sound: sound === 'original' ? 'both' : sound === 'none' ? 'mix' : sound });
+    for (const [ji, jb] of jobs.entries()) {
+    const sub = spec.subtitles ? { ...spec.subtitles, burn: spec.subtitles.burn ? { ...spec.subtitles.burn, temporary: ji === jobs.length - 1 } : undefined } : undefined;
     const req = {
       label: `${base} — vidéo « ${srcName} »${fmtName} (${$('vx-format').selectedOptions[0].textContent.split(' (')[0]})`,
       baseName: base,
@@ -2149,14 +2193,16 @@ const PostUI = (() => {
       chapters: $('vx-chapters').checked && container !== 'webm' ? chapters : [],
       youtubeChapters: chapters,
       youtubeList: $('vx-youtube').checked && chapters.length > 0,
-      outputs: [{ kind: 'video', label: srcName, trackIds: [], fileBase: `${base} - ${srcName}${fmtName}` }],
-      video: { ...spec, mixIds, sound, container, codec, resolution: $('vx-res').value, quality: $('vx-quality').value, hw: $('vx-hw').checked },
+      outputs: [{ kind: 'video', label: srcName + jb.suffix, trackIds: [], fileBase: `${base} - ${srcName}${fmtName}${jb.suffix}` }],
+      video: { ...spec, subtitles: sub, mixIds: jb.mix, sound: jb.sound, container, codec, resolution: $('vx-res').value, quality: $('vx-quality').value, hw: $('vx-hw').checked },
     };
+    if (jb.suffix) { req.label += jb.suffix; req.tracks = [...new Set([...ids, ...jb.mix])].map((id) => trackReq(trackById(id))); }
     const res = await studio.post.exportStart(req);
     if (!res.ok) { announce('Export impossible : ' + res.message, null, true); return; }
     exportJobs.set(res.id, { label: req.label, dir: res.dir, last: -1 });
     renderExport({ id: res.id, label: req.label, state: 'queued', ratio: 0, dir: res.dir, results: [] });
-    announce(`Export vidéo lancé : ${req.label}. Vous pouvez continuer à travailler ; la fin sera annoncée.`, 'Export vidéo lancé.');
+    }
+    announce(`Export vidéo lancé : ${base}${jobs.length > 1 ? ', avec la version audiodécrite en plus' : ''}${subsMode !== 'none' ? ', avec sous-titres' : ''}. Vous pouvez continuer à travailler ; la fin sera annoncée.`, 'Export vidéo lancé.');
   }
 
   function initVideoExport() {
@@ -2392,9 +2438,10 @@ const PostUI = (() => {
   let vo = null;
   const DEFAULT_VOICE = { mode: 'overlay', listen: false, filter: true };
 
-  async function openVoiceOver() {
+  async function openVoiceOver(opts = {}) {
     if (!project) { announce("Ouvrez d'abord un projet."); return; }
     const vp = { ...DEFAULT_VOICE, ...(prefs.voice || {}) };
+    $('vo-ad').checked = opts.ad !== undefined ? !!opts.ad : !!vp.ad;
     for (const rb of document.querySelectorAll('input[name="vo-mode"]')) rb.checked = rb.value === vp.mode;
     $('vo-listen').checked = !!vp.listen;
     $('vo-filter').checked = !!vp.filter;
@@ -2416,7 +2463,7 @@ const PostUI = (() => {
 
   async function startVoice() {
     const mode = document.querySelector('input[name="vo-mode"]:checked').value;
-    prefs.voice = { mode, listen: $('vo-listen').checked, filter: $('vo-filter').checked, mic: $('vo-mic').value };
+    prefs.voice = { mode, listen: $('vo-listen').checked, filter: $('vo-filter').checked, mic: $('vo-mic').value, ad: $('vo-ad').checked };
     savePrefs();
     const n = tracks().filter((t) => /^Voix off/.test(t.name)).length + 1;
     const stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, '-');
@@ -2471,7 +2518,8 @@ const PostUI = (() => {
     const D = v.frames / RATE;
     if (!place || D < 0.2) { announce(place ? 'Voix off trop courte : rien n\'a été placé.' : 'Enregistrement abandonné.'); return; }
     if ($('vo-dialog').open) $('vo-dialog').close();
-    const track = { id: newTrackId(), kind: 'audio', name: `Voix off ${v.n}`, file: v.rel, view: prefs.view || 'wave', gainDb: 0, silences: [], included: true };
+    const isAd = $('vo-ad').checked;
+    const track = { id: newTrackId(), kind: 'audio', name: isAd ? `Audiodescription ${v.n}` : `Voix off ${v.n}`, ad: isAd || undefined, file: v.rel, view: prefs.view || 'wave', gainDb: 0, silences: [], included: true };
     if (prefs.voice && prefs.voice.filter) {
       announce(`Voix off de ${T.say(D)} enregistrée. Création de la version filtrée…`);
       const res = await studio.post.denoiseVoice(v.rel);
@@ -3517,6 +3565,417 @@ const PostUI = (() => {
     studio.post.onProgress((trackId, ratio, kind) => { if (kind === 'masque') onMaskProgress(trackId, ratio); });
   }
 
+  // ======================= Étape 6 : transcription, sous-titres, repérage, audiodescription =======================
+  const ST = Subtitles;
+  const transcripts = new Map(); // trackId → { segments, model, … } (enregistré dans le dossier du projet)
+  const HALLU = /(sous-titr|amara\.org|merci d'avoir regard|abonnez-vous|n'oubliez pas de vous abonner|♪|^\s*\[.*\]\s*$|^\s*\(.*\)\s*$)/i;
+  const FILLER = /^(euh+|heu+|hum+|hmm+|mmh+|hein|bah|ben|beh|euhm+|ehm+)$/i;
+  const isFillerWord = (w) => FILLER.test(String(w).toLowerCase().replace(/[.,!?;:…«»"]/g, ''));
+  const norm = (x) => String(x).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  const trObj = () => Object.fromEntries([...transcripts].filter(([id]) => trackById(id)).map(([id, d]) => [id, d]));
+  const adTracks = () => (project ? project.tracks.filter((t) => t.ad && t.included !== false) : []);
+
+  async function loadTranscripts() {
+    transcripts.clear();
+    if (!project) return;
+    const res = await studio.post.transcriptLoad(project.tracks.map((t) => t.id));
+    for (const [id, d] of Object.entries(res || {})) transcripts.set(id, d);
+  }
+
+  // Passages (segments) placés sur le montage, dans l'ordre.
+  function trSegments() {
+    const out = [];
+    const cuts = T.normalize(project.cuts || []);
+    for (const [id, d] of transcripts) {
+      const t = trackById(id);
+      if (!t) continue;
+      d.segments.forEach((seg, si) => {
+        const S0 = ST.sourceTime(t, seg.s, project.gaps), S1 = ST.sourceTime(t, seg.e, project.gaps);
+        const a = T.toTimeline(S0, cuts), b = T.toTimeline(S1, cuts);
+        if (a.inCut && b.inCut && T.toTimeline((S0 + S1) / 2, cuts).inCut && Math.abs(b.t - a.t) < 0.05) return;
+        out.push({ id, si, seg, who: t.name, t: a.t, e: Math.max(a.t + 0.1, b.t) });
+      });
+    }
+    return out.sort((x, y) => x.t - y.t);
+  }
+  function subtitleCues(opts = {}) {
+    const ids = project.tracks.filter((t) => t.included !== false && (opts.withAd || !t.ad)).map((t) => t.id);
+    return ST.cues(ST.words(project, trObj(), { trackIds: ids, dropFillers: true }), { names: !!opts.names });
+  }
+
+  // ---------- Transcrire ----------
+  let trStatus = null;
+  let dlLastSay = -1;
+  async function refreshModels() {
+    trStatus = await studio.post.whisperStatus();
+    const sel = $('tr-model');
+    const cur = sel.value || (prefs.tr && prefs.tr.model) || 'recommande';
+    sel.textContent = '';
+    for (const [k, m] of Object.entries(trStatus.models)) sel.appendChild(el('option', { value: k, text: `${m.label}${m.present ? ' — téléchargé' : ''}` }));
+    sel.value = cur;
+    updateTrUi();
+  }
+  function updateTrUi() {
+    if (!trStatus) return;
+    const m = trStatus.models[$('tr-model').value];
+    $('tr-engine').textContent = trStatus.engine ? (navigator.platform.startsWith('Mac') ? 'Sur Mac à puce Apple, le calcul utilise la carte graphique : environ 5 à 10 fois plus rapide que la durée du son.' : 'Sur Windows, le calcul utilise le processeur : comptez à peu près la durée du son avec le modèle recommandé, moins avec le rapide.') : "Le moteur de transcription n'est pas présent dans cette version de l'app (il est inclus dans les versions installées depuis la 0.1.26).";
+    $('tr-model-status').textContent = m.present ? 'Modèle présent sur cet ordinateur.' : "Modèle pas encore téléchargé (une seule fois ; il reste ensuite sur l'ordinateur).";
+    $('tr-download').hidden = m.present; $('tr-delete').hidden = !m.present;
+    const ids = [...document.querySelectorAll('#tr-tracks input:checked')].map((c) => c.value);
+    $('tr-go').disabled = !trStatus.engine || !m.present || !ids.length;
+    $('tr-summary').textContent = !ids.length ? 'Cochez au moins une piste.' : `${ids.length} piste${ids.length > 1 ? 's' : ''} à transcrire. Vous pouvez fermer cette fenêtre et continuer à travailler : l'avancement est annoncé.`;
+  }
+  async function openTranscribe() {
+    if (!project) { announce("Ouvrez d'abord un projet."); return; }
+    const p = prefs.tr || {};
+    $('tr-lang').value = p.lang || 'fr';
+    $('tr-fillers').checked = p.fillers !== false;
+    $('tr-replace').checked = false;
+    const box = $('tr-tracks');
+    box.textContent = '';
+    for (const t of project.tracks.filter((x) => x.kind !== 'video' && x.included !== false)) {
+      const cb = el('input', { type: 'checkbox', id: `tr-t-${t.id}`, value: t.id });
+      const done = transcripts.has(t.id);
+      cb.checked = !done && !T.isAnchored(t);
+      cb.addEventListener('change', updateTrUi);
+      box.appendChild(el('div', { class: 'field check' }, cb, el('label', { for: cb.id, text: `${t.name}${t.ad ? ' (audiodescription)' : ''}${done ? ' — déjà transcrite' : ''}` })));
+    }
+    await refreshModels();
+    $('tr-dialog').showModal();
+    $('tr-model').focus();
+    announce('Transcrire. Réglages de la dernière fois repris.', 'Transcrire.');
+  }
+  async function downloadModel() {
+    const key = $('tr-model').value;
+    const m = trStatus.models[key];
+    $('tr-download').disabled = true; $('tr-dl-cancel').hidden = false; $('tr-dl-prog').hidden = false; $('tr-dl-prog').value = 0;
+    dlLastSay = -1;
+    announce(`Téléchargement du modèle ${m.label}. L'avancement est annoncé.`);
+    const r = await studio.post.whisperDownload(key);
+    $('tr-download').disabled = false; $('tr-dl-cancel').hidden = true; $('tr-dl-prog').hidden = true;
+    if (r.ok) { beep('done'); announce('Modèle téléchargé. Vous pouvez transcrire.'); } else announce(r.message, null, !r.canceled);
+    await refreshModels();
+  }
+  async function runTranscribe() {
+    const ids = [...document.querySelectorAll('#tr-tracks input:checked')].map((c) => c.value);
+    const model = $('tr-model').value, lang = $('tr-lang').value === 'auto' ? 'auto' : $('tr-lang').value, fillers = $('tr-fillers').checked;
+    const replace = $('tr-replace').checked;
+    prefs.tr = { model, lang: $('tr-lang').value, fillers }; savePrefs();
+    const todo = ids.filter((id) => replace || !transcripts.has(id));
+    if (!todo.length) { announce('Ces pistes sont déjà transcrites (cochez « Refaire » pour recommencer).'); return; }
+    announce(`Transcription de ${todo.length} piste${todo.length > 1 ? 's' : ''} lancée. L'avancement est annoncé.`, 'Transcription lancée.');
+    let n = 0;
+    for (const id of todo) {
+      const t = trackById(id);
+      if (!t) continue;
+      const r = await studio.post.transcribe({ trackId: id, rel: t.file, model, lang, prompt: fillers ? 'Euh, alors, hum, bon, euh… Voilà, donc, euh, on commence.' : '' });
+      if (!r.ok) { if (r.canceled) { announce('Transcription arrêtée.'); return; } announce(`Transcription impossible pour « ${t.name} » : ${r.message}`, null, true); continue; }
+      const d = r.data;
+      // Phrases inventées dans les silences : exclues des sous-titres (gardées, réactivables).
+      let hid = 0;
+      for (const seg of d.segments) {
+        const pAvg = seg.words.length ? seg.words.reduce((s, w) => s + (w.p ?? 1), 0) / seg.words.length : 1;
+        if (HALLU.test(seg.text) && pAvg < 0.6) { seg.hidden = true; seg.auto = true; hid++; }
+      }
+      if (hid) await studio.post.transcriptSave(id, d);
+      transcripts.set(id, d);
+      n++;
+      beep('done');
+      const words = d.segments.reduce((s, x) => s + x.words.length, 0);
+      announce(`« ${t.name} » transcrite : ${words} mots en ${T.say(d.seconds)}${hid ? ` ; ${hid} phrase${hid > 1 ? 's' : ''} probablement inventée${hid > 1 ? 's' : ''} dans un silence, exclue${hid > 1 ? 's' : ''} des sous-titres` : ''}.`, 'Piste transcrite.');
+    }
+    if (n) announce(`Transcription terminée. Menu Texte › « Texte de l'épisode et sous-titres » pour relire, corriger et exporter.`);
+  }
+  const trSaid = new Map();
+  function onTrProgress(trackId, ratio, kind, extra) {
+    if (kind === 'modele') {
+      $('tr-dl-prog').value = Math.round(ratio * 100);
+      const step = Math.floor(ratio * 4);
+      if (step !== dlLastSay && step > 0 && ratio < 1) { dlLastSay = step; announce(`Téléchargement : ${step * 25} % (${Math.round(extra.got / 1e6)} sur ${Math.round(extra.total / 1e6)} Mo).`); }
+      return;
+    }
+    const t = trackById(trackId);
+    setStatus(`Transcription${t ? ' de ' + t.name : ''} : ${Math.round(ratio * 100)} %`);
+    const step = Math.floor(ratio * 4);
+    if (step > 0 && ratio < 1 && trSaid.get(trackId) !== step) { trSaid.set(trackId, step); announce(`Transcription${t ? ' de ' + t.name : ''} : ${step * 25} %.`); }
+  }
+
+  // ---------- Texte de l'épisode et sous-titres ----------
+  let txtItems = [];
+  function renderTxt(keep) {
+    const q = norm($('txt-search').value.trim());
+    const all = trSegments();
+    txtItems = q ? all.filter((x) => norm(x.seg.text).includes(q)) : all;
+    const list = $('txt-list');
+    const prev = keep || list.value;
+    list.textContent = '';
+    if (!txtItems.length) list.appendChild(el('option', { value: '', text: q ? 'Aucun passage ne contient ce mot.' : 'Aucune transcription.' }));
+    for (const x of txtItems) list.appendChild(el('option', { value: `${x.id}|${x.si}`, text: `${T.clock(x.t)} — ${x.who} : ${x.seg.text}${x.seg.hidden ? ' (exclu des sous-titres)' : ''}${x.seg.edited ? ' (corrigé)' : ''}` }));
+    if (prev && txtItems.some((x) => `${x.id}|${x.si}` === prev)) list.value = prev; else if (txtItems.length) list.selectedIndex = 0;
+    syncTxtEdit();
+    return txtItems.length;
+  }
+  const txtCur = () => txtItems.find((x) => `${x.id}|${x.si}` === $('txt-list').value);
+  function syncTxtEdit() {
+    const x = txtCur();
+    $('txt-edit').value = x ? x.seg.text : '';
+    for (const b of ['txt-apply', 'txt-goto', 'txt-play', 'txt-hide']) $(b).disabled = !x;
+    $('txt-hide').textContent = x && x.seg.hidden ? 'Réintégrer dans les sous-titres' : 'Exclure des sous-titres';
+  }
+  function openText() {
+    if (!project) { announce("Ouvrez d'abord un projet."); return; }
+    if (!transcripts.size) { announce("Aucune piste n'est transcrite. Menu Texte › Transcrire.", null, true); openTranscribe(); return; }
+    $('txt-search').value = '';
+    $('txt-names').checked = !!(prefs.txt && prefs.txt.names);
+    const n = renderTxt();
+    const words = [...transcripts.values()].reduce((s, d) => s + d.segments.reduce((a, x) => a + (x.words || []).length, 0), 0);
+    $('txt-help').textContent = `${n} passages, environ ${words} mots, ${transcripts.size} piste${transcripts.size > 1 ? 's' : ''}. Les coupes et passages insérés sont pris en compte. Les corrections sont enregistrées dans le projet.`;
+    // Se placer sur le passage le plus proche de la tête de lecture.
+    const near = txtItems.findIndex((x) => x.e >= playhead);
+    if (near >= 0) { $('txt-list').selectedIndex = near; syncTxtEdit(); }
+    $('txt-dialog').showModal();
+    $('txt-list').focus();
+    announce(`Texte de l'épisode : ${n} passages.`);
+  }
+  async function saveSeg(x, change, say) {
+    const d = transcripts.get(x.id);
+    Object.assign(d.segments[x.si], change);
+    await studio.post.transcriptSave(x.id, d);
+    renderTxt(`${x.id}|${x.si}`);
+    announce(say);
+  }
+  async function exportText(kind) {
+    const names = $('txt-names').checked;
+    prefs.txt = { names }; savePrefs();
+    const title = (project.exportMeta && project.exportMeta.title) || defaultTitle();
+    let text, ext = kind;
+    if (kind === 'txt') text = ST.text(ST.words(project, trObj(), { trackIds: project.tracks.filter((t) => t.included !== false && !t.ad).map((t) => t.id), dropFillers: true }), { title });
+    else { const cues = subtitleCues({ names }); text = kind === 'srt' ? ST.srt(cues) : ST.vtt(cues); }
+    const dir = exportPrefs().dirMode === 'custom' ? exportPrefs().dir : null;
+    const r = await studio.post.writeText(dir, kind === 'txt' ? `${title} - texte` : `${title} - sous-titres`, ext, text);
+    if (r.ok) { beep('done'); announce(`Enregistré : ${r.file}`); } else announce('Export impossible : ' + r.message, null, true);
+  }
+
+  // Sous-titres incrustés : une image transparente par sous-titre, puis une liste pour FFmpeg.
+  async function burnList(cues, t0, t1, aspect) {
+    const W = aspect === '16:9' ? 1920 : 1080;
+    const H = aspect === '16:9' ? 260 : 620;
+    const fs = aspect === '16:9' ? 54 : 58;
+    const draw = (lines) => {
+      const cv = document.createElement('canvas');
+      cv.width = W; cv.height = H;
+      const ctx = cv.getContext('2d');
+      if (lines && lines.length) {
+        ctx.font = `600 ${fs}px ${FONT}`;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        const lh = fs * 1.25;
+        const wMax = Math.max(...lines.map((l) => ctx.measureText(l).width));
+        const boxH = lines.length * lh + fs * 0.5;
+        const y0 = (aspect === '16:9' ? H - fs * 0.8 : H * 0.55) - boxH;
+        ctx.fillStyle = 'rgba(0,0,0,0.72)';
+        roundRect(ctx, (W - wMax) / 2 - fs * 0.5, y0, wMax + fs, boxH, fs * 0.2); ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        lines.forEach((l, i) => ctx.fillText(l, W / 2, y0 + fs * 0.25 + lh * (i + 0.5)));
+      }
+      return new Promise((ok) => cv.toBlob(async (b) => ok(new Uint8Array(await b.arrayBuffer())), 'image/png'));
+    };
+    const imgs = [await draw(null)];
+    const plan = [];
+    let cur = t0;
+    for (const c of cues) {
+      const s = Math.max(t0, c.s), e = Math.min(t1, c.e);
+      if (e <= s + 0.05) continue;
+      if (s > cur + 0.01) plan.push({ i: 0, d: s - cur });
+      imgs.push(await draw(c.lines));
+      plan.push({ i: imgs.length - 1, d: e - s });
+      cur = e;
+    }
+    if (t1 > cur) plan.push({ i: 0, d: t1 - cur });
+    return studio.post.subtitleImages(imgs, plan);
+  }
+
+  // ---------- Repérer ----------
+  let findItems = [];
+  const KIND_TEXT = { silence: 'Long silence', bruit: 'Bruit fort', hesitation: 'Hésitation' };
+  const findLabel = (x) => `${KIND_TEXT[x.kind]} de ${T.clock(x.a)} à ${T.clock(x.b)} (${T.say(x.b - x.a, 1)})${x.who ? `, ${x.who}` : ''}${x.text ? ` : « ${x.text} »` : ''}`;
+  // Niveau (dB) de chaque piste incluse sur le montage, 20 fois par seconde.
+  function montageLevels(rate) {
+    const tracks = visibleTracks().filter((t) => t.kind !== 'video' || t.mixAudio);
+    const n = Math.ceil(duration() * rate);
+    const per = [];
+    for (const t of tracks) {
+      const a = analyses.get(t.file);
+      if (!a || !a.meta || !a.peaks) continue;
+      const env = envelope(a, rate);
+      const lv = new Float32Array(n).fill(-120);
+      for (let i = 0; i < n; i++) {
+        const S = T.toSource(i / rate, project.cuts);
+        const ft = T.fileTime(t, S, gaps(), a.meta.duration);
+        if (ft === null) continue;
+        if ((t.silences || []).some((z) => S >= z.s && S < z.e)) continue;
+        lv[i] = 20 * Math.log10((env[Math.min(env.length - 1, Math.floor(ft * rate))] || 0) + 1e-6) + (t.gainDb || 0);
+      }
+      per.push({ t, lv });
+    }
+    return { per, n };
+  }
+  function runFind() {
+    if (!project) return;
+    const RATE = 20;
+    const { per, n } = montageLevels(RATE);
+    if (!per.length) { announce("Les pistes sont encore en cours d'analyse ; réessayez dans un instant.", null, true); return; }
+    const items = [];
+    if ($('find-silence').checked) {
+      const minD = +$('find-silence-min').value;
+      const mix = new Float32Array(n);
+      for (let i = 0; i < n; i++) mix[i] = Math.max(...per.map((p) => p.lv[i]));
+      const sorted = Float32Array.from(mix).sort();
+      const floor = sorted[Math.floor(sorted.length * 0.1)];
+      const thr = Math.min(-30, Math.max(floor + 8, -55));
+      let st = -1;
+      for (let i = 0; i <= n; i++) {
+        const quiet = i < n && mix[i] < thr;
+        if (quiet && st < 0) st = i;
+        if (!quiet && st >= 0) { if ((i - st) / RATE >= minD) items.push({ kind: 'silence', a: st / RATE, b: i / RATE }); st = -1; }
+      }
+    }
+    if ($('find-noise').checked) {
+      for (const { t, lv } of per) {
+        const sorted = Float32Array.from(lv).filter((x) => x > -100).sort();
+        if (!sorted.length) continue;
+        const speech = sorted[Math.floor(sorted.length * 0.9)];
+        const thr = Math.min(-2, speech + 9);
+        let st = -1;
+        for (let i = 0; i <= n; i++) {
+          const loud = i < n && lv[i] > thr;
+          if (loud && st < 0) st = i;
+          if (!loud && st >= 0) { if ((i - st) / RATE <= 0.8) items.push({ kind: 'bruit', a: Math.max(0, (st - 1) / RATE), b: Math.min(duration(), (i + 1) / RATE), track: t.id, who: t.name }); st = -1; }
+        }
+      }
+    }
+    if ($('find-filler').checked) {
+      for (const w of ST.words(project, trObj())) {
+        if (!isFillerWord(w.w)) continue;
+        const t = trackById(w.trackId);
+        if (!t || t.included === false) continue;
+        items.push({ kind: 'hesitation', a: Math.max(0, w.t - 0.04), b: Math.min(duration(), w.e + 0.06), track: w.trackId, who: t.name, text: w.w.replace(/[.,!?;:…]/g, '') });
+      }
+    }
+    findItems = items.sort((x, y) => x.a - y.a);
+    prefs.find = { silence: $('find-silence').checked, min: $('find-silence-min').value, noise: $('find-noise').checked, filler: $('find-filler').checked, keep: $('find-keep').value };
+    savePrefs();
+    renderFind();
+    const c = (k) => findItems.filter((x) => x.kind === k).length;
+    announce(`${findItems.length} passage${findItems.length > 1 ? 's' : ''} trouvé${findItems.length > 1 ? 's' : ''} : ${c('silence')} long${c('silence') > 1 ? 's' : ''} silence${c('silence') > 1 ? 's' : ''}, ${c('bruit')} bruit${c('bruit') > 1 ? 's' : ''} fort${c('bruit') > 1 ? 's' : ''}, ${c('hesitation')} hésitation${c('hesitation') > 1 ? 's' : ''}.`);
+    if (findItems.length) $('find-list').focus();
+  }
+  function renderFind(idx) {
+    const list = $('find-list');
+    list.textContent = '';
+    if (!findItems.length) list.appendChild(el('option', { value: '', text: 'Rien de trouvé (ou repérage pas encore lancé).' }));
+    findItems.forEach((x, i) => list.appendChild(el('option', { value: String(i), text: findLabel(x) })));
+    if (findItems.length) list.selectedIndex = Math.min(idx || 0, findItems.length - 1);
+    const has = findItems.length > 0;
+    for (const b of ['find-goto', 'find-play', 'find-mute', 'find-cut', 'find-skip', 'find-markers']) $(b).disabled = !has;
+    $('find-shorten-all').disabled = !findItems.some((x) => x.kind === 'silence');
+    $('find-cut-fillers').disabled = !findItems.some((x) => x.kind === 'hesitation');
+    $('find-mute-noises').disabled = !findItems.some((x) => x.kind === 'bruit');
+  }
+  function openFind() {
+    if (!project) { announce("Ouvrez d'abord un projet."); return; }
+    const p = prefs.find || {};
+    $('find-silence').checked = p.silence !== false; $('find-silence-min').value = p.min || '2';
+    $('find-noise').checked = p.noise !== false; $('find-filler').checked = p.filler !== false && transcripts.size > 0;
+    $('find-filler').disabled = !transcripts.size;
+    $('find-keep').value = p.keep || '0.8';
+    $('find-filler-help').textContent = transcripts.size ? "Les hésitations viennent de la transcription (cochez « Écrire aussi les hésitations » en transcrivant)." : "Pour les hésitations, transcrivez d'abord (menu Texte › Transcrire).";
+    findItems = [];
+    renderFind();
+    $('find-dialog').showModal();
+    $('find-run').focus();
+    announce('Repérer : longs silences, bruits forts, hésitations.');
+  }
+  const findCur = () => findItems[+$('find-list').value];
+  // Actions sur plusieurs passages en une seule étape d'annulation (de la fin vers le début).
+  function applyFind(list, action, label) {
+    if (!list.length) return;
+    const desc = list.slice().sort((x, y) => y.a - x.a);
+    commit(label, (p) => {
+      for (const x of desc) {
+        if (action === 'cut') p.cuts = T.addCut(p.cuts, x.a, x.b);
+        else if (action === 'shorten') { const keep = +$('find-keep').value; if (x.b - x.a > keep + 0.1) p.cuts = T.addCut(p.cuts, x.a + keep / 2, x.b - keep / 2); }
+        else if (action === 'mute') for (const t of p.tracks) { if (x.track ? t.id === x.track : t.included !== false) t.silences = T.addRanges(t.silences, x.a, x.b, p.cuts, { kind: 'pure' }); }
+        else if (action === 'marker') p.markers.push({ id: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), src: T.toSource((x.a + x.b) / 2, p.cuts), kind: 'edit' });
+      }
+    });
+    if (action === 'cut' || action === 'shorten' || action === 'mute') {
+      findItems = findItems.filter((x) => !list.includes(x));
+      // Les positions changent après une coupe : on relance le repérage.
+      if (action !== 'mute') runFind(); else renderFind();
+    }
+  }
+
+  // ---------- Audiodescription ----------
+  function toggleAd(id) {
+    const t = trackById(id);
+    if (!t) return;
+    commit(t.ad ? `« ${t.name} » n'est plus une audiodescription` : `« ${t.name} » marquée comme audiodescription`, (p) => { const x = p.tracks.find((y) => y.id === id); x.ad = !x.ad; });
+  }
+
+  function textMenuItems() {
+    const has = transcripts.size > 0;
+    return [
+      { id: 'transcribe', label: 'Transcrire (Whisper, sur l\'ordinateur)…' },
+      { id: 'text', label: "Texte de l'épisode et sous-titres…", enabled: has },
+      { id: 'find', label: 'Repérer les longs silences, bruits forts et hésitations…' },
+      { id: 'export-srt', label: 'Exporter les sous-titres (.srt)', enabled: has },
+      { id: 'export-txt', label: "Exporter le texte de l'épisode (.txt)", enabled: has },
+      { type: 'separator' },
+      { id: 'voiceover-ad', label: 'Enregistrer une audiodescription…' },
+    ];
+  }
+
+  function initStep6() {
+    $('tr-model').addEventListener('change', updateTrUi);
+    $('tr-download').addEventListener('click', downloadModel);
+    $('tr-dl-cancel').addEventListener('click', () => studio.post.whisperCancel());
+    $('tr-delete').addEventListener('click', async () => {
+      const key = $('tr-model').value;
+      const r = await studio.post.whisperDelete(key);
+      announce(r.ok ? 'Modèle supprimé de cet ordinateur.' : 'Suppression impossible : ' + r.message);
+      refreshModels();
+    });
+    $('tr-stop').addEventListener('click', async () => { await studio.post.whisperCancel(); announce('Arrêt demandé.'); });
+    $('tr-dialog').addEventListener('close', () => { if ($('tr-dialog').returnValue === 'ok') runTranscribe(); focusBody(focusLane); });
+    $('txt-search').addEventListener('input', () => { const n = renderTxt(); clearTimeout(openText.t); openText.t = setTimeout(() => announce(`${n} passage${n > 1 ? 's' : ''}.`), 600); });
+    $('txt-list').addEventListener('change', syncTxtEdit);
+    $('txt-list').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('txt-goto').click(); } });
+    $('txt-apply').addEventListener('click', () => { const x = txtCur(); const v = $('txt-edit').value.replace(/\s+/g, ' ').trim(); if (x && v && v !== x.seg.text) saveSeg(x, { text: v, edited: true }, 'Correction enregistrée.'); });
+    $('txt-hide').addEventListener('click', () => { const x = txtCur(); if (x) saveSeg(x, { hidden: !x.seg.hidden, auto: false }, x.seg.hidden ? 'Passage réintégré dans les sous-titres.' : 'Passage exclu des sous-titres.'); });
+    $('txt-goto').addEventListener('click', () => { const x = txtCur(); if (!x) return; $('txt-dialog').close(); setPlayhead(x.t); announce(`${sayT(x.t)}, ${x.who}.`); });
+    $('txt-play').addEventListener('click', () => { const x = txtCur(); if (!x) return; setSelection('master', x.t, x.e); setPlayhead(x.t, false); startPlayback(); });
+    $('txt-srt').addEventListener('click', () => exportText('srt'));
+    $('txt-vtt').addEventListener('click', () => exportText('vtt'));
+    $('txt-text').addEventListener('click', () => exportText('txt'));
+    $('txt-dialog').addEventListener('close', () => { stopPlayback(); focusBody(focusLane); });
+    $('find-run').addEventListener('click', runFind);
+    $('find-list').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); $('find-goto').click(); } else if (e.key === ' ') { e.preventDefault(); $('find-play').click(); } else if (e.key === 'Delete') { e.preventDefault(); $('find-skip').click(); }
+    });
+    $('find-goto').addEventListener('click', () => { const x = findCur(); if (!x) return; $('find-dialog').close(); setSelection(x.track && trackById(x.track) ? x.track : 'master', x.a, x.b); setPlayhead(x.a, false); focusBody(x.track || 'master'); announce(`${findLabel(x)}, sélectionné.`); });
+    $('find-play').addEventListener('click', () => { const x = findCur(); if (!x) return; setSelection('master', Math.max(0, x.a - 0.7), Math.min(duration(), x.b + 0.7)); setPlayhead(Math.max(0, x.a - 0.7), false); startPlayback(); });
+    $('find-mute').addEventListener('click', () => { const x = findCur(); if (x) applyFind([x], 'mute', `Silence à la place : ${findLabel(x)}`); });
+    $('find-cut').addEventListener('click', () => { const x = findCur(); if (x) applyFind([x], x.kind === 'silence' ? 'shorten' : 'cut', `${x.kind === 'silence' ? 'Silence raccourci' : 'Coupé'} : ${findLabel(x)}`); });
+    $('find-skip').addEventListener('click', () => { const i = +$('find-list').value; findItems.splice(i, 1); renderFind(i); announce('Retiré de la liste.'); });
+    $('find-shorten-all').addEventListener('click', () => { const l = findItems.filter((x) => x.kind === 'silence'); applyFind(l, 'shorten', `${l.length} longs silences raccourcis à ${$('find-keep').selectedOptions[0].text}`); });
+    $('find-cut-fillers').addEventListener('click', () => { const l = findItems.filter((x) => x.kind === 'hesitation'); applyFind(l, 'cut', `${l.length} hésitations coupées`); });
+    $('find-mute-noises').addEventListener('click', () => { const l = findItems.filter((x) => x.kind === 'bruit'); applyFind(l, 'mute', `${l.length} bruits forts remplacés par un silence`); });
+    $('find-markers').addEventListener('click', () => applyFind(findItems, 'marker', `${findItems.length} marqueurs posés sur les passages repérés`));
+    $('find-dialog').addEventListener('close', () => { if ($('find-dialog').returnValue !== '') focusBody(focusLane); });
+    $('vx-subs').addEventListener('change', updateVideoSummary);
+    studio.post.onProgress((trackId, ratio, kind, extra) => { if (kind === 'transcription' || kind === 'modele') onTrProgress(trackId, ratio, kind, extra); });
+  }
+
   // ---------- Commandes des menus ----------
   async function menu(action) {
     if (action !== 'diagnostic') showTab('post');
@@ -3563,6 +4022,9 @@ const PostUI = (() => {
     [`${mod} + Alt + B`, 'Ajouter un bandeau de nom'],
     [`${mod} + Alt + T`, 'Insérer un carton de titre'],
     [`${mod} + Alt + P`, "Aperçu de l'image (5 secondes, avec les effets)"],
+    [`${mod} + Alt + W`, "Transcrire (Whisper, sur l'ordinateur)"],
+    [`${mod} + Alt + L`, "Texte de l'épisode et sous-titres (relire, corriger, chercher un mot, exporter)"],
+    [`${mod} + Alt + D`, 'Repérer les longs silences, bruits forts et hésitations'],
     [`${mod} + Maj + S`, 'Enregistrer une nouvelle version'],
     [`${mod} + Z / ${isMac ? 'Cmd + Maj + Z' : 'Ctrl + Y'}`, 'Annuler / Rétablir (avec le nom de l\'action)'],
     ['Espace ou Entrée', 'Lire ou mettre en pause (la sélection si elle existe)'],
@@ -3602,6 +4064,7 @@ const PostUI = (() => {
     initExport();
     initVideoExport();
     initVideoFx();
+    initStep6();
     initStep4();
     $('post-save-version').addEventListener('click', () => menu('save-version'));
     $('post-add-files').addEventListener('click', () => menu('add-files'));
