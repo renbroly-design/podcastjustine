@@ -1295,23 +1295,57 @@ const PostUI = (() => {
       case '0': handled(); zoomFit(e.altKey ? 'all' : id); return;
       default: break;
     }
-    switch (k.toLowerCase()) {
-      case 'm': handled(); if (e.shiftKey) chapter(); else addMarker('edit'); return;
-      case 's': handled(); silenceSelection(e.shiftKey ? 'tone' : 'pure'); return;
-      case 'r': handled(); unsilenceSelection(); return;
-      case 'b': handled(); selectBetweenMarkers(); return;
-      case 'a': handled(); setSelection(id, 0, duration(), true); return;
-      case 'j': handled(); shuttle(-1); return;
-      case 'k': handled(); shuttle(0); return;
-      case 'l': handled(); shuttle(1); return;
-      case 'p': handled(); announce(`Position : ${sayT(playhead)} sur ${T.say(duration())}.${selectionRange() ? ' ' : ''}`); if (selectionRange()) setTimeout(speakSelection, 1200); return;
-      case 'v': handled(); if (id !== 'master') { const t = trackById(id); setView(id, t.view === 'spectro' ? 'wave' : 'spectro'); } return;
-      case 'c': handled(); toggleCompare(); return;
-      case 'i': handled(); if (id !== 'master') setIncluded(id, false); return;
-      case 'x': if (e.shiftKey) { handled(); deleteNearestMarker(); } return;
-      default: break;
-    }
+    // Raccourcis à une lettre : personnalisables (Aide › Personnaliser les raccourcis).
+    const combo = keyCombo(e);
+    const item = KEYMAP.find((x) => effKey(x) === combo);
+    if (item) { handled(); item.run(id); }
   }
+
+  // Combinaison au format affiché : « Maj+M », « Alt+S », « K ».
+  function keyCombo(e) {
+    const k = e.key.length === 1 ? e.key.toUpperCase() : e.key;
+    return `${e.altKey ? 'Alt+' : ''}${e.shiftKey && e.key.length === 1 && /[A-Z]/i.test(e.key) ? 'Maj+' : ''}${k}`;
+  }
+  const KEYMAP = [
+    { id: 'marker', key: 'M', label: 'Poser un marqueur de montage', run: () => addMarker('edit') },
+    { id: 'chapter', key: 'Maj+M', label: 'Poser un chapitre (avec un titre)', run: () => chapter() },
+    { id: 'del-marker', key: 'Maj+X', label: 'Supprimer le marqueur le plus proche', run: () => deleteNearestMarker() },
+    { id: 'silence', key: 'S', label: 'Silence sur la sélection (ne décale rien)', run: () => silenceSelection('pure') },
+    { id: 'tone', key: 'Maj+S', label: 'Ambiance de la pièce sur la sélection', run: () => silenceSelection('tone') },
+    { id: 'unsilence', key: 'R', label: 'Rétablir le son de la sélection', run: () => unsilenceSelection() },
+    { id: 'between', key: 'B', label: 'Sélectionner entre deux marqueurs', run: () => selectBetweenMarkers() },
+    { id: 'select-all', key: 'A', label: 'Tout sélectionner', run: (id) => setSelection(id, 0, duration(), true) },
+    { id: 'shuttle-back', key: 'J', label: 'Lecture arrière (encore : plus vite)', run: () => shuttle(-1) },
+    { id: 'shuttle-stop', key: 'K', label: 'Pause', run: () => shuttle(0) },
+    { id: 'shuttle-fwd', key: 'L', label: 'Lecture avant (encore : plus vite)', run: () => shuttle(1) },
+    { id: 'position', key: 'P', label: 'Annoncer la position (et la sélection)', run: (id) => { runAction('position', id); if (selectionRange()) setTimeout(speakSelection, 1200); } },
+    { id: 'view', key: 'V', label: 'Forme d\'onde ou spectrogramme', run: (id) => { if (id !== 'master') { const t = trackById(id); setView(id, t.view === 'spectro' ? 'wave' : 'spectro'); } } },
+    { id: 'compare', key: 'C', label: 'Écouter sans les traitements (avant) ou avec (après)', run: () => toggleCompare() },
+    { id: 'exclude', key: 'I', label: 'Exclure la piste du montage', run: (id) => { if (id !== 'master') setIncluded(id, false); } },
+  ];
+  // Touches de déplacement et de lecture, fixes.
+  const FIXED_KEYS = [
+    ['Espace ou Entrée', 'Lire / pause'], ['Flèches gauche et droite', 'Déplacer la tête de lecture (Alt : 0,1 s ; Ctrl ou Cmd : 10 s)'],
+    ['Maj + flèches', 'Sélectionner'], ['Flèches haut et bas', 'Timeline précédente ou suivante'], ['Début / Fin', 'Début / fin du montage'],
+    ['Page précédente / suivante', 'Marqueur précédent / suivant'], ['Échap', 'Effacer la sélection'],
+    ['Suppr', 'Timeline générale : couper ; piste : silence'], ['+ / − / 0', 'Zoom avant / arrière / tout afficher (Alt : toutes)'],
+    ['Touche Menu ou Maj + F10', 'Menu contextuel'],
+  ];
+  const FIXED_COMBOS = new Set([' ', 'Enter', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown', 'Escape', 'Delete', 'Backspace', '+', '=', '-', '_', '0', 'ContextMenu', 'Tab']);
+  const effKey = (x) => (prefs.keys && Object.prototype.hasOwnProperty.call(prefs.keys, x.id) ? prefs.keys[x.id] : x.key);
+  function keymap() { return KEYMAP.map((x) => ({ id: x.id, label: x.label, key: effKey(x), defaultKey: x.key })); }
+  // Change une touche : null = d'origine, '' = aucune. Renvoie la commande qui l'a perdue, s'il y en a une.
+  function setKey(id, combo) {
+    if (combo && FIXED_COMBOS.has(combo.replace(/^(Alt\+|Maj\+)+/, ''))) return { ok: false, message: 'Cette touche sert au déplacement dans les timelines.' };
+    prefs.keys = { ...(prefs.keys || {}) };
+    let lost = null;
+    if (combo) for (const x of KEYMAP) if (x.id !== id && effKey(x) === combo) { prefs.keys[x.id] = ''; lost = x.label; }
+    if (combo === null) delete prefs.keys[id]; else prefs.keys[id] = combo;
+    savePrefs();
+    return { ok: true, lost };
+  }
+  function resetKeys() { prefs.keys = {}; savePrefs(); }
+  function runKey(id) { const x = KEYMAP.find((k) => k.id === id); if (x && project) x.run(focusLane || 'master'); else if (!project) announce("Ouvrez d'abord un projet."); }
 
   // ---------- Souris ----------
   function timeAt(e, id, body) {
@@ -4126,7 +4160,7 @@ const PostUI = (() => {
   }
 
   return {
-    init, menu, undo, redo, showTab, setOutput, SHORTCUTS,
+    init, menu, undo, redo, showTab, setOutput, SHORTCUTS, keymap, setKey, resetKeys, runKey, FIXED_KEYS,
     isActive: () => active,
     // Pour les tests automatiques.
     _test: { addFiles, run: (a, id) => runAction(a, id) },

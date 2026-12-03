@@ -30,6 +30,7 @@ fs.writeFileSync(join(userData, 'reglages.json'), JSON.stringify({
   hostKey: { plain: 'cle-de-test-locale' },
   roomId: 'salon-electron-' + Date.now(),
   hostName: 'Justine',
+  notesSeen: 'post-production-2026-12',
   recordingsDir: recDir,
 }));
 
