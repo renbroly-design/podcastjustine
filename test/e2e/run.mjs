@@ -53,7 +53,7 @@ async function axe(page, label) {
   await page.addScriptTag({ path: join(root, 'node_modules/axe-core/axe.min.js') });
   const res = await page.evaluate(async () => {
     const r = await window.axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'best-practice'] });
-    return r.violations.map((v) => `${v.id} (${v.nodes.length}) : ${v.help}`);
+    return r.violations.map((v) => `${v.id} (${v.nodes.length}) : ${v.help} → ${v.nodes.map((n) => n.target).join(', ')}`);
   });
   check(res.length === 0, `Accessibilité ${label}${res.length ? ' → ' + res.join(' | ') : ''}`);
 }
@@ -106,6 +106,11 @@ try {
       checkUpdates: async () => {},
       setTheme: async (v) => ({ theme: v, name: v }),
       version: async () => '0.0.0-test',
+      log: () => {},
+      post: {
+        sessions: async () => [], recent: async () => [], tab: () => {}, undoLabels: () => {}, log: () => {},
+        onProgress: () => {}, close: async () => {}, save: async () => ({ ok: true }),
+      },
     };
   });
   await host.goto('http://localhost:8090/app/renderer/index.html');

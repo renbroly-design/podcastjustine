@@ -1,0 +1,233 @@
+// Test de bout en bout de l'onglet Post-production avec la vraie app Electron :
+// ouverture d'une séance, analyse, coupe, silence, marqueurs, annuler / rétablir, lecture,
+// pistes masquées, enregistrement du projet sur le disque, rapport de diagnostic, accessibilité.
+// Usage (Linux) : xvfb-run -a node test/e2e/post.mjs
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import puppeteer from 'puppeteer-core';
+
+const require = createRequire(import.meta.url);
+const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
+const { WavWriter, readWavInfo, BYTES } = require(join(root, 'app/lib/wav.js'));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let failures = 0;
+const check = (ok, label) => { console.log(`${ok ? 'OK  ' : 'ÉCHEC'} ${label}`); if (!ok) failures++; };
+
+function loadVoice(name) {
+  const fd = fs.openSync(join(root, 'test/fixtures', name), 'r');
+  const info = readWavInfo(fd);
+  const buf = Buffer.alloc(info.dataBytes);
+  fs.readSync(fd, buf, 0, info.dataBytes, info.dataOffset);
+  fs.closeSync(fd);
+  const out = new Float32Array(info.dataBytes / BYTES);
+  for (let i = 0; i < out.length; i++) out[i] = buf.readIntLE(i * BYTES, BYTES) / 8388607;
+  return out;
+}
+
+// Séance factice : Justine parle d'abord, Théo ensuite.
+const tmp = fs.mkdtempSync(join(os.tmpdir(), 'acc-post-'));
+const recDir = join(tmp, 'enregistrements');
+const session = join(recDir, '2026-12-03_10h00_AContreCliches');
+fs.mkdirSync(session, { recursive: true });
+const va = loadVoice('voix-a.wav');
+const vb = loadVoice('voix-b.wav');
+const N = va.length + vb.length + 48000 * 2;
+for (const [name, voice, at] of [['Justine', va, 24000], ['Théo', vb, va.length + 48000]]) {
+  const x = new Float32Array(N);
+  x.set(voice, at);
+  for (const v of ['brut', 'filtre']) {
+    const w = new WavWriter(join(session, `2026-12-03_AContreCliches_${name}_${v}.wav`), 48000);
+    w.write(0, x);
+    w.close();
+  }
+}
+const totalSec = N / 48000;
+
+const userData = join(tmp, 'config', 'A contre cliche Studio');
+fs.mkdirSync(userData, { recursive: true });
+fs.writeFileSync(join(userData, 'reglages.json'), JSON.stringify({ recordingsDir: recDir, hostName: 'Justine' }));
+
+const electronBin = process.env.APP_BIN || join(root, 'node_modules/electron/dist/electron');
+const appArgs = process.env.APP_BIN ? [] : ['.'];
+const app = spawn(electronBin, [...appArgs, '--no-sandbox', '--remote-debugging-port=9334', '--autoplay-policy=no-user-gesture-required'], {
+  cwd: root,
+  env: { ...process.env, XDG_CONFIG_HOME: join(tmp, 'config') },
+  stdio: 'ignore',
+});
+
+let electron;
+try {
+  for (let i = 0; i < 30 && !electron; i++) {
+    try { electron = await puppeteer.connect({ browserURL: 'http://127.0.0.1:9334', defaultViewport: null }); } catch (e) { await sleep(1000); }
+  }
+  let page = null;
+  for (let i = 0; i < 20 && !page; i++) {
+    page = (await electron.pages()).find((p) => p.url().endsWith('index.html'));
+    if (!page) await sleep(500);
+  }
+  const errors = [];
+  page.on('pageerror', (e) => { errors.push(e.message); console.log('[app] erreur :', e.message); });
+  page.on('console', (m) => { if (m.type() === 'error') console.log('[app]', m.text()); });
+  const wait = (fn, ...args) => page.waitForFunction(fn, { timeout: 30000, polling: 300 }, ...args);
+  const state = () => page.evaluate(() => PostUI._state());
+  const click = (sel) => page.$eval(sel, (el) => el.click());
+  const focusLane = (id) => page.$eval(`.lane-body[data-lane="${id}"]`, (el) => el.focus());
+  const key = async (k, mods = []) => {
+    for (const m of mods) await page.keyboard.down(m);
+    await page.keyboard.press(k);
+    for (const m of mods.slice().reverse()) await page.keyboard.up(m);
+    await sleep(120);
+  };
+  const announced = () => page.evaluate(() => document.querySelector('#announcer').textContent + ' | ' + document.querySelector('#alerter').textContent);
+
+  await page.waitForSelector('#tab-post');
+  await click('#tab-post');
+  await wait(() => !document.querySelector('#post-panel').hidden);
+  check(true, 'Onglet Post-production affiché');
+  await wait(() => document.querySelectorAll('#post-sessions button').length > 0);
+  const sessionLabel = await page.$eval('#post-sessions button', (b) => b.textContent);
+  check(/2026-12-03_10h00/.test(sessionLabel), `Séance récente proposée : « ${sessionLabel} »`);
+
+  await click('#post-sessions button');
+  await wait(() => document.querySelectorAll('.lane').length === 3);
+  check(true, 'Projet ouvert : timeline générale + 2 pistes');
+  await wait(() => PostUI._state().analyses.every(([, ok]) => ok));
+  check(true, 'Analyse des pistes terminée');
+  const projFile = join(session, 'Post-production', 'projet.json');
+  check(fs.existsSync(projFile), 'Projet créé dans le sous-dossier « Post-production » de la séance');
+  const names = await page.$$eval('.lane-head h3', (hs) => hs.map((h) => h.textContent));
+  check(names.join('|') === 'Timeline générale (toutes les pistes incluses)|Justine|Théo', `Ordre des timelines : ${names.join(', ')}`);
+  const dur0 = await page.$eval('#post-duration', (e) => e.textContent);
+
+  // Axe : accessibilité de l'onglet (le script est injecté sans passer par la politique de sécurité).
+  await page.evaluate(fs.readFileSync(join(root, 'node_modules/axe-core/axe.min.js'), 'utf8'));
+  const violations = await page.evaluate(async () => {
+    const r = await window.axe.run(document.querySelector('#post-panel'), { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'best-practice'], rules: { region: { enabled: false } } });
+    return r.violations.map((v) => `${v.id} (${v.nodes.length}) : ${v.help} → ${v.nodes[0].target}`);
+  });
+  check(violations.length === 0, `Accessibilité de la post-production${violations.length ? ' → ' + violations.join(' | ') : ''}`);
+
+  // Coupe de 2 s au début, sur la timeline générale, au clavier.
+  await focusLane('master');
+  await key('Home');
+  await key('ArrowRight', ['Shift']);
+  await key('ArrowRight', ['Shift']);
+  let st = await state();
+  check(st.sel && Math.abs(Math.abs(st.sel.b - st.sel.a) - 2) < 1e-6, 'Maj + flèches : sélection de 2 s');
+  await key('Delete');
+  st = await state();
+  check(st.project.cuts.length === 1 && Math.abs(st.project.cuts[0].e - st.project.cuts[0].s - 2) < 1e-6, 'Suppr sur la timeline générale : coupe de 2 s sur toutes les pistes');
+  const dur1 = await page.$eval('#post-duration', (e) => e.textContent);
+  check(dur0 !== dur1, `Durée du montage raccourcie (${dur0} → ${dur1})`);
+  check(/Coupe de 2,00 s/.test(await announced()), 'Coupe annoncée au lecteur d\'écran');
+
+  // Silence sur la piste de Théo seulement, sans décalage.
+  await key('ArrowDown');
+  await key('ArrowDown');
+  st = await state();
+  check(st.focusLane !== 'master', 'Flèche bas : passage aux timelines des pistes');
+  await key('ArrowRight');
+  await key('ArrowRight', ['Shift']);
+  await key('s');
+  st = await state();
+  const theo = st.project.tracks.find((t) => t.name === 'Théo');
+  const just = st.project.tracks.find((t) => t.name === 'Justine');
+  check(theo.silences.length === 1 && Math.abs(theo.silences[0].s - 3) < 1e-6 && just.silences.length === 0, `S : silence sur Théo seulement, en temps d'origine (${JSON.stringify(theo.silences)})`);
+  check(st.project.cuts.length === 1, 'Le silence ne coupe rien (aucun décalage)');
+
+  // Marqueur et chapitre.
+  await key('m');
+  st = await state();
+  check(st.project.markers.length === 1 && st.project.markers[0].kind === 'edit', 'M : marqueur de montage posé');
+  await key('M', ['Shift']);
+  await wait(() => document.querySelector('#post-chapter-dialog').open);
+  await page.$eval('#post-chapter-input', (i) => { i.value = 'Introduction'; });
+  await page.$eval('#post-chapter-form button[value="ok"]', (b) => b.click());
+  await sleep(300);
+  st = await state();
+  check(st.project.markers.some((m) => m.kind === 'chapter' && m.title === 'Introduction'), 'Maj + M : chapitre « Introduction » posé');
+
+  // Annuler / Rétablir, avec le nom de l'action.
+  const undoLabel = await page.$eval('#post-undo', (b) => b.textContent);
+  check(/Annuler : Chapitre « Introduction »/.test(undoLabel), `Bouton « ${undoLabel} »`);
+  await click('#post-undo');
+  st = await state();
+  check(st.project.markers.length === 1, 'Annuler retire le chapitre');
+  await click('#post-redo');
+  st = await state();
+  check(st.project.markers.length === 2, 'Rétablir le remet');
+
+  // Sauvegarde automatique sur le disque.
+  await sleep(800);
+  const saved = JSON.parse(fs.readFileSync(projFile, 'utf8'));
+  check(saved.cuts.length === 1 && saved.markers.length === 2 && saved.tracks.find((t) => t.name === 'Théo').silences.length === 1, 'Projet enregistré automatiquement après chaque action');
+  check(fs.existsSync(join(session, 'Post-production', 'projet.historique.json')), 'Historique enregistré (annuler possible après un plantage)');
+  const origBefore = fs.statSync(join(session, '2026-12-03_AContreCliches_Théo_filtre.wav')).mtimeMs;
+
+  // Lecture (Espace) : la tête de lecture avance.
+  await focusLane('master');
+  await key('Escape');
+  await key('Home');
+  await key(' ');
+  await sleep(1500);
+  st = await state();
+  check(st.playhead > 0.5, `Espace : lecture, la tête avance (${st.playhead.toFixed(2)} s)`);
+  await key(' ');
+  const p1 = (await state()).playhead;
+  await sleep(500);
+  check(Math.abs((await state()).playhead - p1) < 0.05, 'Espace : pause');
+
+  // Exclure une piste la masque ; la réafficher.
+  await page.$eval('.lane[data-lane] input[type="checkbox"]', (c) => c.click());
+  await wait(() => document.querySelectorAll('.lane').length === 2);
+  check(/Pistes masquées \(1\)/.test(await page.$eval('#post-hidden-btn', (b) => b.textContent)), 'Piste exclue : masquée, compteur « Pistes masquées (1) »');
+  await click('#post-hidden-btn');
+  await page.$eval('#post-hidden-list button', (b) => b.click());
+  await wait(() => document.querySelectorAll('.lane').length === 3);
+  check(true, 'Piste réaffichée depuis « Pistes masquées »');
+
+  // Spectrogramme.
+  await page.$eval('select[id^="view-"]', (s) => { s.value = 'spectro'; s.dispatchEvent(new Event('change')); });
+  st = await state();
+  check(st.project.tracks.some((t) => t.view === 'spectro'), 'Affichage spectrogramme');
+
+  if (process.env.SHOT) {
+    await page.setViewport({ width: 1280, height: 900 });
+    await page.evaluate(() => { document.querySelector('#post-lanes-title').scrollIntoView(); });
+    await sleep(600);
+    await page.screenshot({ path: process.env.SHOT });
+  }
+
+  // Réglages mémorisés.
+  await page.$eval('#pref-announce', (s) => { s.value = 'brief'; s.dispatchEvent(new Event('change')); });
+  await sleep(800);
+  const cfg = JSON.parse(fs.readFileSync(join(userData, 'reglages.json'), 'utf8'));
+  check(cfg.post && cfg.post.announce === 'brief' && cfg.post.lastTab === 'post', 'Réglages de post-production mémorisés');
+
+  // Nouvelle version.
+  await page.evaluate(() => PostUI.menu('save-version'));
+  await sleep(800);
+  check(fs.existsSync(join(session, 'Post-production', 'projet - version 2.json')), 'Nouvelle version du projet enregistrée');
+
+  // Rapport de diagnostic.
+  await page.evaluate(() => PostUI.menu('diagnostic'));
+  await wait(() => document.querySelector('#post-report-dialog').open && /Théo/.test(document.querySelector('#post-report-text').value));
+  check(true, 'Rapport de diagnostic affiché (projet, pistes, journal)');
+  await page.$eval('#post-report-dialog form button', (b) => b.click());
+
+  check(fs.statSync(join(session, '2026-12-03_AContreCliches_Théo_filtre.wav')).mtimeMs === origBefore, 'Fichiers d\'origine jamais modifiés');
+  check(fs.existsSync(join(session, 'Post-production', 'journal.txt')), 'Journal de post-production écrit');
+  check(errors.length === 0, `Aucune erreur dans la fenêtre${errors.length ? ' : ' + errors.join(' | ') : ''}`);
+  console.log(`  Durée de la séance factice : ${totalSec.toFixed(1)} s`);
+} catch (e) {
+  check(false, e.message);
+} finally {
+  try { if (electron) await electron.disconnect(); } catch (e) { /* ignore */ }
+  app.kill('SIGKILL');
+}
+console.log(failures ? `\n${failures} échec(s).` : '\nTest de la post-production réussi.');
+process.exit(failures ? 1 : 0);

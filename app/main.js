@@ -29,7 +29,10 @@ let quitting = false;
 let sleepBlocker = null;
 let metricsTimer = null;
 let hangTimer = null;
-let recovered = []; // enregistrements sauvés après un plantage (fenêtre ou ordinateur)
+let recovered = [];
+let postApi = null;
+let currentTab = 'production';
+let undoLabels = { undo: null, redo: null }; // enregistrements sauvés après un plantage (fenêtre ou ordinateur)
 
 // ---------- Journal (diagnostic des problèmes pendant les longues séances) ----------
 function logPath() { return path.join(app.getPath('userData'), 'journal.txt'); }
@@ -107,6 +110,11 @@ function menuAction(action) {
   return () => send('menu', action);
 }
 
+// Actions de l'onglet Post-production : l'onglet s'affiche d'abord si besoin.
+function postAction(action) {
+  return () => send('menu', 'post:' + action);
+}
+
 function buildMenu() {
   const template = [];
   if (isMac) {
@@ -139,6 +147,16 @@ function buildMenu() {
       { label: 'Aller au champ de message', accelerator: 'CmdOrCtrl+Shift+T', click: menuAction('chat') },
       { type: 'separator' },
       { label: 'Ouvrir le dossier des enregistrements', accelerator: 'CmdOrCtrl+Shift+O', click: menuAction('open-folder') },
+      { type: 'separator' },
+      { label: 'Post-production : ouvrir une séance enregistrée…', accelerator: 'CmdOrCtrl+O', click: postAction('open-session') },
+      { label: 'Post-production : ouvrir des fichiers audio…', click: postAction('open-files') },
+      { label: 'Post-production : ouvrir un projet…', click: postAction('open-project') },
+      { label: 'Post-production : projets récents…', click: postAction('recent') },
+      { label: 'Post-production : ajouter des fichiers audio au projet…', click: postAction('add-files') },
+      { label: 'Post-production : enregistrer le projet', accelerator: 'CmdOrCtrl+S', click: postAction('save') },
+      { label: 'Post-production : enregistrer une nouvelle version…', accelerator: 'CmdOrCtrl+Shift+S', click: postAction('save-version') },
+      { label: 'Post-production : pistes masquées…', click: postAction('hidden') },
+      { label: 'Post-production : fermer le projet', click: postAction('close') },
       ...(isMac ? [] : [
         { type: 'separator' },
         { label: 'Réglages…', accelerator: 'Ctrl+,', click: menuAction('settings') },
@@ -150,18 +168,33 @@ function buildMenu() {
   template.push({
     label: 'Édition',
     submenu: [
-      { role: 'undo', label: 'Annuler' },
-      { role: 'redo', label: 'Rétablir' },
+      // Dans l'onglet Post-production, annule la dernière action de montage (son nom est affiché) ;
+      // dans un champ de texte, annule la saisie.
+      { label: undoLabels.undo ? `Annuler : ${undoLabels.undo}` : 'Annuler', accelerator: 'CmdOrCtrl+Z', click: menuAction('undo') },
+      { label: undoLabels.redo ? `Rétablir : ${undoLabels.redo}` : 'Rétablir', accelerator: isMac ? 'Cmd+Shift+Z' : 'Ctrl+Y', click: menuAction('redo') },
       { type: 'separator' },
       { role: 'cut', label: 'Couper' },
       { role: 'copy', label: 'Copier' },
       { role: 'paste', label: 'Coller' },
       { role: 'selectAll', label: 'Tout sélectionner' },
+      { type: 'separator' },
+      { label: 'Montage : couper la sélection sur toutes les pistes (Suppr. sur la timeline générale)', click: postAction('cut') },
+      { label: 'Montage : remplacer la sélection par un silence (S)', click: postAction('silence') },
+      { label: "Montage : remplacer la sélection par l'ambiance de la pièce", click: postAction('silence-tone') },
+      { label: 'Montage : rétablir le son de la sélection', click: postAction('unsilence') },
+      { type: 'separator' },
+      { label: 'Montage : poser un marqueur (M)', click: postAction('marker') },
+      { label: 'Montage : poser un chapitre (Maj + M)', click: postAction('chapter') },
+      { label: 'Montage : sélectionner entre les marqueurs (B)', click: postAction('select-markers') },
+      { label: 'Montage : sélectionner toute la timeline (A)', click: postAction('select-all') },
     ],
   });
   template.push({
     label: 'Affichage',
     submenu: [
+      { label: 'Production', type: 'radio', checked: currentTab === 'production', accelerator: 'CmdOrCtrl+1', click: menuAction('tab:production') },
+      { label: 'Post-production', type: 'radio', checked: currentTab === 'post', accelerator: 'CmdOrCtrl+2', click: menuAction('tab:post') },
+      { type: 'separator' },
       { label: 'Petite fenêtre', click: () => setSize('small') },
       { label: 'Fenêtre moyenne', click: () => setSize('medium') },
       { label: 'Grande fenêtre', click: () => setSize('large') },
@@ -201,6 +234,7 @@ function buildMenu() {
       { label: 'Liste des raccourcis clavier', click: menuAction('shortcuts') },
       { type: 'separator' },
       { label: 'Rechercher les mises à jour…', click: () => checkForUpdates(true) },
+      { label: 'Rapport de diagnostic de la post-production…', click: postAction('diagnostic') },
       { label: "Afficher le journal de l'app", click: () => { log('journal ouvert'); shell.showItemInFolder(logPath()); } },
       { label: `Version installée : ${app.getVersion()}`, enabled: false },
     ],
@@ -358,7 +392,7 @@ function registerIpc() {
   ipcMain.handle('config:get', () => config.publicView());
 
   ipcMain.handle('config:set', (_e, values) => {
-    const allowed = ['hostName', 'recordingsDir', 'volume', 'micId', 'outputId', 'camId'];
+    const allowed = ['hostName', 'recordingsDir', 'volume', 'micId', 'outputId', 'camId', 'post'];
     const clean = {};
     for (const k of allowed) if (values && k in values) clean[k] = values[k];
     config.set(clean);
@@ -537,6 +571,14 @@ if (!app.requestSingleInstanceLock()) {
     }
     buildMenu();
     registerIpc();
+    postApi = require('./lib/post/ipc').setup({
+      getWin: () => win,
+      config,
+      log,
+      app,
+      onUndoLabels: (labels) => { undoLabels = labels || { undo: null, redo: null }; buildMenu(); },
+      onTab: (tab) => { if (tab !== currentTab) { currentTab = tab; buildMenu(); } },
+    });
     createWindow();
     // Vérification discrète au démarrage (versions installées uniquement).
     if (app.isPackaged) setTimeout(() => checkForUpdates(false), 8000);

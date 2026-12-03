@@ -1,0 +1,289 @@
+// Liaison entre la fenêtre (onglet Post-production) et le processus principal :
+// projets, analyse des pistes, rendu du son pour l'écoute, menus contextuels, journal, diagnostic.
+'use strict';
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { Worker } = require('node:worker_threads');
+const { ipcMain, dialog, Menu, clipboard } = require('electron');
+const P = require('./project');
+const { Engine } = require('./engine');
+const { analyze, loadAnalysis } = require('./analyze');
+const { WavWriter } = require('../wav');
+
+const AUDIO_EXT = ['wav', 'mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'aif', 'aiff', 'caf', 'weba', 'webm'];
+
+function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
+  const engine = new Engine();
+  const writers = new Map();
+  let nextWriter = 1;
+  let current = null; // fichier du projet ouvert
+  const journalLines = [];
+
+  function plog(message) {
+    const line = `${new Date().toISOString()} ${message}`;
+    journalLines.push(line);
+    if (journalLines.length > 300) journalLines.shift();
+    log('post-production : ' + message);
+    if (current) {
+      try { fs.appendFileSync(path.join(path.dirname(current), 'journal.txt'), line + '\n'); } catch (e) { /* facultatif */ }
+    }
+  }
+
+  function remember(file) {
+    const list = (config.get('recentProjects', []) || []).filter((f) => f !== file && fs.existsSync(f));
+    list.unshift(file);
+    config.set({ recentProjects: list.slice(0, 10) });
+  }
+
+  function opened(file, project, extra = {}) {
+    if (current !== file) engine.closeAll();
+    current = file;
+    remember(file);
+    plog(`projet ouvert : ${file} (${project.tracks.length} piste(s))`);
+    return { ok: true, file, dir: path.dirname(file), project, history: P.loadHistory(file), ...extra };
+  }
+
+  function fail(e, what) {
+    plog(`erreur (${what}) : ${e.message}`);
+    return { ok: false, message: e.message };
+  }
+
+  const win = () => getWin();
+  const prefs = () => config.get('post', {}) || {};
+
+  ipcMain.handle('post:sessions', () => P.listSessions(config.publicView().recordingsDir));
+
+  ipcMain.handle('post:recent', () => (config.get('recentProjects', []) || [])
+    .filter((f) => fs.existsSync(f))
+    .map((f) => ({ file: f, name: `${path.basename(path.dirname(f)) === P.PROJECT_DIR ? path.basename(path.dirname(path.dirname(f))) : path.basename(path.dirname(f))} — ${path.basename(f, '.json')}` })));
+
+  ipcMain.handle('post:openSession', async (_e, dir) => {
+    try {
+      if (!dir) {
+        const r = await dialog.showOpenDialog(win(), {
+          title: 'Ouvrir une séance enregistrée',
+          defaultPath: config.publicView().recordingsDir,
+          properties: ['openDirectory'],
+          buttonLabel: 'Ouvrir cette séance',
+        });
+        if (r.canceled || !r.filePaths[0]) return { ok: false, canceled: true };
+        dir = r.filePaths[0];
+        // Dossier « Post-production » choisi par erreur : on remonte à la séance.
+        if (path.basename(dir) === P.PROJECT_DIR) dir = path.dirname(dir);
+      }
+      const { file, project, created } = P.forSession(dir, prefs());
+      return opened(file, project, { created });
+    } catch (e) { return fail(e, 'ouverture de séance'); }
+  });
+
+  ipcMain.handle('post:openProject', async (_e, file) => {
+    try {
+      if (!file) {
+        const r = await dialog.showOpenDialog(win(), {
+          title: 'Ouvrir un projet de post-production',
+          defaultPath: config.publicView().recordingsDir,
+          properties: ['openFile'],
+          filters: [{ name: 'Projet de post-production', extensions: ['json'] }],
+        });
+        if (r.canceled || !r.filePaths[0]) return { ok: false, canceled: true };
+        file = r.filePaths[0];
+      }
+      return opened(file, P.load(file));
+    } catch (e) { return fail(e, 'ouverture de projet'); }
+  });
+
+  async function pickAudio(title) {
+    const r = await dialog.showOpenDialog(win(), {
+      title,
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Fichiers audio', extensions: AUDIO_EXT }, { name: 'Tous les fichiers', extensions: ['*'] }],
+    });
+    return r.canceled ? [] : r.filePaths;
+  }
+
+  // Fichier lisible directement (WAV) ou à convertir par la fenêtre (MP3, AAC, FLAC…).
+  function probe(file) {
+    try {
+      const { AudioFile } = require('./audio-file');
+      const f = new AudioFile(file);
+      const d = f.duration;
+      f.close();
+      return { direct: true, duration: d };
+    } catch (e) { return { direct: false }; }
+  }
+
+  function importTracks(projectFile, files) {
+    const dir = path.dirname(projectFile);
+    const tracks = [];
+    for (const f of files) {
+      const name = path.basename(f).replace(/\.[^.]+$/, '');
+      if (probe(f).direct) {
+        tracks.push(P.newTrack(path.relative(dir, f), name, { view: prefs().view || 'wave' }));
+      } else {
+        fs.mkdirSync(path.join(dir, 'imports'), { recursive: true });
+        let target = path.join(dir, 'imports', `${name}.wav`);
+        let i = 2;
+        while (fs.existsSync(target)) target = path.join(dir, 'imports', `${name} ${i++}.wav`);
+        tracks.push(P.newTrack(path.relative(dir, target), name, { view: prefs().view || 'wave', convertFrom: f }));
+      }
+    }
+    return tracks;
+  }
+
+  ipcMain.handle('post:openFiles', async (_e, files) => {
+    try {
+      if (!files) files = await pickAudio('Ouvrir des fichiers audio');
+      if (!files.length) return { ok: false, canceled: true };
+      const { file, project } = P.forFiles([files[0]], prefs());
+      project.tracks = importTracks(file, files);
+      P.save(file, project);
+      return opened(file, project, { created: true });
+    } catch (e) { return fail(e, 'ouverture de fichiers'); }
+  });
+
+  ipcMain.handle('post:addFiles', async (_e, files) => {
+    try {
+      if (!current) return { ok: false, message: "Ouvrez d'abord un projet." };
+      if (!files) files = await pickAudio('Ajouter des fichiers audio au projet');
+      if (!files.length) return { ok: false, canceled: true };
+      const tracks = importTracks(current, files);
+      plog(`ajout de ${tracks.length} fichier(s)`);
+      return { ok: true, tracks };
+    } catch (e) { return fail(e, 'ajout de fichiers'); }
+  });
+
+  // Conversion des formats compressés : la fenêtre décode, le processus principal écrit le WAV.
+  ipcMain.handle('post:readBytes', (_e, file) => {
+    const st = fs.statSync(file);
+    if (st.size > 1024 * 1024 * 1024) throw new Error('Fichier trop volumineux pour être converti (plus de 1 Go).');
+    const b = fs.readFileSync(file);
+    return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+  });
+  ipcMain.handle('post:wavOpen', (_e, rel, rate) => {
+    const abs = P.trackPath(current, rel);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    const id = nextWriter++;
+    writers.set(id, { w: new WavWriter(abs, rate), offset: 0 });
+    return id;
+  });
+  ipcMain.handle('post:wavWrite', (_e, id, samples) => {
+    const x = writers.get(id);
+    const data = samples instanceof Float32Array ? samples : new Float32Array(samples);
+    x.w.write(x.offset, data);
+    x.offset += data.length;
+  });
+  ipcMain.handle('post:wavClose', (_e, id) => {
+    const x = writers.get(id);
+    writers.delete(id);
+    if (x) x.w.close();
+  });
+
+  ipcMain.handle('post:save', (_e, project, history) => {
+    if (!current) return { ok: false };
+    try {
+      P.save(current, project);
+      if (history) P.saveHistory(current, history);
+      return { ok: true, file: current };
+    } catch (e) { return fail(e, 'sauvegarde'); }
+  });
+
+  ipcMain.handle('post:saveVersion', (_e, project, history) => {
+    if (!current) return { ok: false };
+    try {
+      const file = P.versionFile(current);
+      P.save(file, project);
+      if (history) P.saveHistory(file, history);
+      current = file;
+      remember(file);
+      plog(`nouvelle version : ${file}`);
+      return { ok: true, file };
+    } catch (e) { return fail(e, 'nouvelle version'); }
+  });
+
+  ipcMain.handle('post:close', () => { plog('projet fermé'); engine.closeAll(); current = null; });
+
+  // Analyse (forme d'onde, spectrogramme) dans un fil séparé, avec progression.
+  ipcMain.handle('post:analyze', (e, trackId, rel) => new Promise((resolve) => {
+    const file = P.trackPath(current, rel);
+    const cacheDir = path.join(path.dirname(current), '.cache');
+    const workerPath = path.join(__dirname, 'analyze.js').replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep);
+    let worker;
+    try {
+      worker = new Worker(workerPath, { workerData: { task: 'analyze', file, cacheDir } });
+    } catch (err) {
+      // Repli : analyse dans ce processus (plus lent pour l'interface, mais fonctionne).
+      try { const meta = analyze(file, cacheDir); resolve({ ok: true, meta, ...loadAnalysis(meta.base) }); } catch (er) { resolve(fail(er, 'analyse')); }
+      return;
+    }
+    worker.on('message', (m) => {
+      if (m.type === 'progress') { if (!e.sender.isDestroyed()) e.sender.send('post:progress', trackId, m.ratio); }
+      else if (m.type === 'done') { resolve({ ok: true, meta: m.meta, ...loadAnalysis(m.meta.base) }); worker.terminate(); }
+      else if (m.type === 'error') { resolve(fail(new Error(m.message), 'analyse')); worker.terminate(); }
+    });
+    worker.on('error', (err) => resolve(fail(err, 'analyse')));
+  }));
+
+  // Son du montage pour l'écoute.
+  ipcMain.handle('post:render', (_e, req) => {
+    const tracks = req.tracks.map((t) => ({ ...t, path: P.trackPath(current, t.file) }));
+    const out = engine.render({ ...req, tracks });
+    return out.buffer;
+  });
+
+  // Menu contextuel natif (clic droit, touche Menu, Maj + F10).
+  ipcMain.handle('post:context', (_e, items) => new Promise((resolve) => {
+    let chosen = null;
+    const build = (list) => list.map((it) => {
+      if (it.type === 'separator') return { type: 'separator' };
+      if (it.submenu) return { label: it.label, enabled: it.enabled !== false, submenu: build(it.submenu) };
+      return {
+        label: it.label,
+        enabled: it.enabled !== false,
+        type: it.checked === undefined ? 'normal' : 'checkbox',
+        checked: !!it.checked,
+        click: () => { chosen = it.id; },
+      };
+    });
+    const menu = Menu.buildFromTemplate(build(items));
+    menu.popup({ window: win(), callback: () => setTimeout(() => resolve(chosen), 0) });
+  }));
+
+  ipcMain.on('post:log', (_e, message) => plog(String(message).slice(0, 500)));
+  ipcMain.on('post:undoLabels', (_e, labels) => onUndoLabels(labels));
+  ipcMain.on('post:tab', (_e, tab) => onTab(tab));
+
+  ipcMain.handle('post:diagnostic', (_e, summary) => {
+    const lines = [
+      `À contre clichés Studio ${app.getVersion()} — rapport de diagnostic de la post-production`,
+      `Date : ${new Date().toISOString()}`,
+      `Système : ${process.platform} ${os.release()} (${os.arch()}), ${os.cpus().length} cœurs, mémoire ${Math.round(os.totalmem() / 1048576)} Mo dont ${Math.round(os.freemem() / 1048576)} Mo libres`,
+      `Projet : ${current || 'aucun'}`,
+      '',
+      String(summary || ''),
+      '',
+      'Mémoire de l\'app :',
+      ...app.getAppMetrics().map((m) => `  ${m.type} : ${Math.round(((m.memory && m.memory.workingSetSize) || 0) / 1024)} Mo`),
+      '',
+      'Dernières lignes du journal :',
+      ...journalLines.slice(-60),
+    ];
+    return lines.join('\n');
+  });
+
+  ipcMain.handle('post:saveReport', async (_e, text) => {
+    const r = await dialog.showSaveDialog(win(), {
+      title: 'Enregistrer le rapport de diagnostic',
+      defaultPath: path.join(current ? path.dirname(current) : app.getPath('documents'), `rapport-diagnostic-${new Date().toISOString().slice(0, 10)}.txt`),
+    });
+    if (r.canceled || !r.filePath) return { ok: false };
+    fs.writeFileSync(r.filePath, text);
+    return { ok: true, file: r.filePath };
+  });
+
+  ipcMain.handle('post:copy', (_e, text) => { clipboard.writeText(String(text)); return true; });
+
+  return { currentProject: () => current };
+}
+
+module.exports = { setup };

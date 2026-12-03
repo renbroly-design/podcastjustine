@@ -15,7 +15,8 @@
     "worker:dev": "npm run build:worker && wrangler dev --config worker/wrangler.toml --port 8787",
     "dist:mac": "npm run build:worker && electron-builder --mac dmg --arm64 --publish never",
     "dist:win": "npm run build:worker && electron-builder --win nsis --x64 --publish never",
-    "test:electron": "npm run build:worker && node test/e2e/electron.mjs"
+    "test:electron": "npm run build:worker && node test/e2e/electron.mjs",
+    "test:post": "node test/e2e/post.mjs"
   },
   "dependencies": {
     "@shiguredo/rnnoise-wasm": "2025.1.5"
@@ -43,6 +44,8 @@
       "app/lib/denoise-worker.js",
       "app/lib/wav.js",
       "app/lib/loudness.js",
+      "app/lib/post/analyze.js",
+      "app/lib/post/audio-file.js",
       "node_modules/@shiguredo/rnnoise-wasm/**"
     ],
     "afterPack": "build/after-pack.cjs",

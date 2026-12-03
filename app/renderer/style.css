@@ -108,3 +108,80 @@ kbd { font: inherit; font-weight: 700; padding: 0 .3rem; border: 1px solid var(-
 fieldset.relays { border: 1px solid var(--border); border-radius: .6rem; padding: .8rem 1rem; margin: 1rem 0; }
 fieldset.relays legend { font-weight: 700; padding: 0 .4rem; }
 fieldset.relays h3 { font-size: 1rem; margin: 1rem 0 .5rem; }
+
+/* ---------- Onglets ---------- */
+.top { flex-wrap: wrap; }
+.tabs { display: flex; gap: .3rem; margin-right: auto; margin-left: 1.5rem; }
+.tabs [role="tab"] { min-height: 2.4rem; border-radius: .5rem .5rem 0 0; border-bottom-width: 4px; }
+.tabs [role="tab"][aria-selected="true"] { border-color: var(--accent); background: var(--card); color: var(--accent); }
+
+/* ---------- Post-production ---------- */
+:root {
+  --lane-h: 110px;
+  --lane-bg: #f1ede8;
+  --wave: #6b2410;
+  --wave-dim: #8a5a48;
+  --sel: rgb(11 87 208 / .28);
+  --ghost: rgb(11 87 208 / .12);
+  --silence: rgb(161 18 11 / .22);
+  --marker: #0b57d0;
+  --chapter: #1d6b33;
+  --join: #a1120b;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --lane-bg: #111010;
+    --wave: #ffb59b;
+    --wave-dim: #d79a85;
+    --sel: rgb(138 180 255 / .32);
+    --ghost: rgb(138 180 255 / .14);
+    --silence: rgb(255 156 148 / .26);
+    --marker: #8ab4ff;
+    --chapter: #8fdca5;
+    --join: #ff9c94;
+  }
+}
+body.post-contrast {
+  --lane-bg: #000;
+  --wave: #fff;
+  --wave-dim: #fff;
+  --sel: rgb(255 255 0 / .45);
+  --ghost: rgb(255 255 0 / .2);
+  --silence: rgb(255 0 255 / .35);
+  --marker: #00ffff;
+  --chapter: #00ff00;
+  --join: #ff4040;
+}
+#post .transport { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+#post .position { margin: 0 0 0 auto; font-size: 1.4rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+#post .row { display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-end; margin-top: .6rem; }
+#post .grow { flex: 1 1 16rem; margin: 0; }
+.linklist { list-style: none; padding: 0; margin: 0 0 1rem; }
+.linklist li { margin: .25rem 0; }
+button.link { border: 0; padding: .2rem 0; min-height: 0; text-align: left; text-decoration: underline; color: var(--accent); }
+.lanes { display: flex; flex-direction: column; gap: 1.2rem; }
+.lane { position: relative; padding-bottom: 2.4rem; }
+.lane-head { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1rem; margin-bottom: .35rem; }
+.lane-head h3 { margin: 0; font-size: 1.05rem; min-width: 8rem; }
+.lane.master .lane-head h3 { color: var(--accent); }
+.lane-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; }
+.lane-controls .check, .lane-controls .inline { display: inline-flex; align-items: center; gap: .35rem; }
+.lane-controls label { display: inline; margin: 0; font-weight: 600; font-size: .9rem; }
+.lane-controls select { width: auto; padding: .2rem .4rem; }
+.lane-controls .gain input { width: 9rem; }
+.lane-controls output { font-variant-numeric: tabular-nums; min-width: 4.5rem; }
+.lane-body { position: relative; height: var(--lane-h); border: 2px solid var(--border); border-radius: .4rem; overflow: hidden; cursor: text; background: var(--lane-bg); touch-action: none; }
+.lane.master .lane-body { border-color: var(--accent); }
+.lane.focused .lane-body { box-shadow: 0 0 0 3px var(--focus); }
+.lane-body canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.lane-body .playhead { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; margin-left: -1px; background: var(--fg); pointer-events: none; }
+body.post-thick .lane-body .playhead { width: 5px; margin-left: -2.5px; background: var(--focus); }
+.lane-status { position: absolute; left: .6rem; top: .4rem; margin: 0; font-weight: 700; background: var(--card); padding: .1rem .5rem; border-radius: .3rem; }
+.sel-play { position: absolute; width: 120px; }
+.settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: .3rem 1.2rem; margin-top: .8rem; }
+details.card > summary { font-weight: 700; font-size: 1.1rem; cursor: pointer; }
+dialog.wide { max-width: 52rem; width: 90vw; }
+dialog textarea { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .85rem; }
+#shortcuts-list h3 { margin: 1rem 0 .3rem; }
+dialog { max-height: 90vh; overflow: auto; }
+.lane-controls .btn-group { display: inline-flex; gap: .35rem; white-space: nowrap; }
