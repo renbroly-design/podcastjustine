@@ -6,7 +6,7 @@
 
 /* global tuneOpusSdp */
 
-const FATAL_ERRORS = ['unauthorized', 'full', 'invalid-room', 'replaced', 'room-closed'];
+const FATAL_ERRORS = ['unauthorized', 'full', 'invalid-room', 'replaced', 'room-closed', 'banned', 'locked'];
 const AUDIO_MAX_BITRATE = 256000;
 const VIDEO_MAX_BITRATE = 4000000;
 const RELAY_VIDEO_BITRATE = 1500000;
@@ -39,6 +39,7 @@ class PodcastMesh extends EventTarget {
     this.role = opts.role;
     this.name = opts.name;
     this.key = opts.key;
+    this.client = opts.client || '';
     this.localStream = opts.localStream;
     this.outVideo = opts.outVideo || null; // animatrice : mosaïque renvoyée aux invités
     this.peers = new Map();
@@ -86,7 +87,7 @@ class PodcastMesh extends EventTarget {
     const ws = new WebSocket(wsUrl);
     this.ws = ws;
     ws.onopen = () => {
-      this.send({ type: 'join', role: this.role, name: this.name, key: this.key, muted: !!this.muted });
+      this.send({ type: 'join', role: this.role, name: this.name, key: this.key, muted: !!this.muted, client: this.client });
     };
     ws.onmessage = (ev) => {
       let msg;
@@ -122,7 +123,7 @@ class PodcastMesh extends EventTarget {
         this.retry = 0;
         clearInterval(this.pingTimer);
         this.pingTimer = setInterval(() => this.send({ type: 'ping' }), 25000);
-        this.emit('status', { state: 'connected', peers: msg.peers, recording: !!msg.recording, paused: !!msg.paused });
+        this.emit('status', { state: 'connected', peers: msg.peers, recording: !!msg.recording, paused: !!msg.paused, locked: !!msg.locked });
         this.emit('chat-history', { messages: Array.isArray(msg.chat) ? msg.chat : [] });
         for (const p of msg.peers) this.addPeer(p, true);
         break;
@@ -155,6 +156,13 @@ class PodcastMesh extends EventTarget {
       case 'room-closed':
         this.emit('error', { code: 'room-closed' });
         this.stop();
+        break;
+      case 'kicked':
+        this.emit('error', { code: msg.ban ? 'kicked-banned' : 'kicked' });
+        this.stop();
+        break;
+      case 'lock':
+        this.emit('lock', { locked: !!msg.locked });
         break;
       case 'error':
         this.emit('error', { code: msg.code });
@@ -434,6 +442,15 @@ class PodcastMesh extends EventTarget {
   // Animatrice : coupe le micro d'un invité, ou lui demande de le réactiver.
   hostMic(peerId, muted) {
     this.send({ type: 'host-mic', to: peerId, muted: !!muted });
+  }
+
+  // Animatrice : retirer un invité (ban : il ne peut plus revenir avec ce lien), verrouiller le canal.
+  kick(peerId, ban) {
+    this.send({ type: 'kick', to: peerId, ban: !!ban });
+  }
+
+  lock(locked) {
+    this.send({ type: 'lock', locked: !!locked });
   }
 
   setRecording(active, paused) {

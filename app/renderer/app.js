@@ -77,12 +77,35 @@
     return [...participants.values()].filter((p) => p.info.role === 'guest');
   }
 
+  // ======================= Retirer un invité, verrouiller le canal =======================
+  let roomLocked = false;
+  let kickTarget = null;
+  function setLocked(locked, say) {
+    roomLocked = !!locked;
+    $('lock-btn').textContent = roomLocked ? 'Déverrouiller le canal' : 'Verrouiller le canal';
+    $('lock-btn').setAttribute('aria-pressed', String(roomLocked));
+    $('lock-status').textContent = roomLocked ? "Canal verrouillé : personne d'autre ne peut entrer ; les invités présents peuvent se reconnecter s'ils sont coupés." : 'Canal ouvert : toute personne qui a le lien peut entrer.';
+    if (say) announce(roomLocked ? 'Canal verrouillé : plus personne ne peut entrer.' : 'Canal déverrouillé : le lien fonctionne de nouveau pour tout le monde.');
+  }
+  function toggleLock() {
+    if (!mesh || serviceState !== 'connected') { announce("Le service n'est pas connecté.", true); return; }
+    mesh.lock(!roomLocked);
+    studio.log(roomLocked ? 'canal déverrouillé' : 'canal verrouillé');
+  }
+  function askKick(p) {
+    kickTarget = p;
+    $('kick-title').textContent = `Retirer ${p.info.name}`;
+    $('kick-help').textContent = `${p.info.name} quittera le canal tout de suite${rec.active ? ' ; sa piste enregistrée jusqu\'ici est conservée' : ''}. « L'empêcher de revenir » bloque ce lien pour son navigateur ; pour être sûr que personne d'autre n'entre, verrouillez aussi le canal ou générez un nouveau lien.`;
+    $('kick-dialog').showModal();
+  }
+
   function stateSummary() {
     const parts = [];
     parts.push(serviceState === 'connected' ? 'Service connecté.' : 'Service non connecté.');
     const g = guests();
     if (!g.length) parts.push('Aucun invité.');
     else parts.push(plural(g.length, 'invité', 'invités') + ' : ' + g.map((p) => p.info.name + (p.state === 'connected' ? '' : ', connexion en cours') + (p.info.muted ? ', micro coupé' : '')).join(' ; ') + '.');
+    if (roomLocked) parts.push('Canal verrouillé.');
     if (rec.active) parts.push((rec.paused ? 'Enregistrement en pause, ' : 'Enregistrement en cours, ') + formatDuration(recordedMs(), true) + ' enregistrées.');
     else parts.push("Pas d'enregistrement en cours.");
     const t = localStream && localStream.getAudioTracks()[0];
@@ -715,6 +738,13 @@
           }
         });
         li.appendChild(btn);
+        const kb = document.createElement('button');
+        kb.type = 'button';
+        kb.className = 'small';
+        kb.dataset.focusKey = 'kick-' + p.info.id;
+        kb.textContent = `Retirer ${p.info.name} du canal…`;
+        kb.addEventListener('click', () => askKick(p));
+        li.appendChild(kb);
       }
       ul.appendChild(li);
     }
@@ -751,6 +781,7 @@
       const before = serviceState;
       serviceState = state;
       if (state === 'connected') {
+        setLocked(!!e.detail.locked, false);
         setPill('Service connecté', 'ok');
         if (before !== 'connected') announce('Service connecté : les invités peuvent rejoindre avec le lien.');
         if (rec.active) mesh.setRecording(true, rec.paused);
@@ -761,6 +792,7 @@
         setPill('Connexion au service…', '');
       }
     });
+    mesh.addEventListener('lock', (e) => { setLocked(e.detail.locked, true); });
     mesh.addEventListener('peer-joined', (e) => {
       announce(e.detail.peer.name + ' a rejoint le canal.');
     });
@@ -909,6 +941,7 @@
       startHostVideo();
       await startMosaic();
       if (mesh) mesh.setRecording(true, false);
+      if (mesh && config.autoLock && !roomLocked) { mesh.lock(true); studio.log('canal verrouillé automatiquement (début de l\'enregistrement)'); }
       rec.timer = setInterval(tick, 1000);
       tick();
       $('rec-status').textContent = 'Enregistrement dans : ' + rec.dir;
@@ -1146,7 +1179,7 @@
 
   function onMenu(action) {
     if (action.startsWith('post:')) { PostUI.menu(action.slice(5)); return; }
-    if (['new-link', 'copy-link', 'toggle-record', 'toggle-pause', 'toggle-mute', 'chat', 'open-folder', 'settings'].includes(action) && PostUI.isActive()) PostUI.showTab('production');
+    if (['new-link', 'copy-link', 'toggle-record', 'toggle-pause', 'toggle-mute', 'toggle-lock', 'chat', 'open-folder', 'settings'].includes(action) && PostUI.isActive()) PostUI.showTab('production');
     switch (action) {
       case 'undo': case 'redo': undoRedo(action); break;
       case 'tab:production': PostUI.showTab('production'); break;
@@ -1156,6 +1189,7 @@
       case 'toggle-record': toggleRecording(); break;
       case 'toggle-pause': togglePause(); break;
       case 'toggle-mute': toggleMute(); break;
+      case 'toggle-lock': toggleLock(); break;
       case 'announce-state': announce(stateSummary()); break;
       case 'open-folder': studio.openPath(rec.lastDir || null); break;
       case 'settings': showSetup(true); break;
@@ -1242,6 +1276,23 @@
     $('mute-btn').addEventListener('click', toggleMute);
     $('mic-select').addEventListener('change', changeMic);
     $('out-select').addEventListener('change', changeOutput);
+    $('lock-btn').addEventListener('click', toggleLock);
+    $('auto-lock').checked = !!config.autoLock;
+    $('auto-lock').addEventListener('change', async () => {
+      config = await studio.setConfig({ autoLock: $('auto-lock').checked });
+      announce($('auto-lock').checked ? "Le canal sera verrouillé automatiquement au début de l'enregistrement." : 'Verrouillage automatique désactivé.');
+    });
+    // Traité à l'envoi du formulaire (immédiat), pas à la fermeture de la fenêtre.
+    $('kick-dialog').querySelector('form').addEventListener('submit', (ev) => {
+      const v = ev.submitter ? ev.submitter.value : 'cancel';
+      const p = kickTarget;
+      kickTarget = null;
+      if (!p || !mesh || (v !== 'kick' && v !== 'ban')) { $('lock-btn').focus(); return; }
+      mesh.kick(p.info.id, v === 'ban');
+      studio.log(`invité retiré : ${p.info.name}${v === 'ban' ? ' (empêché de revenir)' : ''}`);
+      announce(`${p.info.name} a été retiré${v === 'ban' ? " et ne pourra plus revenir avec ce lien depuis ce navigateur" : ''}.`);
+      $('lock-btn').focus();
+    });
     $('host-name').addEventListener('change', async () => {
       const name = $('host-name').value.trim() || 'Justine';
       $('host-name').value = name;

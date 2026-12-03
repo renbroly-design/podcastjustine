@@ -169,6 +169,7 @@ function buildMenu() {
       { type: 'separator' },
       { label: "Démarrer ou arrêter l'enregistrement", accelerator: acc('toggle-record', 'CmdOrCtrl+Shift+R'), click: menuAction('toggle-record') },
       { label: "Mettre en pause ou reprendre l'enregistrement", accelerator: acc('toggle-pause', 'CmdOrCtrl+Shift+P'), click: menuAction('toggle-pause') },
+      { label: 'Verrouiller ou déverrouiller le canal', accelerator: acc('toggle-lock', 'CmdOrCtrl+Shift+K'), click: menuAction('toggle-lock') },
       { label: 'Couper ou réactiver mon micro', accelerator: acc('toggle-mute', 'CmdOrCtrl+Shift+M'), click: menuAction('toggle-mute') },
       { label: 'Annoncer l\'état actuel', accelerator: acc('announce-state', 'CmdOrCtrl+Shift+E'), click: menuAction('announce-state') },
       { label: 'Aller au champ de message', accelerator: acc('chat', 'CmdOrCtrl+Shift+T'), click: menuAction('chat') },
@@ -182,6 +183,7 @@ function buildMenu() {
       { label: 'Post-production : ajouter des fichiers audio ou vidéo au projet…', click: postAction('add-files') },
       { label: 'Post-production : enregistrer le projet', accelerator: acc('post:save', 'CmdOrCtrl+S'), click: postAction('save') },
       { label: 'Post-production : enregistrer une nouvelle version…', accelerator: acc('post:save-version', 'CmdOrCtrl+Shift+S'), click: postAction('save-version') },
+      { label: 'Post-production : exporter le projet complet (pour un autre ordinateur)…', click: postAction('package') },
       { label: 'Post-production : exporter…', accelerator: acc('post:export', 'CmdOrCtrl+E'), click: postAction('export') },
       { label: 'Post-production : exporter la sélection…', click: postAction('export-selection') },
       { label: 'Post-production : exporter une vidéo…', accelerator: acc('post:export-video', 'CmdOrCtrl+Alt+E'), click: postAction('export-video') },
@@ -509,7 +511,7 @@ function registerIpc() {
   ipcMain.handle('app:resetShortcuts', () => { config.set({ shortcuts: {} }); buildMenu(); log("raccourcis remis d'origine"); return menuCommands; });
 
   ipcMain.handle('config:set', (_e, values) => {
-    const allowed = ['hostName', 'recordingsDir', 'volume', 'micId', 'outputId', 'camId', 'post', 'notesSeen'];
+    const allowed = ['hostName', 'recordingsDir', 'volume', 'micId', 'outputId', 'camId', 'post', 'notesSeen', 'autoLock'];
     const clean = {};
     for (const k of allowed) if (values && k in values) clean[k] = values[k];
     config.set(clean);
