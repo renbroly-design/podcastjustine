@@ -183,11 +183,12 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
     writers.set(id, { w: new WavWriter(abs, rate), offset: 0 });
     return id;
   });
-  ipcMain.handle('post:wavWrite', (_e, id, samples) => {
+  ipcMain.handle('post:wavWrite', (_e, id, samples, offset) => {
     const x = writers.get(id);
     const data = samples instanceof Float32Array ? samples : new Float32Array(samples);
-    x.w.write(x.offset, data);
-    x.offset += data.length;
+    const at = Number.isFinite(offset) ? offset : x.offset;
+    x.w.write(at, data);
+    x.offset = Math.max(x.offset, at + data.length);
   });
   ipcMain.handle('post:wavClose', (_e, id) => {
     const x = writers.get(id);
@@ -213,6 +214,81 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
       }
       return { ok: true };
     } catch (err) { return fail(err, `préparation de ${track.name}`); }
+  });
+
+  // ---------- Insertion d'un fichier ----------
+  // Le fichier est copié dans le dossier du projet (« insertions ») : le projet reste complet
+  // même si l'original est déplacé, et peut être transféré d'un ordinateur à l'autre.
+  ipcMain.handle('post:insertPrepare', async (_e, src) => {
+    try {
+      if (!current) return { ok: false, message: 'Aucun projet ouvert.' };
+      if (!src) {
+        const files = await pickAudio('Insérer un fichier audio ou vidéo');
+        if (!files.length) return { ok: false, canceled: true };
+        src = files[0];
+      }
+      const info = media.probe(src);
+      if (!info.audio && !info.video) throw new Error('Ce fichier ne contient ni son ni image.');
+      const dir = path.join(path.dirname(current), 'insertions');
+      fs.mkdirSync(dir, { recursive: true });
+      const ext = path.extname(src);
+      const base = path.basename(src, ext);
+      let dest = path.join(dir, base + ext);
+      let i = 2;
+      while (fs.existsSync(dest)) dest = path.join(dir, `${base} ${i++}${ext}`);
+      fs.copyFileSync(src, dest);
+      const [track] = importTracks(current, [dest]);
+      plog(`fichier à insérer : ${path.basename(src)} (${Math.round(info.duration * 10) / 10} s, ${info.video ? 'vidéo' : 'audio'})`);
+      return { ok: true, track: { ...track, name: base }, duration: info.duration, isVideo: !!info.video, source: src };
+    } catch (err) { return fail(err, 'insertion'); }
+  });
+
+  // ---------- Bibliothèque de génériques ----------
+  // Les fichiers sont copiés dans le dossier de l'app : ils restent disponibles pour tous les épisodes.
+  const libDir = path.join(app.getPath('userData'), 'generiques');
+  const libList = () => (config.get('generiques', []) || []).filter((g) => fs.existsSync(g.file));
+  ipcMain.handle('post:libList', () => libList());
+  ipcMain.handle('post:libAdd', async (_e, name, settings, given) => {
+    try {
+      let src = given;
+      if (!src) {
+        const files = await pickAudio('Ajouter un générique à la bibliothèque');
+        if (!files.length) return { ok: false, canceled: true };
+        src = files[0];
+      }
+      const info = media.probe(src);
+      fs.mkdirSync(libDir, { recursive: true });
+      const ext = path.extname(src);
+      const base = path.basename(src, ext);
+      let dest = path.join(libDir, base + ext);
+      let i = 2;
+      while (fs.existsSync(dest)) dest = path.join(libDir, `${base} ${i++}${ext}`);
+      fs.copyFileSync(src, dest);
+      const item = { id: 'g' + Date.now().toString(36), name: name || base, file: dest, isVideo: !!info.video, duration: info.duration, settings: settings || {} };
+      config.set({ generiques: [...libList(), item] });
+      plog(`générique ajouté à la bibliothèque : ${item.name}`);
+      return { ok: true, item, list: libList() };
+    } catch (err) { return fail(err, 'bibliothèque'); }
+  });
+  ipcMain.handle('post:libUpdate', (_e, id, patch) => {
+    config.set({ generiques: libList().map((g) => (g.id === id ? { ...g, ...patch, id: g.id, file: g.file } : g)) });
+    return libList();
+  });
+  ipcMain.handle('post:libRemove', (_e, id) => {
+    const item = libList().find((g) => g.id === id);
+    config.set({ generiques: libList().filter((g) => g.id !== id) });
+    if (item) { try { fs.unlinkSync(item.file); } catch (e) { /* déjà supprimé */ } plog(`générique retiré : ${item.name}`); }
+    return libList();
+  });
+
+  // Voix off : version filtrée (anti-bruit, volume) créée comme pour les pistes de séance.
+  ipcMain.handle('post:denoiseVoice', async (e, rel) => {
+    try {
+      const { denoiseFiles } = require('../session');
+      const abs = P.trackPath(current, rel);
+      const [out] = await denoiseFiles([abs], (m) => { if (!e.sender.isDestroyed() && m.files) e.sender.send('post:progress', 'voix-off', Math.min(1, (m.file + (m.ratio || 0)) / m.files), 'filtre'); });
+      return { ok: true, filtre: path.relative(path.dirname(current), out) };
+    } catch (err) { return fail(err, 'filtre de la voix off'); }
   });
 
   ipcMain.handle('post:thumbs', (_e, dir, indexes) => indexes.map((i) => media.readThumb(dir, i)));
@@ -266,7 +342,11 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
 
   // Son du montage pour l'écoute.
   ipcMain.handle('post:render', (_e, req) => {
-    const tracks = req.tracks.map((t) => ({ ...t, path: P.trackPath(current, t.file) }));
+    const res = (f) => P.trackPath(current, f);
+    const tracks = req.tracks.map((t) => ({
+      ...t, path: res(t.file),
+      variants: t.variants ? { filtre: t.variants.filtre ? res(t.variants.filtre) : null, brut: t.variants.brut ? res(t.variants.brut) : null } : undefined,
+    }));
     const out = engine.render({ ...req, tracks });
     return out.buffer;
   });
@@ -334,7 +414,10 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
     if (!current) return { ok: false, message: "Aucun projet ouvert." };
     const projectFile = current;
     const dir = req.dir || path.join(path.dirname(projectFile), 'Exports');
-    if (req.video) req.video.path = P.trackPath(projectFile, req.video.videoRel);
+    if (req.video) {
+      req.video.path = P.trackPath(projectFile, req.video.videoRel);
+      for (const f of req.video.gapFills || []) if (f.rel) f.path = P.trackPath(projectFile, f.rel);
+    }
     const id = queue.add({ ...req, dir, resolvePath: (f) => P.trackPath(projectFile, f) });
     plog(`export demandé : ${req.label} → ${dir}`);
     return { ok: true, id, dir };
