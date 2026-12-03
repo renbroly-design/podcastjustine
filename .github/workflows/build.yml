@@ -62,37 +62,61 @@ jobs:
           npm_config_arch=arm64 node node_modules/ffmpeg-static/install.js
           file node_modules/ffmpeg-static/ffmpeg
           file node_modules/ffmpeg-static/ffmpeg | grep -q arm64
-      # Transcription (étape 6) : whisper.cpp v1.9.6 (licence MIT) compilé ici.
-      # Mac : pour puce Apple, calcul sur la carte graphique (Metal). Windows : processeur (AVX2).
+      # Transcription : whisper.cpp v1.9.6 (licence MIT) compilé ici, avec « acc-devices » qui liste
+      # les moyens de calcul (cartes graphiques, processeur) pour choisir le plus puissant.
+      # Mac : puce Apple, carte graphique (Metal).
       - name: Moteur de transcription (whisper.cpp) pour Mac
         if: matrix.name == 'Mac'
         run: |
           git clone -q --depth 1 --branch v1.9.6 https://github.com/ggml-org/whisper.cpp ../whisper-src
+          cp -R tools/acc-devices ../whisper-src/examples/acc-devices
+          echo 'add_subdirectory(acc-devices)' >> ../whisper-src/examples/CMakeLists.txt
           cmake -S ../whisper-src -B ../whisper-build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
             -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DGGML_NATIVE=OFF \
             -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
             -DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON -DGGML_BLAS=ON
-          cmake --build ../whisper-build --config Release -j 4 --target whisper-cli
+          cmake --build ../whisper-build --config Release -j 4 --target whisper-cli acc-devices
           mkdir -p vendor/whisper/darwin-arm64
-          cp ../whisper-build/bin/whisper-cli vendor/whisper/darwin-arm64/
+          cp ../whisper-build/bin/whisper-cli ../whisper-build/bin/acc-devices vendor/whisper/darwin-arm64/
           cp ../whisper-src/LICENSE vendor/whisper/darwin-arm64/LICENSE-whisper.cpp.txt
           file vendor/whisper/darwin-arm64/whisper-cli | grep -q arm64
-          otool -L vendor/whisper/darwin-arm64/whisper-cli
+          file vendor/whisper/darwin-arm64/acc-devices | grep -q arm64
+      # Windows : toutes les cartes graphiques (NVIDIA, AMD, Intel) par Vulkan, fourni avec leurs
+      # pilotes ; processeur en secours, avec la variante adaptée au processeur choisie au lancement.
+      - name: Kit Vulkan (fabrication Windows)
+        if: matrix.name == 'Windows'
+        shell: pwsh
+        env:
+          VULKAN_VERSION: 1.4.313.2
+        run: |
+          curl.exe -sSL -o "$env:RUNNER_TEMP\vulkan-sdk.exe" "https://sdk.lunarg.com/sdk/download/$env:VULKAN_VERSION/windows/vulkansdk-windows-X64-$env:VULKAN_VERSION.exe"
+          & "$env:RUNNER_TEMP\vulkan-sdk.exe" --accept-licenses --default-answer --confirm-command install
+          Add-Content $env:GITHUB_ENV "VULKAN_SDK=C:\VulkanSDK\$env:VULKAN_VERSION"
+          Add-Content $env:GITHUB_PATH "C:\VulkanSDK\$env:VULKAN_VERSION\bin"
       - name: Moteur de transcription (whisper.cpp) pour Windows
         if: matrix.name == 'Windows'
         shell: bash
         run: |
           git clone -q --depth 1 --branch v1.9.6 https://github.com/ggml-org/whisper.cpp ../whisper-src
-          cmake -S ../whisper-src -B ../whisper-build -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF \
-            -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_OPENMP=OFF \
-            -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
-          cmake --build ../whisper-build --config Release -j 4 --target whisper-cli
+          cp -R tools/acc-devices ../whisper-src/examples/acc-devices
+          echo 'add_subdirectory(acc-devices)' >> ../whisper-src/examples/CMakeLists.txt
+          cmake -S ../whisper-src -B ../whisper-build -DBUILD_SHARED_LIBS=ON -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF \
+            -DGGML_NATIVE=OFF -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DGGML_VULKAN=ON -DGGML_OPENMP=OFF
+          cmake --build ../whisper-build --config Release -j 4 --target whisper-cli acc-devices
           mkdir -p vendor/whisper/win32-x64
-          cp ../whisper-build/bin/Release/whisper-cli.exe vendor/whisper/win32-x64/
+          cp ../whisper-build/bin/Release/*.exe ../whisper-build/bin/Release/*.dll vendor/whisper/win32-x64/
+          # Bibliothèques Microsoft nécessaires (redistribuables), à côté du programme.
+          for d in msvcp140.dll vcruntime140.dll vcruntime140_1.dll; do cp "/c/Windows/System32/$d" vendor/whisper/win32-x64/; done
           cp ../whisper-src/LICENSE vendor/whisper/win32-x64/LICENSE-whisper.cpp.txt
-          # Essai réel avec le petit modèle de test fourni par whisper.cpp.
-          vendor/whisper/win32-x64/whisper-cli.exe -m ../whisper-src/models/for-tests-ggml-tiny.bin -f ../whisper-src/samples/jfk.wav -l en -ojf -of ../essai -np
+          ls -la vendor/whisper/win32-x64
+          ls vendor/whisper/win32-x64 | grep -q ggml-vulkan.dll
+          # Essais réels : liste des moyens de calcul, puis transcription avec le petit modèle de test.
+          vendor/whisper/win32-x64/acc-devices.exe | tee ../devices.json
+          grep -q '"kind":"cpu"' ../devices.json
+          vendor/whisper/win32-x64/whisper-cli.exe -m ../whisper-src/models/for-tests-ggml-tiny.bin -f ../whisper-src/samples/jfk.wav -l en -ojf -of ../essai
           test -s ../essai.json
+          vendor/whisper/win32-x64/whisper-cli.exe -ng -m ../whisper-src/models/for-tests-ggml-tiny.bin -f ../whisper-src/samples/jfk.wav -l en -ojf -of ../essai2
+          test -s ../essai2.json
       - name: Numéro de version
         shell: bash
         run: |

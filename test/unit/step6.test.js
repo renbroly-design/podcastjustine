@@ -113,3 +113,32 @@ test('Sous-titres : les hésitations sont retirées (mais restent repérables)',
   assert.strictEqual(Subtitles.cues(Subtitles.words(project, tr, { dropFillers: true }))[0].text, 'Bonjour ça va');
   assert.strictEqual(Subtitles.words(project, tr).length, 4);
 });
+
+test('Carte graphique : la plus puissante choisie, processeur en secours', async () => {
+  const devs = [
+    { name: 'CPU', description: 'AMD Ryzen', kind: 'cpu', gpu: -1, total: 0 },
+    { name: 'Vulkan0', description: 'NVIDIA GeForce RTX 3060', kind: 'gpu', gpu: 0, total: 12e9, backend: 'Vulkan' },
+    { name: 'Vulkan1', description: 'NVIDIA GeForce RTX 5060 Ti', kind: 'gpu', gpu: 1, total: 16e9, backend: 'Vulkan' },
+    { name: 'Vulkan2', description: 'Intel UHD', kind: 'igpu', gpu: 2, total: 20e9, backend: 'Vulkan' },
+  ];
+  assert.strictEqual(W.bestGpu(devs).description, 'NVIDIA GeForce RTX 5060 Ti');
+  assert.deepStrictEqual(W.deviceArgs(devs, 'auto').args, ['-dev', '1']);
+  assert.deepStrictEqual(W.deviceArgs(devs, 0).args, ['-dev', '0']);
+  assert.deepStrictEqual(W.deviceArgs(devs, 'cpu').args, ['-ng']);
+  assert.deepStrictEqual(W.deviceArgs([devs[0]], 'auto').args, ['-ng']);
+  // La carte échoue : reprise automatique sur le processeur.
+  const dir = tmp();
+  process.env.ACC_WHISPER_BIN = path.join(__dirname, '..', 'fixtures', 'fake-whisper.js');
+  process.env.ACC_WHISPER_DEVICES = JSON.stringify(devs);
+  process.env.ACC_FAKE_ARGS = path.join(dir, 'args.txt');
+  process.env.ACC_FAKE_GPU_FAIL = '1';
+  const model = path.join(dir, 'm.bin');
+  fs.writeFileSync(model, 'x');
+  const logs = [];
+  const r = await W.transcribe(wav(dir), { modelFile: model, log: (m) => logs.push(m) });
+  const calls = fs.readFileSync(process.env.ACC_FAKE_ARGS, 'utf8').trim().split('\n');
+  assert.ok(calls[0].includes('-dev 1') && calls[1].includes('-ng'), calls.join(' | '));
+  assert.match(r.device, /processeur/);
+  assert.ok(logs.some((l) => /RTX 5060 Ti/.test(l)) && logs.some((l) => /reprise sur le processeur/.test(l)));
+  for (const k of ['ACC_WHISPER_BIN', 'ACC_WHISPER_DEVICES', 'ACC_FAKE_ARGS', 'ACC_FAKE_GPU_FAIL']) delete process.env[k];
+});

@@ -5,6 +5,8 @@ const fs = require('fs');
 const a = process.argv.slice(2);
 const arg = (k) => a[a.indexOf(k) + 1];
 if (!fs.existsSync(arg('-m')) || !fs.existsSync(arg('-f'))) { console.error('fichier absent'); process.exit(2); }
+if (process.env.ACC_FAKE_ARGS) fs.appendFileSync(process.env.ACC_FAKE_ARGS, a.join(' ') + '\n');
+if (process.env.ACC_FAKE_GPU_FAIL && !a.includes('-ng')) { console.error('ggml_vulkan: device lost'); process.exit(3); }
 for (const p of [10, 50, 100]) process.stderr.write(`whisper_print_progress_callback: progress = ${p}%\n`);
 const tok = (text, f, t, p = 0.9) => ({ text, timestamps: {}, offsets: { from: f, to: t }, id: 1, p, t_dtw: -1 });
 const json = {

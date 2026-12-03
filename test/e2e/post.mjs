@@ -61,6 +61,7 @@ fs.mkdirSync(userData, { recursive: true });
 fs.writeFileSync(join(userData, 'reglages.json'), JSON.stringify({ recordingsDir: recDir, hostName: 'Justine' }));
 // Transcription : doublure de whisper-cli et faux modèle « recommandé » déjà téléchargé.
 process.env.ACC_WHISPER_BIN = join(root, 'test/fixtures/fake-whisper.js');
+process.env.ACC_WHISPER_DEVICES = JSON.stringify([{ name: 'CPU', description: 'Processeur', kind: 'cpu', gpu: -1, total: 0 }, { name: 'Vulkan0', description: 'NVIDIA GeForce RTX 3060', kind: 'gpu', gpu: 0, total: 12e9, backend: 'Vulkan' }, { name: 'Vulkan1', description: 'NVIDIA GeForce RTX 5060 Ti', kind: 'gpu', gpu: 1, total: 16e9, backend: 'Vulkan' }]);
 fs.mkdirSync(join(userData, 'whisper'), { recursive: true });
 fs.writeFileSync(join(userData, 'whisper', 'ggml-large-v3-turbo-q5_0.bin'), Buffer.alloc(2e6));
 
@@ -578,6 +579,8 @@ try {
   await page.$eval('#tr-model', (s) => { s.value = 'recommande'; s.dispatchEvent(new Event('change')); });
   const trInfo = await page.evaluate(() => ({ go: document.querySelector('#tr-go').disabled, n: document.querySelectorAll('#tr-tracks input:checked').length, names: [...document.querySelectorAll('#tr-tracks input:checked')].map((c) => c.labels[0].textContent).join(', '), st: document.querySelector('#tr-model-status').textContent, eng: document.querySelector('#tr-engine').textContent }));
   check(!trInfo.go && trInfo.n === 3 && /présent/.test(trInfo.st), `Transcrire : modèle présent, ${trInfo.n} pistes cochées : ${trInfo.names}`);
+  const devTxt = await page.$eval('#tr-device', (s) => s.selectedOptions[0].textContent);
+  check(/Automatique : NVIDIA GeForce RTX 5060 Ti/.test(devTxt) && (await page.$$('#tr-device option')).length === 4, `Carte graphique choisie d'office : ${devTxt}`);
   await page.$eval('#tr-form button[value="ok"]', (b) => b.click());
   await page.waitForFunction(() => /Transcription terminée/.test(window.__ann.join(' ')), { timeout: 60000, polling: 500 });
   const trDir = join(session, 'Post-production', 'transcriptions');
