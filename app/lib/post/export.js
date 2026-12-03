@@ -9,6 +9,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { Engine } = require('./engine');
+const { Timeline } = require('../../../shared/timeline');
 const { addPanned, BinauralSource } = require('./spatial');
 const { LoudnessMeter, combinedIntegrated, normalizationGain, StreamLimiter, CEILING } = require('../loudness');
 
@@ -35,12 +36,7 @@ function estimateBytes(s, seconds, channels) {
   return bps * seconds * 1.15 + 2 * 1048576;
 }
 
-// Chemin de FFmpeg (dans l'app installée, il est hors de l'archive asar).
-function ffmpegPath() {
-  let p = process.env.FFMPEG_BIN || require('ffmpeg-static');
-  if (p) p = p.replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep);
-  return p;
-}
+const { ffmpegPath } = require('./ffmpeg');
 
 function uniqueFile(dir, base, ext) {
   const clean = base.replace(/[\\/:*?"<>|]+/g, '-').trim() || 'export';
@@ -101,6 +97,25 @@ function ffmpegArgs(s, file, meta, metaFile, cover, channels) {
   return args;
 }
 
+// Réglages de l'encodeur vidéo : la puce vidéo si elle est disponible et demandée, sinon logiciel.
+function videoEncoderArgs(codec, q, hw, available, height, mbps) {
+  if (codec === 'vp9') return { name: 'libvpx-vp9', args: ['-c:v', 'libvpx-vp9', '-crf', String([24, 32, 38][q]), '-b:v', '0', '-row-mt', '1', '-deadline', 'good', '-cpu-used', '4'] };
+  const h265 = codec === 'h265';
+  const pref = h265 ? ['hevc_videotoolbox', 'hevc_nvenc', 'hevc_qsv', 'hevc_amf'] : ['h264_videotoolbox', 'h264_nvenc', 'h264_qsv', 'h264_amf'];
+  const tag = h265 ? ['-tag:v', 'hvc1'] : [];
+  if (hw) {
+    for (const e of pref) {
+      if (!available.has(e)) continue;
+      if (/videotoolbox/.test(e)) return { name: e, args: ['-c:v', e, '-b:v', `${mbps}M`, ...tag] };
+      if (/nvenc/.test(e)) return { name: e, args: ['-c:v', e, '-preset', 'p5', '-rc', 'vbr', '-cq', String([19, 24, 29][q]), '-b:v', '0', ...tag] };
+      if (/qsv/.test(e)) return { name: e, args: ['-c:v', e, '-global_quality', String([20, 25, 30][q]), ...tag] };
+      return { name: e, args: ['-c:v', e, '-b:v', `${mbps}M`, ...tag] };
+    }
+  }
+  if (h265) return { name: 'libx265', args: ['-c:v', 'libx265', '-preset', 'medium', '-crf', String([20, 26, 30][q]), ...tag] };
+  return { name: 'libx264', args: ['-c:v', 'libx264', '-preset', 'medium', '-crf', String([18, 23, 28][q])] };
+}
+
 class ExportQueue {
   constructor({ resolvePath, onStatus, log }) {
     this.resolvePath = resolvePath;
@@ -141,7 +156,7 @@ class ExportQueue {
     if (!j) return;
     this.running = j;
     try {
-      await this.run(j);
+      if (j.video) await this.runVideo(j); else await this.run(j);
       if (j.canceled) this.status(j, { state: 'canceled', message: 'Export annulé.' });
       else this.status(j, { state: 'done', ratio: 1 });
     } catch (e) {
@@ -341,6 +356,167 @@ class ExportQueue {
     }
   }
 
+  // ---------- Export vidéo ----------
+  // La vidéo d'origine est découpée selon les coupes du montage (filtres « trim » + « concat »),
+  // et le son vient du moteur du montage (son d'origine, piste fusionnée, mélange ou aucun).
+  async runVideo(j) {
+    const media = require('./media');
+    const v = j.video;
+    const s = j.settings;
+    fs.mkdirSync(j.dir, { recursive: true });
+    const total = j.t1 - j.t0;
+    const ext = { mp4: 'mp4', mov: 'mov', webm: 'webm' }[v.container] || 'mp4';
+    const out = j.outputs[0];
+    const file = uniqueFile(j.dir, out.fileBase, ext);
+    const outH = v.resolution === 'source' ? (v.height || 720) : Number(v.resolution);
+    const q = { high: 0, medium: 1, light: 2 }[v.quality] ?? 1;
+    const mbps = (outH >= 1000 ? [8, 5, 3] : outH >= 700 ? [5, 3, 1.8] : [2.5, 1.5, 0.9])[q];
+    let free = Infinity;
+    try { const st = fs.statfsSync(j.dir); free = st.bavail * st.bsize; } catch (e) { /* inconnu */ }
+    const need = (mbps * 1.3 * 1e6 / 8 + 192000 / 8) * total + 5 * 1048576;
+    if (free < need) throw new Error(`Espace disque insuffisant : il faut environ ${Math.ceil(need / 1048576)} Mo, il reste ${Math.floor(free / 1048576)} Mo.`);
+
+    const segs = Timeline.segments(j.t0, j.t1, Timeline.normalize(j.cuts || []));
+    if (!segs.length) throw new Error('La partie à exporter est vide.');
+    const fps = Math.max(10, Math.min(60, Math.round(v.fps) || 30));
+    const scale = v.resolution === 'source' ? '' : `,scale=-2:${outH}`;
+    const graph = segs.map((g, i) => `[0:v]trim=start=${g.src0.toFixed(4)}:end=${g.src1.toFixed(4)},setpts=PTS-STARTPTS[v${i}]`).join(';\n')
+      + `;\n${segs.map((_, i) => `[v${i}]`).join('')}concat=n=${segs.length}:v=1:a=0[vc];\n[vc]fps=${fps}${scale},format=yuv420p[vout]`;
+    const graphFile = path.join(os.tmpdir(), `acc-video-${process.pid}-${j.id}.txt`);
+    fs.writeFileSync(graphFile, graph);
+
+    const withAudio = v.sound !== 'none';
+    const audioIds = v.sound === 'original' ? [v.trackId] : v.sound === 'mix' ? v.mixIds : v.sound === 'both' ? [v.trackId, ...v.mixIds] : [];
+    const srcSpec = { trackIds: audioIds.filter(Boolean), channels: s.channels };
+    const started = Date.now();
+    const steps = withAudio && s.loudness !== 'none' ? 2 : 1;
+    let step = 0;
+    const progress = (phase, r) => {
+      const ratio = (step + r) / steps;
+      const el = (Date.now() - started) / 1000;
+      const eta = ratio > 0.02 ? Math.max(0, el / ratio - el) : undefined;
+      const now = Date.now();
+      if (!j.lastReport || now - j.lastReport > 300 || r >= 1) { j.lastReport = now; this.status(j, { state: 'running', phase, ratio, eta, current: out.label }); }
+    };
+    let gain = 1, before = null;
+    if (withAudio && s.loudness !== 'none') {
+      const src = this.makeSource(j, srcSpec);
+      before = await this.measure(src, src.channels, j, (r) => progress('mesure', r));
+      src.close();
+      gain = normalizationGain(before, Number(s.loudness));
+      step++;
+    }
+    if (j.canceled) return;
+
+    const meta = { title: j.meta.title, artist: j.meta.artist, album: j.meta.album, comment: j.meta.description, description: j.meta.description, date: j.meta.year, encoder: 'À contre clichés Studio' };
+    let metaFile = null;
+    if (j.chapters.length) {
+      metaFile = path.join(os.tmpdir(), `acc-vmeta-${process.pid}-${j.id}.txt`);
+      const list = j.chapters.slice().sort((a, b) => a.t - b.t);
+      const lines = [';FFMETADATA1'];
+      list.forEach((c, i) => {
+        const end = i + 1 < list.length ? list[i + 1].t : total;
+        lines.push('[CHAPTER]', 'TIMEBASE=1/1000', `START=${Math.round(c.t * 1000)}`, `END=${Math.round(end * 1000)}`, `title=${ffmetaEscape(c.title)}`);
+      });
+      fs.writeFileSync(metaFile, lines.join('\n') + '\n');
+    }
+    const available = media.detectEncoders();
+    const attempt = async (useHw) => {
+      const enc = videoEncoderArgs(v.codec, q, useHw, available, outH, mbps);
+      j.encoder = enc.name;
+      const channels = s.channels === 'mono' ? 1 : 2;
+      const args = ['-hide_banner', '-nostdin', '-y', '-progress', 'pipe:1', '-nostats', '-i', v.path];
+      if (withAudio) args.push('-f', 'f32le', '-ar', String(RATE), '-ac', String(channels), '-i', 'pipe:0');
+      const metaIndex = metaFile ? (withAudio ? 2 : 1) : -1;
+      if (metaFile) args.push('-f', 'ffmetadata', '-i', metaFile);
+      args.push('-filter_complex_script', graphFile, '-map', '[vout]');
+      if (withAudio) args.push('-map', '1:a');
+      if (metaIndex >= 0) args.push('-map_chapters', String(metaIndex));
+      args.push(...enc.args);
+      if (withAudio) args.push(...(ext === 'webm' ? ['-c:a', 'libopus', '-b:a', '160k'] : ['-c:a', 'aac', '-b:a', '192k']), '-ar', '48000');
+      if (ext !== 'webm') args.push('-movflags', '+faststart');
+      for (const [k, val] of Object.entries(meta)) if (val) args.push('-metadata', `${k}=${val}`);
+      args.push(file);
+      const src = withAudio ? this.makeSource(j, srcSpec) : null;
+      const limiter = withAudio ? new StreamLimiter(channels, RATE, CEILING, gain) : null;
+      const after = withAudio ? Array.from({ length: channels }, () => new LoudnessMeter(RATE)) : [];
+      await new Promise((resolve, reject) => {
+        const proc = spawn(ffmpegPath(), args, { stdio: [withAudio ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
+        j.proc = proc;
+        let err = '', outBuf = '';
+        proc.stdout.on('data', (d) => {
+          outBuf = (outBuf + d).slice(-2000);
+          const m = [...outBuf.matchAll(/out_time_us=(\d+)/g)].pop();
+          if (m) progress('encodage', Math.min(1, +m[1] / 1e6 / total));
+        });
+        proc.stderr.on('data', (d) => { err = (err + d).slice(-4000); });
+        proc.on('error', reject);
+        proc.on('close', (code) => {
+          j.proc = null;
+          if (src) src.close();
+          if (j.canceled) { try { fs.unlinkSync(file); } catch (e) { /* rien */ } reject(new Error('annulé')); return; }
+          if (code === 0) resolve(); else reject(new Error(`FFmpeg a échoué (code ${code}, ${enc.name}) : ${err.split('\n').filter(Boolean).slice(-3).join(' / ')}`));
+        });
+        if (!withAudio) return;
+        proc.stdin.on('error', () => { /* FFmpeg arrêté */ });
+        const totalFrames = Math.round(total * RATE);
+        let done = 0;
+        const write = (buf) => new Promise((ok) => {
+          if (proc.stdin.destroyed) { ok(); return; }
+          if (proc.stdin.write(Buffer.from(buf.buffer, buf.byteOffset, buf.byteLength))) ok(); else proc.stdin.once('drain', ok);
+        });
+        const feed = (x) => {
+          const n = x.length / channels;
+          for (let c = 0; c < channels; c++) { const a = new Float32Array(n); for (let i = 0; i < n; i++) a[i] = x[i * channels + c]; after[c].push(a); }
+        };
+        (async () => {
+          while (done < totalFrames && !j.canceled && !proc.stdin.destroyed) {
+            const n = Math.min(CHUNK, totalFrames - done);
+            const x = limiter.process(src.render(j.t0 + done / RATE, n));
+            feed(x);
+            await write(x);
+            done += n;
+            await new Promise((ok) => setImmediate(ok));
+          }
+          if (!j.canceled && !proc.stdin.destroyed) { const tail = limiter.flush(); feed(tail); await write(tail); }
+          proc.stdin.end();
+        })().catch(reject);
+      });
+      return { limiter, after };
+    };
+    let res;
+    try {
+      res = await attempt(v.hw);
+    } catch (e) {
+      if (j.canceled || !v.hw) throw e;
+      // La puce vidéo a refusé : on recommence avec l'encodeur logiciel (plus lent, toujours disponible).
+      this.log(`encodage matériel impossible (${j.encoder}) : ${e.message} — reprise avec l'encodeur logiciel`);
+      try { fs.unlinkSync(file); } catch (er) { /* rien */ }
+      res = await attempt(false);
+    } finally {
+      try { fs.unlinkSync(graphFile); } catch (e) { /* rien */ }
+    }
+    if (metaFile) { try { fs.unlinkSync(metaFile); } catch (e) { /* rien */ } }
+    step = steps;
+    let dur = 0;
+    try { dur = media.probe(file).duration; } catch (e) { /* vérification impossible */ }
+    const r = {
+      file, label: out.label, duration: dur, expected: total, encoder: j.encoder,
+      lufs: withAudio ? combinedIntegrated(res.after) : -Infinity, measuredBefore: before,
+      peakDb: withAudio ? 20 * Math.log10(res.limiter.peak || 1e-9) : -Infinity, size: fs.statSync(file).size,
+      ok: Math.abs(dur - total) < 1,
+    };
+    j.results.push(r);
+    this.log(`export vidéo : ${file} (${dur.toFixed(1)} s, ${j.encoder})`);
+    const ytList = j.youtubeChapters || j.chapters;
+    if (j.youtubeList && ytList.length) {
+      const yt = youtubeChapters(ytList, total);
+      const f = uniqueFile(j.dir, `${j.baseName} - chapitres YouTube`, 'txt');
+      fs.writeFileSync(f, yt.text + '\n');
+      j.youtube = { ...yt, file: f };
+    }
+  }
+
   verify(file, j, onProgress, expected) {
     return new Promise((resolve) => {
       const proc = spawn(ffmpegPath(), ['-hide_banner', '-nostdin', '-i', file, '-f', 'null', '-'], { stdio: ['ignore', 'ignore', 'pipe'] });
@@ -357,4 +533,4 @@ class ExportQueue {
   }
 }
 
-module.exports = { ExportQueue, youtubeChapters, ffmpegPath, FORMATS, uniqueFile, ffmpegArgs, estimateBytes };
+module.exports = { ExportQueue, youtubeChapters, ffmpegPath, FORMATS, uniqueFile, ffmpegArgs, estimateBytes, videoEncoderArgs };

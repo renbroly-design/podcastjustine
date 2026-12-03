@@ -154,9 +154,11 @@ test('Projets : séance, fichiers, sauvegarde sûre, versions, historique', () =
   fs.writeFileSync(path.join(session, '2026-12-02_AContreCliches_Théo_video.mkv'), 'x');
   const { file, project, created } = P.forSession(session);
   assert.ok(created);
-  assert.deepStrictEqual(project.tracks.map((t) => [t.name, t.variant]), [['Justine', 'filtre'], ['Théo', 'filtre']]);
-  assert.ok(fs.existsSync(P.trackPath(file, project.tracks[1].file)));
-  assert.ok(!path.isAbsolute(project.tracks[0].file), 'chemins relatifs, dossier déplaçable');
+  const audio = project.tracks.filter((t) => t.kind !== 'video');
+  assert.deepStrictEqual(audio.map((t) => [t.name, t.variant]), [['Justine', 'filtre'], ['Théo', 'filtre']]);
+  assert.deepStrictEqual(project.tracks.filter((t) => t.kind === 'video').map((t) => t.name), ['Vidéo de Théo']);
+  assert.ok(fs.existsSync(P.trackPath(file, audio[1].file)));
+  assert.ok(!path.isAbsolute(audio[0].file), 'chemins relatifs, dossier déplaçable');
   // Ouvrir de nouveau retrouve le projet existant.
   project.cuts = [{ s: 0.1, e: 0.2 }];
   P.save(file, project);
@@ -180,4 +182,23 @@ test('Projets : séance, fichiers, sauvegarde sûre, versions, historique', () =
   const fp = P.forFiles([song]);
   assert.ok(fp.file.includes('teaser - Post-production'));
   assert.ok(fs.readFileSync(song).equals(before));
+});
+
+test('Vidéos de séance : noms lisibles et ajout aux projets existants', () => {
+  assert.strictEqual(P.videoName('2026-12-02_AContreCliches_Théo_video.mkv'), 'Vidéo de Théo');
+  assert.strictEqual(P.videoName('2026-12-02_AContreCliches_Théo_video-2.mkv'), 'Vidéo de Théo (2)');
+  assert.strictEqual(P.videoName('2026-12-02_AContreCliches_mosaique.mkv'), 'Mosaïque');
+  assert.strictEqual(P.videoName('2026-12-02_AContreCliches_orateur.mkv'), "Plan de l'orateur");
+  const base = tmp();
+  const session = path.join(base, '2026-12-02_10h00_AContreCliches');
+  fs.mkdirSync(session);
+  const w = new WavWriter(path.join(session, '2026-12-02_AContreCliches_Justine_filtre.wav'), 48000);
+  w.write(0, new Float32Array(480)); w.close();
+  const { file, project } = P.forSession(session);
+  assert.strictEqual(project.tracks.length, 1);
+  for (const f of ['2026-12-02_AContreCliches_mosaique.mkv', '2026-12-02_AContreCliches_Justine_video.mkv', '2026-12-02_AContreCliches_orateur.mkv']) fs.writeFileSync(path.join(session, f), 'x');
+  assert.strictEqual(P.syncSessionVideos(file, project), 3);
+  assert.deepStrictEqual(project.tracks.map((t) => t.name), ["Plan de l'orateur", 'Mosaïque', 'Vidéo de Justine', 'Justine']);
+  assert.ok(project.tracks.slice(0, 3).every((t) => t.kind === 'video' && t.mixAudio === false && /son-des-videos/.test(t.file)));
+  assert.strictEqual(P.syncSessionVideos(file, project), 0, 'déjà ajoutées');
 });

@@ -74,7 +74,15 @@ const PostUI = (() => {
 
   // ---------- Projet : utilitaires ----------
   const tracks = () => (project ? project.tracks : []);
-  const visibleTracks = () => tracks().filter((t) => t.included);
+  // Vidéos d'abord, puis les pistes audio.
+  const visibleTracks = () => {
+    const v = tracks().filter((t) => t.included);
+    return [...v.filter((t) => t.kind === 'video'), ...v.filter((t) => t.kind !== 'video')];
+  };
+  // Pistes entendues dans la timeline générale : les pistes audio, et le son des vidéos seulement
+  // quand on l'a choisi (dans une séance, il double les voix déjà enregistrées à part).
+  const masterTracks = () => visibleTracks().filter((t) => t.kind !== 'video' || t.mixAudio);
+  const videoTracks = () => visibleTracks().filter((t) => t.kind === 'video');
   const hiddenTracks = () => tracks().filter((t) => !t.included);
   const trackById = (id) => tracks().find((t) => t.id === id);
   const laneName = (id) => (id === 'master' ? 'timeline générale' : (trackById(id) || {}).name || '');
@@ -163,6 +171,12 @@ const PostUI = (() => {
     }
     stopPlayback(true);
     analyses.clear();
+    videoMedia.clear();
+    thumbCache.clear();
+    previewId = null;
+    $('post-preview').removeAttribute('src');
+    delete $('post-preview').dataset.src;
+    $('post-preview-card').hidden = true;
     userZoomed = false;
     project = res.project;
     projectFile = res.file;
@@ -183,7 +197,9 @@ const PostUI = (() => {
     showTab('post');
     $('post-project-title').focus();
     const n = project.tracks.length;
-    announce(`Projet ${project.name} ouvert : ${n} piste${n > 1 ? 's' : ''}. ${res.created ? 'Nouveau projet créé ; les fichiers d\'origine ne seront jamais modifiés.' : 'Montage repris là où il était.'} Analyse des pistes en cours.`, `Projet ${project.name} ouvert.`);
+    const nv = project.tracks.filter((x) => x.kind === 'video').length;
+    if (res.addedVideos) setTimeout(() => announce(`${res.addedVideos} vidéo${res.addedVideos > 1 ? 's' : ''} de la séance ajoutée${res.addedVideos > 1 ? 's' : ''} au projet ; préparation en cours.`), 2500);
+    announce(`Projet ${project.name} ouvert : ${n} piste${n > 1 ? 's' : ''}${nv ? `, dont ${nv} vidéo${nv > 1 ? 's' : ''}` : ''}. ${res.created ? 'Nouveau projet créé ; les fichiers d\'origine ne seront jamais modifiés.' : 'Montage repris là où il était.'} Analyse des pistes en cours.`, `Projet ${project.name} ouvert.`);
   }
 
   // Avant d'ouvrir un autre projet : arrêter la lecture et enregistrer celui en cours.
@@ -199,6 +215,12 @@ const PostUI = (() => {
     project = null;
     projectFile = null;
     analyses.clear();
+    videoMedia.clear();
+    thumbCache.clear();
+    previewId = null;
+    $('post-preview').removeAttribute('src');
+    delete $('post-preview').dataset.src;
+    $('post-preview-card').hidden = true;
     history = { stack: [], index: -1 };
     sel = null;
     updateUndoUi();
@@ -230,32 +252,30 @@ const PostUI = (() => {
     fill($('post-recent'), 'post-recent-empty', recent, (r) => `Reprendre le projet ${r.name}`, async (r) => { await beforeSwitch(); loadResult(await studio.post.openProject(r.file)); });
   }
 
-  // ---------- Analyse et conversion des pistes ----------
-  async function convertTrack(t) {
-    const a = { progress: 0, converting: true };
-    analyses.set(t.file, a);
-    renderLaneStatus(t);
-    const bytes = await studio.post.readBytes(t.convertFrom);
-    const ctx = new AudioContext({ sampleRate: RATE });
-    let buf;
-    try { buf = await ctx.decodeAudioData(bytes); } finally { ctx.close(); }
-    const id = await studio.post.wavOpen(t.file, RATE);
-    const CH = RATE * 10;
-    const chans = [];
-    for (let c = 0; c < buf.numberOfChannels; c++) chans.push(buf.getChannelData(c));
-    for (let i = 0; i < buf.length; i += CH) {
-      const n = Math.min(CH, buf.length - i);
-      const out = new Float32Array(n);
-      for (const ch of chans) for (let k = 0; k < n; k++) out[k] += ch[i + k] / chans.length;
-      await studio.post.wavWrite(id, out);
-      a.progress = (i + n) / buf.length / 2;
+  // ---------- Préparation et analyse des pistes ----------
+  // Les vidéos (aperçu, vignettes, son) et les conversions passent une par une, pour ne pas
+  // surcharger l'ordinateur ; l'analyse des pistes audio, rapide, se fait en parallèle.
+  let prepareChain = Promise.resolve();
+  const videoMedia = new Map(); // id de piste -> informations de la vidéo préparée
+
+  function prepareTrack(t, a) {
+    const job = prepareChain.then(async () => {
+      a.preparing = true;
+      a.progress = 0;
       renderLaneStatus(t);
-    }
-    await studio.post.wavClose(id);
-    // La conversion fait partie de l'ouverture : pas d'entrée dans l'historique.
-    for (const s of history.stack) { const st = JSON.parse(s.state); for (const x of st.tracks) if (x.id === t.id) delete x.convertFrom; s.state = JSON.stringify(st); }
-    delete t.convertFrom;
-    saveSoon();
+      const res = await studio.post.prepare({ id: t.id, kind: t.kind, name: t.name, file: t.file, video: t.video, convertFrom: t.convertFrom });
+      a.preparing = false;
+      if (!res.ok) throw new Error(res.message);
+      if (res.media) { videoMedia.set(t.id, res.media); refreshPreviewChoices(); }
+      if (t.convertFrom) {
+        // La conversion fait partie de l'ouverture : pas d'entrée dans l'historique.
+        for (const st of history.stack) { const x = JSON.parse(st.state); for (const y of x.tracks) if (y.id === t.id) delete y.convertFrom; st.state = JSON.stringify(x); }
+        delete t.convertFrom;
+        saveSoon();
+      }
+    });
+    prepareChain = job.catch(() => {});
+    return job;
   }
 
   async function ensureAnalyses() {
@@ -265,7 +285,7 @@ const PostUI = (() => {
       analyses.set(t.file, a);
       (async () => {
         try {
-          if (t.convertFrom) await convertTrack(t);
+          if (t.kind === 'video' || t.convertFrom) await prepareTrack(t, a);
           const cur = analyses.get(t.file) || a;
           const res = await studio.post.analyze(t.id, t.file);
           if (!res.ok) throw new Error(res.message);
@@ -273,7 +293,6 @@ const PostUI = (() => {
           cur.peaks = new Int16Array(res.peaks);
           cur.spec = new Uint8Array(res.spec);
           cur.progress = 1;
-          cur.converting = false;
           analyses.set(t.file, cur);
           if (!userZoomed) fitAll();
           renderAll();
@@ -355,6 +374,7 @@ const PostUI = (() => {
     box.appendChild(buildLane('master'));
     for (const t of visibleTracks()) box.appendChild(buildLane(t.id));
     $('post-hidden-btn').textContent = `Pistes masquées (${hiddenTracks().length})`;
+    refreshPreviewChoices();
     applyDisplayPrefs();
     renderAll();
     if (!document.querySelector(`.lane[data-lane="${CSS.escape(focused)}"]`)) focusLane = 'master';
@@ -377,18 +397,27 @@ const PostUI = (() => {
     const titleId = `lane-title-${id}`;
     const lane = el('div', { class: 'lane' + (isMaster ? ' master' : ''), 'data-lane': id });
     const head = el('div', { class: 'lane-head' });
-    head.appendChild(el('h3', { id: titleId, text: isMaster ? 'Timeline générale (toutes les pistes incluses)' : t.name }));
+    head.appendChild(el('h3', { id: titleId, text: isMaster ? 'Timeline générale (toutes les pistes incluses)' : t.kind === 'video' ? `${t.name} (vidéo et son)` : t.name }));
+    if (!isMaster && t.kind === 'video') lane.classList.add('video');
     const ctrl = el('div', { class: 'lane-controls' });
     if (!isMaster) {
       const incId = `inc-${id}`;
       const inc = el('input', { type: 'checkbox', id: incId, checked: true });
       inc.addEventListener('change', () => setIncluded(id, inc.checked));
       ctrl.appendChild(el('span', { class: 'check' }, inc, el('label', { for: incId, text: 'Inclure dans le montage' })));
+      if (t.kind === 'video') {
+        const mixId = `mix-${id}`;
+        const mix = el('input', { type: 'checkbox', id: mixId });
+        mix.checked = !!t.mixAudio;
+        mix.addEventListener('change', () => setMixAudio(id, mix.checked));
+        ctrl.appendChild(el('span', { class: 'check' }, mix, el('label', { for: mixId, text: 'Son de la vidéo dans la timeline générale' })));
+        ctrl.appendChild(el('button', { type: 'button', class: 'small', text: "Voir dans l'aperçu", 'aria-label': `Voir ${t.name} dans l'aperçu vidéo`, on: { click: () => setPreviewSource(id, true) } }));
+      }
       const vId = `view-${id}`;
       const sel1 = el('select', { id: vId }, el('option', { value: 'wave', text: "Forme d'onde" }), el('option', { value: 'spectro', text: 'Spectrogramme' }));
       sel1.value = t.view || 'wave';
       sel1.addEventListener('change', () => setView(id, sel1.value));
-      ctrl.appendChild(el('span', { class: 'inline' }, el('label', { for: vId, text: 'Affichage' }), sel1));
+      ctrl.appendChild(el('span', { class: 'inline' }, el('label', { for: vId, text: t.kind === 'video' ? 'Affichage du son' : 'Affichage' }), sel1));
       if (t.variants && t.variants.filtre && t.variants.brut) {
         const varId = `var-${id}`;
         const sel2 = el('select', { id: varId }, el('option', { value: 'filtre', text: 'Filtrée' }), el('option', { value: 'brut', text: 'Brute' }));
@@ -493,7 +522,7 @@ const PostUI = (() => {
     return palette;
   }
 
-  function laneTracks(id) { return id === 'master' ? visibleTracks() : [trackById(id)].filter(Boolean); }
+  function laneTracks(id) { return id === 'master' ? masterTracks() : [trackById(id)].filter(Boolean); }
 
   // Morceaux d'origine couvrant la colonne de pixels [ta, tb) du montage.
   function columnSources(segs, ta, tb, ptr) {
@@ -532,6 +561,12 @@ const PostUI = (() => {
     const list = laneTracks(id);
     const track = id === 'master' ? null : list[0];
 
+    // Vidéo : bande d'images en haut, son en dessous (un seul bloc, toujours lié).
+    let top = 0;
+    if (track && track.kind === 'video') {
+      top = Math.round(H * 0.55);
+      drawThumbs(g, track, segs, t0, v, W, top, c);
+    }
     const showSpec = track && track.view === 'spectro';
     const pairs = list.map((t) => [t, analyses.get(t.file)]).filter(([, a]) => a && a.meta);
     const an = pairs.map(([, a]) => a);
@@ -539,7 +574,7 @@ const PostUI = (() => {
     const silencedAt = (t, src) => t.silences.some((r) => src >= r.s && src < r.e);
     if (showSpec && an[0]) {
       const a = an[0];
-      const img = g.createImageData(Math.round(W * dpr), Math.round(H * dpr));
+      const img = g.createImageData(Math.round(W * dpr), Math.max(1, Math.round((H - top) * dpr)));
       const pal = getPalette();
       const bands = a.meta.bands;
       const IW = img.width, IH = img.height;
@@ -561,11 +596,12 @@ const PostUI = (() => {
           img.data[p] = pal[q]; img.data[p + 1] = pal[q + 1]; img.data[p + 2] = pal[q + 2]; img.data[p + 3] = 255;
         }
       }
-      g.putImageData(img, 0, 0);
+      g.putImageData(img, 0, Math.round(top * dpr));
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
     } else if (an.length) {
       // Forme d'onde (enveloppe min/max ; sur la timeline générale, toutes les pistes incluses).
-      const mid = H / 2;
+      const half = (H - top) / 2;
+      const mid = top + half;
       g.fillStyle = id === 'master' ? c.waveDim : c.wave;
       const ptr = { i: 0 };
       for (let x = 0; x < W; x++) {
@@ -584,7 +620,7 @@ const PostUI = (() => {
             }
           }
         }
-        const y0 = mid - (mx / 32767) * mid * 0.95, y1 = mid - (mn / 32767) * mid * 0.95;
+        const y0 = mid - (mx / 32767) * half * 0.95, y1 = mid - (mn / 32767) * half * 0.95;
         g.fillRect(x, y0, 1, Math.max(1, y1 - y0));
       }
       g.fillStyle = c.join;
@@ -643,6 +679,88 @@ const PostUI = (() => {
     placeSelPlay(id);
   }
 
+  // ---------- Aperçu vidéo ----------
+  let previewId = null;
+  let previewSeekAt = 0;
+
+  function refreshPreviewChoices() {
+    if (!project) return;
+    const list = videoTracks().filter((t) => videoMedia.has(t.id));
+    $('post-preview-card').hidden = list.length === 0;
+    const sel = $('post-preview-source');
+    sel.textContent = '';
+    for (const t of list) sel.appendChild(el('option', { value: t.id, text: t.name }));
+    if (!list.length) { previewId = null; return; }
+    const want = list.some((t) => t.id === previewId) ? previewId : list.some((t) => t.id === project.previewTrack) ? project.previewTrack : list[0].id;
+    setPreviewSource(want, false);
+  }
+
+  function setPreviewSource(id, speak) {
+    const m = videoMedia.get(id);
+    const t = trackById(id);
+    if (!m || !t) { if (speak) announce('Cette vidéo est encore en préparation.'); return; }
+    previewId = id;
+    $('post-preview-source').value = id;
+    const vid = $('post-preview');
+    if (vid.dataset.src !== m.proxyUrl) { vid.dataset.src = m.proxyUrl; vid.src = m.proxyUrl; }
+    vid.setAttribute('aria-label', `Aperçu de ${t.name} : image seulement, le son vient du montage`);
+    if (project.previewTrack !== id) { project.previewTrack = id; saveSoon(); }
+    syncPreview(true);
+    if (speak) { $('post-preview-card').scrollIntoView({ block: 'nearest' }); announce(`Aperçu : ${t.name}.`); }
+  }
+
+  function syncPreview(force) {
+    const vid = $('post-preview');
+    if (!previewId || !vid.src || !project) return;
+    const src = T.toSource(playhead, project.cuts);
+    const now = performance.now();
+    if (playing && !reverse) {
+      if (Math.abs(vid.playbackRate - speed) > 0.01) vid.playbackRate = speed;
+      if (vid.paused) vid.play().catch(() => {});
+      if (Math.abs(vid.currentTime - src) > 0.3 && now - previewSeekAt > 400) { previewSeekAt = now; vid.currentTime = src; }
+    } else {
+      if (!vid.paused) vid.pause();
+      if ((force || now - previewSeekAt > 120) && Math.abs(vid.currentTime - src) > 0.03) { previewSeekAt = now; vid.currentTime = src; }
+    }
+  }
+
+  // ---------- Vignettes des vidéos ----------
+  const thumbCache = new Map(); // id -> Map(index -> ImageBitmap | 'loading')
+  function drawThumbs(g, track, segs, t0, v, W, H, c) {
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, W, H);
+    const m = videoMedia.get(track.id);
+    if (!m || !m.thumbs) return;
+    const tw = Math.max(16, Math.round(H * ((m.proxyW || 16) / (m.proxyH || 9))));
+    let cache = thumbCache.get(track.id);
+    if (!cache) { cache = new Map(); thumbCache.set(track.id, cache); }
+    const missing = [];
+    for (let x = 0; x < W; x += tw) {
+      const tl = t0 + (x + tw / 2) / v.pps;
+      const src = T.toSource(tl, project.cuts);
+      const k = Math.max(0, Math.min(m.thumbs - 1, Math.round(src / m.thumbInterval)));
+      const bmp = cache.get(k);
+      if (bmp && bmp !== 'loading') g.drawImage(bmp, x, 0, tw, H);
+      else if (!bmp) { cache.set(k, 'loading'); missing.push(k); }
+    }
+    g.strokeStyle = c.bg;
+    g.lineWidth = 1;
+    g.beginPath(); g.moveTo(0, H); g.lineTo(W, H); g.stroke();
+    if (missing.length) loadThumbs(track.id, m.dir, missing.slice(0, 80));
+    void segs;
+  }
+
+  async function loadThumbs(id, dir, indexes) {
+    const bufs = await studio.post.thumbs(dir, indexes);
+    const cache = thumbCache.get(id);
+    if (!cache) return;
+    await Promise.all(bufs.map(async (b, i) => {
+      if (!b) { cache.delete(indexes[i]); return; }
+      try { cache.set(indexes[i], await createImageBitmap(new Blob([b], { type: 'image/jpeg' }))); } catch (e) { cache.delete(indexes[i]); }
+    }));
+    scheduleDraw(id);
+  }
+
   function renderLaneStatus(t) { renderLaneStatusById(t.id); renderLaneStatusById('master'); }
   function renderLaneStatusById(id) {
     const body = document.querySelector(`.lane-body[data-lane="${CSS.escape(id)}"]`);
@@ -654,9 +772,9 @@ const PostUI = (() => {
     p.hidden = false;
     const err = waiting.find((a) => a && a.error);
     if (err) { p.textContent = 'Erreur : ' + err.error; return; }
-    const conv = waiting.find((a) => a && a.converting);
+    const prep = waiting.find((a) => a && a.preparing);
     const pr = Math.round((waiting.reduce((s, a) => s + ((a && a.progress) || 0), 0) / waiting.length) * 100);
-    p.textContent = `${conv ? 'Conversion et analyse' : 'Analyse'} en cours… ${pr} %`;
+    p.textContent = prep ? `Préparation en cours (aperçu, vignettes, son)… ${pr} %` : waiting.some((a) => !a || (!a.preparing && a.progress === 0)) && list.some((t) => t.kind === 'video') ? 'En attente de préparation…' : `Analyse en cours… ${pr} %`;
   }
 
   function placeSelPlay(id) {
@@ -683,6 +801,7 @@ const PostUI = (() => {
       ph.style.transform = `translateX(${x}px)`;
     }
     $('post-position').textContent = T.clock(playhead);
+    syncPreview(false);
   }
 
   function updateTimes() { $('post-duration').textContent = T.clock(duration()); }
@@ -892,6 +1011,17 @@ const PostUI = (() => {
     announce(`${t.name} : ${value === 'spectro' ? 'spectrogramme' : "forme d'onde"}.`);
   }
 
+  function setMixAudio(id, on) {
+    const t = trackById(id);
+    if (!t || !!t.mixAudio === on) return;
+    stopPlayback(true);
+    commit(on ? `Son de ${t.name} ajouté à la timeline générale` : `Son de ${t.name} retiré de la timeline générale`, (p) => {
+      p.tracks.find((y) => y.id === id).mixAudio = on;
+    }, { brief: on ? 'Son ajouté.' : 'Son retiré.' });
+    const c = $(`mix-${id}`);
+    if (c && c.checked !== on) c.checked = on;
+  }
+
   function setVariant(id, value) {
     const t = trackById(id);
     if (!t || !t.variants || !t.variants[value] || t.variant === value) return;
@@ -961,7 +1091,7 @@ const PostUI = (() => {
   function playScope() {
     const r = selectionRange();
     const lane = r ? r.lane : focusLane;
-    const list = lane === 'master' ? visibleTracks() : [trackById(lane)].filter(Boolean);
+    const list = lane === 'master' ? masterTracks() : [trackById(lane)].filter(Boolean);
     let from = playhead, to = duration();
     if (r) {
       from = playhead >= r.a && playhead < r.b - 0.05 ? playhead : r.a;
@@ -1054,6 +1184,7 @@ const PostUI = (() => {
     playing = false;
     $('post-play').textContent = 'Lire';
     $('post-play').setAttribute('aria-pressed', 'false');
+    syncPreview(true);
     if (sel) placeSelPlay(sel.lane);
     if (was && !quiet) updatePlayheads();
     return was;
@@ -1258,7 +1389,11 @@ const PostUI = (() => {
         { id: 'gain-down', label: "Niveau d'export −1 dB" },
         { id: 'gain-reset', label: "Niveau d'export d'origine (0 dB)", enabled: !!t.gainDb },
         { type: 'separator' },
-        { id: 'export-track', label: `Exporter ${t.name} seule…` },
+        ...(t.kind === 'video' ? [
+          { id: 'preview', label: "Voir cette vidéo dans l'aperçu" },
+          { id: 'mix-audio', label: 'Son de la vidéo dans la timeline générale', checked: !!t.mixAudio },
+          { id: 'export-track', label: `Exporter la vidéo « ${t.name} »…` },
+        ] : [{ id: 'export-track', label: `Exporter ${t.name} seule…` }]),
         { id: 'exclude', label: `Exclure ${t.name} du montage et la masquer (I)` },
       );
     } else {
@@ -1267,7 +1402,8 @@ const PostUI = (() => {
         { type: 'separator' },
         { label: `Pistes masquées (${hidden.length})`, enabled: hidden.length > 0, submenu: hidden.map((h) => ({ id: 'show:' + h.id, label: `Réafficher ${h.name}` })) },
         { id: 'add-files', label: 'Ajouter des fichiers audio au projet…' },
-        { id: 'export', label: `Exporter… (${mod} + E)` },
+        { id: 'export', label: `Exporter le son… (${mod} + E)` },
+        { id: 'export-video', label: `Exporter une vidéo… (${mod} + Alt + E)` },
       );
     }
     items.push(
@@ -1316,7 +1452,10 @@ const PostUI = (() => {
       case 'add-files': addFiles(); break;
       case 'export': openExport(); break;
       case 'export-selection': openExport({ selection: true }); break;
-      case 'export-track': openExport({ track: id }); break;
+      case 'export-track': { const tr = trackById(id); if (tr && tr.kind === 'video') openVideoExport({ track: id }); else openExport({ track: id }); break; }
+      case 'export-video': openVideoExport(); break;
+      case 'preview': setPreviewSource(id, true); break;
+      case 'mix-audio': { const tr = trackById(id); if (tr) setMixAudio(id, !tr.mixAudio); break; }
       case 'undo': undo(); break;
       case 'redo': redo(); break;
       case 'position': announce(`Position : ${sayT(playhead)} sur ${T.say(duration())}.`); break;
@@ -1567,9 +1706,9 @@ const PostUI = (() => {
     for (const t of visibleTracks()) {
       const id = `exp-tr-${t.id}`;
       const cb = el('input', { type: 'checkbox', id, value: t.id });
-      cb.checked = opts.track ? t.id === opts.track : true;
+      cb.checked = opts.track ? t.id === opts.track : (t.kind !== 'video' || !!t.mixAudio);
       cb.addEventListener('change', () => { renderPlacement(false); updateExportSummary(); });
-      box.appendChild(el('div', { class: 'field check' }, cb, el('label', { for: id, text: `${t.name}${t.gainDb ? ` (niveau ${dbText(t.gainDb)})` : ''}` })));
+      box.appendChild(el('div', { class: 'field check' }, cb, el('label', { for: id, text: `${t.kind === 'video' ? `Son de « ${t.name} »` : t.name}${t.gainDb ? ` (niveau ${dbText(t.gainDb)})` : ''}` })));
     }
     const r = selectionRange();
     $('exp-range-sel').disabled = !r;
@@ -1771,6 +1910,139 @@ const PostUI = (() => {
     studio.post.onExportStatus(renderExport);
   }
 
+
+  // ---------- Export vidéo ----------
+  const DEFAULT_VIDEO = { sound: 'original', channels: 'stereo', loudness: '-14', fadeIn: '0', fadeOut: '0', format: 'mp4-h264', res: 'source', quality: 'high', hw: true, chapters: true, youtube: true, dirMode: 'project', dir: '' };
+  let vxDir = '';
+  let encodersInfo = null;
+
+  function videoPrefs() { return { ...DEFAULT_VIDEO, ...(prefs.videoExport || {}) }; }
+
+  function vxRange() {
+    const r = selectionRange();
+    return $('vx-range-sel').checked && r ? { t0: r.a, t1: r.b, part: true } : { t0: 0, t1: duration(), part: false };
+  }
+
+  function updateVideoSummary() {
+    const sound = $('vx-sound').value;
+    $('vx-tracks-wrap').hidden = !(sound === 'mix' || sound === 'both');
+    const { t0, t1 } = vxRange();
+    const ch = exportChapters(t0, t1);
+    $('vx-chapters-label').textContent = `Inclure les chapitres dans la vidéo (${ch.length})`;
+    $('vx-chapters').disabled = !ch.length || $('vx-format').value.startsWith('webm');
+    $('vx-youtube').disabled = !ch.length;
+    const t = trackById($('vx-source').value);
+    const mixIds = [...document.querySelectorAll('#vx-tracks input:checked')].map((c) => c.value);
+    const needMix = (sound === 'mix' || sound === 'both') && !mixIds.length;
+    $('vx-go').disabled = !t || needMix;
+    $('vx-summary').textContent = !t ? 'Aucune vidéo prête.' : needMix ? 'Cochez au moins une piste pour la piste fusionnée.'
+      : `Vidéo « ${t.name} », ${$('vx-format').selectedOptions[0].textContent.split(' (')[0]}, durée ${T.say(t1 - t0)}.`;
+  }
+
+  async function openVideoExport(opts = {}) {
+    if (!project) { announce("Ouvrez d'abord un projet."); return; }
+    const vids = videoTracks().filter((t) => videoMedia.has(t.id));
+    if (!vids.length) { announce(videoTracks().length ? 'Les vidéos sont encore en préparation : réessayez dans un moment.' : 'Ce projet ne contient pas de vidéo. Ajoutez-en une avec « Ajouter des fichiers audio ou vidéo ».', null, true); return; }
+    const vp = videoPrefs();
+    const sel = $('vx-source');
+    sel.textContent = '';
+    for (const t of vids) sel.appendChild(el('option', { value: t.id, text: t.name }));
+    const want = opts.track && vids.some((t) => t.id === opts.track) ? opts.track : vids.some((t) => t.name === vp.lastSourceName) ? vids.find((t) => t.name === vp.lastSourceName).id : (vids.find((t) => t.id === previewId) || vids[0]).id;
+    sel.value = want;
+    const r = selectionRange();
+    $('vx-range-sel').disabled = !r;
+    $('vx-range-sel-label').textContent = r ? `Seulement la sélection, de ${T.clock(r.a)} à ${T.clock(r.b)}` : 'Seulement la sélection (aucune sélection)';
+    $('vx-range-all-label').textContent = `Tout le montage (${T.say(duration())})`;
+    $('vx-range-all').checked = !(opts.selection && r);
+    $('vx-range-sel').checked = !!(opts.selection && r);
+    $('vx-sound').value = vp.sound;
+    const box = $('vx-tracks');
+    box.textContent = '';
+    for (const t of visibleTracks().filter((x) => x.kind !== 'video' || x.mixAudio)) {
+      const id = `vx-tr-${t.id}`;
+      const cb = el('input', { type: 'checkbox', id, value: t.id });
+      cb.checked = true;
+      cb.addEventListener('change', updateVideoSummary);
+      box.appendChild(el('div', { class: 'field check' }, cb, el('label', { for: id, text: t.kind === 'video' ? `Son de « ${t.name} »` : t.name })));
+    }
+    for (const k of ['channels', 'loudness', 'fadein', 'fadeout', 'format', 'res', 'quality']) {
+      const key = { fadein: 'fadeIn', fadeout: 'fadeOut' }[k] || k;
+      $(`vx-${k}`).value = vp[key];
+    }
+    $('vx-hw').checked = !!vp.hw;
+    $('vx-chapters').checked = !!vp.chapters;
+    $('vx-youtube').checked = !!vp.youtube;
+    $('vx-title-input').value = (project.exportMeta && project.exportMeta.title) || defaultTitle();
+    vxDir = vp.dirMode === 'custom' && vp.dir ? vp.dir : await studio.post.exportDefaultDir();
+    $('vx-dir').value = vxDir;
+    updateVideoSummary();
+    $('post-video-dialog').showModal();
+    $('vx-source').focus();
+    announce("Fenêtre d'export vidéo ouverte. Les réglages de la dernière fois sont repris.", 'Exporter une vidéo.');
+    if (!encodersInfo) {
+      encodersInfo = await studio.post.encoders();
+      const hw = encodersInfo.filter((e) => /videotoolbox|nvenc|qsv|amf/.test(e));
+      $('vx-hw-help').textContent = hw.length
+        ? `Puce vidéo disponible (${hw.map((e) => ({ videotoolbox: 'Apple', nvenc: 'NVIDIA', qsv: 'Intel', amf: 'AMD' })[e.split('_')[1]] || e).filter((x, i, a) => a.indexOf(x) === i).join(', ')}). En cas de souci, l'app repasse toute seule à l'encodage classique.`
+        : "Aucune puce vidéo utilisable n'a été trouvée : l'encodage classique sera utilisé (plus lent).";
+    }
+  }
+
+  async function startVideoExport() {
+    const t = trackById($('vx-source').value);
+    const m = videoMedia.get(t.id);
+    const { t0, t1, part } = vxRange();
+    const sound = $('vx-sound').value;
+    const mixIds = [...document.querySelectorAll('#vx-tracks input:checked')].map((c) => c.value);
+    const [container, codec] = $('vx-format').value.split('-');
+    const settings = { channels: $('vx-channels').value, loudness: $('vx-loudness').value, fadeIn: $('vx-fadein').value, fadeOut: $('vx-fadeout').value };
+    const defaultDir = await studio.post.exportDefaultDir();
+    prefs.videoExport = {
+      ...videoPrefs(), sound, ...settings, format: $('vx-format').value, res: $('vx-res').value, quality: $('vx-quality').value,
+      hw: $('vx-hw').checked, chapters: $('vx-chapters').checked, youtube: $('vx-youtube').checked, lastSourceName: t.name,
+      dirMode: vxDir && vxDir !== defaultDir ? 'custom' : 'project', dir: vxDir,
+    };
+    savePrefs();
+    const title = $('vx-title-input').value.trim() || defaultTitle();
+    project.exportMeta = { ...(project.exportMeta || {}), title };
+    saveSoon();
+    const chapters = exportChapters(t0, t1);
+    const ids = [...new Set([t.id, ...mixIds])];
+    const placements = (project.exportPlacement && project.exportPlacement[settings.channels]) || {};
+    const base = `${(project.exportMeta && project.exportMeta.episode) ? project.exportMeta.episode + ' - ' : ''}${title}${part ? ' - extrait' : ''}`;
+    const req = {
+      label: `${base} — vidéo « ${t.name} » (${$('vx-format').selectedOptions[0].textContent.split(' (')[0]})`,
+      baseName: base,
+      dir: vxDir || undefined,
+      tracks: ids.map((id) => {
+        const x = trackById(id);
+        const a = analyses.get(x.file);
+        return { id, name: x.name, file: x.file, gainDb: x.gainDb || 0, silences: x.silences, roomTone: a && a.meta ? a.meta.roomTone : null };
+      }),
+      cuts: project.cuts, t0, t1, settings, placements,
+      meta: { title, artist: exportPrefs().artist, album: exportPrefs().album, description: (project.exportMeta || {}).description || '', year: (project.exportMeta || {}).year || '' },
+      chapters: $('vx-chapters').checked && container !== 'webm' ? chapters : [],
+      youtubeChapters: chapters,
+      youtubeList: $('vx-youtube').checked && chapters.length > 0,
+      outputs: [{ kind: 'video', label: t.name, trackIds: [], fileBase: `${base} - ${t.name}` }],
+      video: { videoRel: t.video, trackId: t.id, mixIds, sound, container, codec, resolution: $('vx-res').value, quality: $('vx-quality').value, hw: $('vx-hw').checked, fps: m.fps, height: m.h },
+    };
+    const res = await studio.post.exportStart(req);
+    if (!res.ok) { announce('Export impossible : ' + res.message, null, true); return; }
+    exportJobs.set(res.id, { label: req.label, dir: res.dir, last: -1 });
+    renderExport({ id: res.id, label: req.label, state: 'queued', ratio: 0, dir: res.dir, results: [] });
+    announce(`Export vidéo lancé : ${req.label}. Vous pouvez continuer à travailler ; la fin sera annoncée.`, 'Export vidéo lancé.');
+  }
+
+  function initVideoExport() {
+    for (const id of ['vx-source', 'vx-sound', 'vx-format', 'vx-res', 'vx-quality', 'vx-channels', 'vx-loudness']) $(id).addEventListener('change', updateVideoSummary);
+    for (const rb of document.querySelectorAll('input[name="vx-range"]')) rb.addEventListener('change', updateVideoSummary);
+    $('vx-dir-pick').addEventListener('click', async () => { const d = await studio.post.pickExportDir(vxDir); if (d) { vxDir = d; $('vx-dir').value = d; announce('Dossier choisi.'); } });
+    $('vx-dir-reset').addEventListener('click', async () => { vxDir = await studio.post.exportDefaultDir(); $('vx-dir').value = vxDir; announce('Dossier « Exports » du projet.'); });
+    const dlg = $('post-video-dialog');
+    dlg.addEventListener('close', () => { if (dlg.returnValue === 'ok') startVideoExport(); focusBody(focusLane); });
+  }
+
   // ---------- Commandes des menus ----------
   async function menu(action) {
     if (action !== 'diagnostic') showTab('post');
@@ -1785,6 +2057,7 @@ const PostUI = (() => {
       case 'hidden': if (project) showHidden(); break;
       case 'close': if (project) closeProject(); break;
       case 'diagnostic': diagnostic(); break;
+      case 'export-video': openVideoExport(); break;
       case 'export': openExport(); break;
       case 'export-selection': openExport({ selection: true }); break;
       default:
@@ -1808,7 +2081,8 @@ const PostUI = (() => {
     [`${mod} + 1 / ${mod} + 2`, 'Onglet Production / Post-production'],
     [`${mod} + O`, 'Ouvrir une séance enregistrée'],
     [`${mod} + S`, 'Enregistrer le projet'],
-    [`${mod} + E`, 'Exporter (pistes séparées, piste fusionnée, formats, volume, chapitres…)'],
+    [`${mod} + E`, 'Exporter le son (pistes séparées, piste fusionnée, formats, volume, chapitres…)'],
+    [`${mod} + Alt + E`, 'Exporter une vidéo (découpée selon le montage, son au choix)'],
     [`${mod} + Maj + S`, 'Enregistrer une nouvelle version'],
     [`${mod} + Z / ${isMac ? 'Cmd + Maj + Z' : 'Ctrl + Y'}`, 'Annuler / Rétablir (avec le nom de l\'action)'],
     ['Espace ou Entrée', 'Lire ou mettre en pause (la sélection si elle existe)'],
@@ -1840,7 +2114,9 @@ const PostUI = (() => {
     $('post-open-project').addEventListener('click', () => menu('open-project'));
     $('post-save').addEventListener('click', () => menu('save'));
     $('post-export').addEventListener('click', () => menu('export'));
+    $('post-export-video').addEventListener('click', () => menu('export-video'));
     initExport();
+    initVideoExport();
     $('post-save-version').addEventListener('click', () => menu('save-version'));
     $('post-add-files').addEventListener('click', () => menu('add-files'));
     $('post-hidden-btn').addEventListener('click', showHidden);
@@ -1850,6 +2126,7 @@ const PostUI = (() => {
     $('post-fwd').addEventListener('click', () => moveHead(5, false));
     $('post-end-btn').addEventListener('click', () => { setPlayhead(duration()); announce('Fin.'); });
     $('post-play').addEventListener('click', togglePlay);
+    $('post-preview-source').addEventListener('change', () => setPreviewSource($('post-preview-source').value, true));
     $('post-zoom-in').addEventListener('click', () => zoom('all', 2));
     $('post-zoom-out').addEventListener('click', () => zoom('all', 0.5));
     $('post-zoom-fit').addEventListener('click', () => zoomFit('all'));
@@ -1869,7 +2146,7 @@ const PostUI = (() => {
       const t = trackById(trackId);
       if (!t) return;
       const a = analyses.get(t.file);
-      if (a) { a.progress = a.converting ? 0.5 + ratio / 2 : ratio; renderLaneStatus(t); }
+      if (a) { a.progress = ratio; renderLaneStatus(t); }
     });
     window.addEventListener('resize', () => { if (project && active) { if (!userZoomed) fitAll(); renderAll(); } });
     window.addEventListener('pagehide', () => { if (project) studio.post.save(project, history); });

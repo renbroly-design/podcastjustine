@@ -46,6 +46,14 @@ for (const [name, voice, at] of [['Justine', va, 24000], ['Théo', vb, va.length
   }
 }
 const totalSec = N / 48000;
+// Vidéo « plan de l'orateur » comme celles de l'app (MKV, H.264 + Opus), même durée.
+{
+  const { spawnSync } = await import('node:child_process');
+  const ff = require(join(root, 'app/lib/post/ffmpeg.js')).ffmpegPath();
+  const r = spawnSync(ff, ['-hide_banner', '-y', '-f', 'lavfi', '-i', `testsrc2=s=640x360:r=30:d=${totalSec.toFixed(2)}`, '-f', 'lavfi', '-i', `sine=f=440:d=${totalSec.toFixed(2)}:sample_rate=48000`,
+    '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'libopus', join(session, '2026-12-03_AContreCliches_orateur.mkv')]);
+  if (r.status !== 0) throw new Error('vidéo de test : ' + r.stderr);
+}
 
 const userData = join(tmp, 'config', 'A contre cliche Studio');
 fs.mkdirSync(userData, { recursive: true });
@@ -85,6 +93,15 @@ try {
   const announced = () => page.evaluate(() => document.querySelector('#announcer').textContent + ' | ' + document.querySelector('#alerter').textContent);
 
   await page.waitForSelector('#tab-post');
+  // Toutes les annonces faites au lecteur d'écran sont gardées pour les vérifications.
+  await page.evaluate(() => {
+    window.__ann = [];
+    for (const id of ['announcer', 'alerter']) {
+      const el = document.getElementById(id);
+      new MutationObserver(() => { if (el.textContent) window.__ann.push(el.textContent); }).observe(el, { childList: true, characterData: true, subtree: true });
+    }
+  });
+  const announcedAll = () => page.evaluate(() => window.__ann.join(' | '));
   await click('#tab-post');
   await wait(() => !document.querySelector('#post-panel').hidden);
   check(true, 'Onglet Post-production affiché');
@@ -93,14 +110,29 @@ try {
   check(/2026-12-03_10h00/.test(sessionLabel), `Séance récente proposée : « ${sessionLabel} »`);
 
   await click('#post-sessions button');
-  await wait(() => document.querySelectorAll('.lane').length === 3);
-  check(true, 'Projet ouvert : timeline générale + 2 pistes');
+  await wait(() => document.querySelectorAll('.lane').length === 4);
+  check(true, 'Projet ouvert : timeline générale + 1 vidéo + 2 pistes');
   await wait(() => PostUI._state().analyses.every(([, ok]) => ok));
   check(true, 'Analyse des pistes terminée');
   const projFile = join(session, 'Post-production', 'projet.json');
   check(fs.existsSync(projFile), 'Projet créé dans le sous-dossier « Post-production » de la séance');
   const names = await page.$$eval('.lane-head h3', (hs) => hs.map((h) => h.textContent));
-  check(names.join('|') === 'Timeline générale (toutes les pistes incluses)|Justine|Théo', `Ordre des timelines : ${names.join(', ')}`);
+  check(names.join('|') === "Timeline générale (toutes les pistes incluses)|Plan de l'orateur (vidéo et son)|Justine|Théo", `Ordre des timelines : ${names.join(', ')}`);
+  await wait(() => !document.querySelector('#post-preview-card').hidden);
+  check(true, 'Vidéo préparée : aperçu vidéo proposé');
+  const thumbsDrawn = await page.evaluate(async () => {
+    await new Promise((r) => setTimeout(r, 800));
+    const c = document.querySelector('.lane.video canvas');
+    const g = c.getContext('2d');
+    const d = g.getImageData(Math.floor(c.width / 2), 5, 1, 1).data;
+    return d[0] + d[1] + d[2] > 30;
+  });
+  check(thumbsDrawn, 'Vignettes de la vidéo dessinées dans sa timeline');
+  await page.waitForFunction(() => document.querySelector('#post-preview').readyState >= 2, { timeout: 15000, polling: 300 }).catch(() => {});
+  const pv = await page.evaluate(() => { const v = document.querySelector('#post-preview'); return { rs: v.readyState, w: v.videoWidth, err: v.error && v.error.message }; });
+  check(pv.rs >= 2 && pv.w > 0, `Aperçu vidéo chargé (${JSON.stringify(pv)})`);
+  const mixDefault = await page.evaluate(() => PostUI._state().project.tracks.find((t) => t.kind === 'video').mixAudio);
+  check(mixDefault === false, "Son de la vidéo de séance hors de la timeline générale par défaut (il double les voix)");
   const dur0 = await page.$eval('#post-duration', (e) => e.textContent);
 
   // Axe : accessibilité de l'onglet (le script est injecté sans passer par la politique de sécurité).
@@ -123,9 +155,11 @@ try {
   check(st.project.cuts.length === 1 && Math.abs(st.project.cuts[0].e - st.project.cuts[0].s - 2) < 1e-6, 'Suppr sur la timeline générale : coupe de 2 s sur toutes les pistes');
   const dur1 = await page.$eval('#post-duration', (e) => e.textContent);
   check(dur0 !== dur1, `Durée du montage raccourcie (${dur0} → ${dur1})`);
-  check(/Coupe de 2,00 s/.test(await announced()), 'Coupe annoncée au lecteur d\'écran');
+  await sleep(200);
+  check(/Coupe de 2,00 s/.test(await announcedAll()), 'Coupe annoncée au lecteur d\'écran');
 
   // Silence sur la piste de Théo seulement, sans décalage.
+  await key('ArrowDown');
   await key('ArrowDown');
   await key('ArrowDown');
   st = await state();
@@ -176,6 +210,8 @@ try {
   await sleep(1500);
   st = await state();
   check(st.playhead > 0.5, `Espace : lecture, la tête avance (${st.playhead.toFixed(2)} s)`);
+  const pvt = await page.evaluate(() => document.querySelector('#post-preview').currentTime);
+  check(pvt > 0.3, `L'aperçu vidéo suit la lecture (${pvt.toFixed(2)} s)`);
   await key(' ');
   const p1 = (await state()).playhead;
   await sleep(500);
@@ -183,11 +219,11 @@ try {
 
   // Exclure une piste la masque ; la réafficher.
   await page.$eval('.lane[data-lane] input[type="checkbox"]', (c) => c.click());
-  await wait(() => document.querySelectorAll('.lane').length === 2);
+  await wait(() => document.querySelectorAll('.lane').length === 3);
   check(/Pistes masquées \(1\)/.test(await page.$eval('#post-hidden-btn', (b) => b.textContent)), 'Piste exclue : masquée, compteur « Pistes masquées (1) »');
   await click('#post-hidden-btn');
   await page.$eval('#post-hidden-list button', (b) => b.click());
-  await wait(() => document.querySelectorAll('.lane').length === 3);
+  await wait(() => document.querySelectorAll('.lane').length === 4);
   check(true, 'Piste réaffichée depuis « Pistes masquées »');
 
   // Spectrogramme.
@@ -245,9 +281,27 @@ try {
   const made = fs.existsSync(exportDir) ? fs.readdirSync(exportDir) : [];
   check(made.filter((f) => f.endsWith('.mp3')).length === 4 && made.some((f) => /casque \(binaural\)\.mp3$/.test(f)), `Fichiers créés (dont la version casque) : ${made.join(', ')}`);
   check(made.some((f) => /chapitres YouTube/.test(f)), 'Liste des chapitres YouTube créée');
-  check(/Export terminé/.test(await announced()), "Fin de l'export annoncée");
+  await sleep(300);
+  check(/Export terminé/.test(await announcedAll()), "Fin de l'export annoncée");
   const cfg2 = JSON.parse(fs.readFileSync(join(userData, 'reglages.json'), 'utf8'));
   check(cfg2.post.export && cfg2.post.export.channels === 'placement' && cfg2.post.export.what === 'both', 'Choix d\'export mémorisés');
+
+  // Export vidéo : découpée selon le montage, son d'origine, MP4.
+  await page.evaluate(() => PostUI.menu('export-video'));
+  await wait(() => document.querySelector('#post-video-dialog').open);
+  const vxViol = await page.evaluate(async () => {
+    const r = await window.axe.run(document.querySelector('#post-video-dialog'), { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'best-practice'], rules: { region: { enabled: false } } });
+    return r.violations.map((v) => `${v.id} (${v.nodes.length}) : ${v.help} → ${v.nodes[0].target}`);
+  });
+  check(vxViol.length === 0, `Accessibilité de la fenêtre d'export vidéo${vxViol.length ? ' → ' + vxViol.join(' | ') : ''}`);
+  await page.$eval('#vx-res', (s) => { s.value = '480'; s.dispatchEvent(new Event('change')); });
+  await page.$eval('#vx-quality', (s) => { s.value = 'light'; s.dispatchEvent(new Event('change')); });
+  await page.$eval('#vx-go', (b) => b.click());
+  await page.waitForFunction(() => [...document.querySelectorAll('#post-exports .exp-status')].some((p) => /vidéo/.test(p.closest('li').textContent) && /Terminé|Erreur/.test(p.textContent)), { timeout: 180000, polling: 500 });
+  const vStatus = await page.$eval('#post-exports li', (li) => li.textContent);
+  check(/Terminé et vérifié/.test(vStatus), `Export vidéo : ${vStatus.slice(0, 260)}`);
+  const vFiles = fs.readdirSync(join(session, 'Post-production', 'Exports')).filter((f) => f.endsWith('.mp4'));
+  check(vFiles.length === 1, `Vidéo MP4 créée : ${vFiles.join(', ')}`);
 
   // Rapport de diagnostic.
   await page.evaluate(() => PostUI.menu('diagnostic'));
