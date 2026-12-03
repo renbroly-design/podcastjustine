@@ -674,6 +674,74 @@
     </div>
   </dialog>
 
+  <!-- ===== Étape 7 : aide ===== -->
+  <dialog id="manual-dialog" aria-labelledby="manual-title" class="wide manual">
+    <form method="dialog">
+      <h2 id="manual-title">Manuel d'utilisation</h2>
+      <div class="field"><label for="man-search">Rechercher dans le manuel</label><input id="man-search" type="search" autocomplete="off"></div>
+      <p id="man-count" class="help" aria-live="polite"></p>
+      <div class="manual-layout">
+        <div class="field"><label for="man-toc">Sommaire</label><select id="man-toc" size="14"></select></div>
+        <article id="man-body" class="manual-body" tabindex="0" aria-labelledby="man-section-title">
+          <p id="man-part" class="help"></p>
+          <h3 id="man-section-title"></h3>
+          <div id="man-content"></div>
+        </article>
+      </div>
+      <div class="actions">
+        <button type="button" id="man-prev">Section précédente</button>
+        <button type="button" id="man-next">Section suivante</button>
+        <button type="submit" value="close" class="primary">Fermer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="cmd-dialog" aria-labelledby="cmd-title" class="wide">
+    <form id="cmd-form" method="dialog">
+      <h2 id="cmd-title">Rechercher une fonction</h2>
+      <div class="field"><label for="cmd-search">Nom de la fonction (quelques lettres suffisent)</label><input id="cmd-search" type="search" autocomplete="off" aria-describedby="cmd-help"></div>
+      <p id="cmd-help" class="help">Flèche bas pour parcourir la liste, Entrée pour lancer.</p>
+      <label for="cmd-list">Fonctions trouvées</label>
+      <select id="cmd-list" size="12"></select>
+      <p id="cmd-count" class="help" aria-live="polite"></p>
+      <div class="actions">
+        <button type="button" id="cmd-run" class="primary">Lancer</button>
+        <button type="button" id="cmd-help-btn">Aide sur cette fonction</button>
+        <button type="submit" value="close">Fermer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="keys-dialog" aria-labelledby="keys-title" class="wide">
+    <form id="keys-form" method="dialog">
+      <h2 id="keys-title">Personnaliser les raccourcis clavier</h2>
+      <p class="help">Raccourcis des menus (avec Ctrl, Cmd, Alt ou une touche F) et lettres des timelines de la post-production. Les touches de déplacement (flèches, Début, Fin, Espace, Page précédente et suivante, Suppr, zoom) ne changent pas.</p>
+      <div class="field"><label for="keys-search">Filtrer</label><input id="keys-search" type="search" autocomplete="off"></div>
+      <label for="keys-list">Fonctions et raccourcis</label>
+      <select id="keys-list" size="12"></select>
+      <div id="keys-capture" class="capture" tabindex="0" role="application" aria-label="Appuyez maintenant sur la nouvelle combinaison, ou Échap pour annuler" hidden>Appuyez sur la nouvelle combinaison… (Échap pour annuler)</div>
+      <p id="keys-status" class="help" aria-live="polite"></p>
+      <div class="actions">
+        <button type="button" id="keys-change">Modifier…</button>
+        <button type="button" id="keys-clear">Supprimer le raccourci</button>
+        <button type="button" id="keys-default">Remettre celui d'origine</button>
+        <button type="button" id="keys-reset">Tout remettre d'origine</button>
+        <button type="submit" value="close" class="primary">Fermer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="notes-dialog" aria-labelledby="notes-title" class="wide">
+    <form method="dialog">
+      <h2 id="notes-title">Nouveautés</h2>
+      <div id="notes-content"></div>
+      <div class="actions">
+        <button type="button" id="notes-manual">Ouvrir le manuel</button>
+        <button type="submit" value="close" class="primary">Fermer</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- ===== Étape 6 : repérage, transcription, sous-titres ===== -->
   <dialog id="tr-dialog" aria-labelledby="tr-title" class="wide">
     <form id="tr-form" method="dialog">
@@ -1108,6 +1176,8 @@
 <script src="../../shared/timeline.js"></script>
 <script src="../../shared/sync.js"></script>
 <script src="../../shared/subtitles.js"></script>
+<script src="manual-content.js"></script>
+<script src="help.js"></script>
 <script src="post.js"></script>
 <script src="app.js"></script>
 </body>

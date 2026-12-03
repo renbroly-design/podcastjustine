@@ -1,5 +1,5 @@
 // Fenêtre principale de « À contre clichés Studio ».
-/* global PodcastMesh, EchoDucker, VoiceLeveler, ChatUI, PostUI, studio */
+/* global PodcastMesh, EchoDucker, VoiceLeveler, ChatUI, PostUI, Help, studio */
 (function () {
   'use strict';
 
@@ -1128,24 +1128,12 @@
     [`${mod} + ,`, 'Réglages du service Cloudflare'],
   ];
 
-  function showShortcuts() {
-    const box = $('shortcuts-list');
-    box.textContent = '';
-    for (const [title, list] of [['Production', SHORTCUTS], ['Post-production', PostUI.SHORTCUTS]]) {
-      const h = document.createElement('h3');
-      h.textContent = title;
-      const ul = document.createElement('ul');
-      for (const [keys, label] of list) {
-        const li = document.createElement('li');
-        const k = document.createElement('kbd');
-        k.textContent = keys;
-        li.append(k, ' : ' + label);
-        ul.appendChild(li);
-      }
-      box.append(h, ul);
-    }
+  // Liste à jour (raccourcis personnalisés compris), d'après les menus de l'app.
+  async function showShortcuts() {
+    await Help.shortcutsHtml($('shortcuts-list'));
     $('shortcuts-dialog').showModal();
   }
+  void SHORTCUTS;
 
   // Annuler / Rétablir : dans un champ de texte, la saisie ; dans la post-production, le montage.
   function isTextField(e) {
@@ -1172,6 +1160,11 @@
       case 'open-folder': studio.openPath(rec.lastDir || null); break;
       case 'settings': showSetup(true); break;
       case 'shortcuts': showShortcuts(); break;
+      case 'shortcuts-edit': Help.openKeys(); break;
+      case 'manual': Help.openManual(); break;
+      case 'help-context': Help.openManual(Help.contextSection()); break;
+      case 'command-search': Help.openCommands(); break;
+      case 'notes': Help.openNotes(); break;
       case 'chat': $('chat-input').focus(); break;
       case 'theme:system': case 'theme:light': case 'theme:dark': {
         const v = action.split(':')[1];
@@ -1190,7 +1183,10 @@
   async function init() {
     config = await studio.getConfig();
     studio.onMenu(onMenu);
+    Help.init({ runAction: onMenu, announce: (m) => announce(m) });
+    window.AppMenu = onMenu; // utilisé par les tests automatiques
     PostUI.init(config).catch((e) => studio.log('post-production : ' + e.message));
+    Help.maybeShowNotes(config);
     studio.onDeployStep((step) => {
       const li = document.createElement('li');
       li.textContent = step;

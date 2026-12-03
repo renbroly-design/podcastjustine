@@ -107,12 +107,39 @@ function send(channel, ...args) {
 }
 
 function menuAction(action) {
-  return () => send('menu', action);
+  const fn = () => send('menu', action);
+  fn.action = action;
+  return fn;
 }
 
 // Actions de l'onglet Post-production : l'onglet s'affiche d'abord si besoin.
 function postAction(action) {
-  return () => send('menu', 'post:' + action);
+  const fn = () => send('menu', 'post:' + action);
+  fn.action = 'post:' + action;
+  return fn;
+}
+
+// Raccourcis des menus, personnalisables (Aide › Personnaliser les raccourcis).
+const DEFAULT_ACCELERATORS = {};
+function acc(action, def) {
+  DEFAULT_ACCELERATORS[action] = def;
+  const custom = config ? config.get('shortcuts', {}) : {};
+  if (custom && Object.prototype.hasOwnProperty.call(custom, action)) return custom[action] || undefined;
+  return def;
+}
+// Toutes les commandes des menus (pour « Rechercher une fonction » et la liste des raccourcis).
+let menuCommands = [];
+function collectCommands(template) {
+  const out = [];
+  const walk = (items, path) => {
+    for (const it of items || []) {
+      if (it.submenu) walk(it.submenu, path.concat(it.label));
+      else if (it.click && it.click.action && it.label) out.push({ action: it.click.action, label: it.label, menu: path.join(' › '), accelerator: it.accelerator || '', defaultAccelerator: DEFAULT_ACCELERATORS[it.click.action] || '' });
+    }
+  };
+  walk(template, []);
+  const seen = new Set();
+  return out.filter((c) => (seen.has(c.action) ? false : seen.add(c.action)));
 }
 
 function buildMenu() {
@@ -124,7 +151,7 @@ function buildMenu() {
         { role: 'about', label: 'À propos de À contre clichés Studio' },
         { label: 'Rechercher les mises à jour…', click: () => checkForUpdates(true) },
         { type: 'separator' },
-        { label: 'Réglages…', accelerator: 'Cmd+,', click: menuAction('settings') },
+        { label: 'Réglages…', accelerator: acc('settings', 'Cmd+,'), click: menuAction('settings') },
         { type: 'separator' },
         { role: 'hide', label: 'Masquer' },
         { role: 'hideOthers', label: 'Masquer les autres' },
@@ -137,35 +164,35 @@ function buildMenu() {
   template.push({
     label: 'Fichier',
     submenu: [
-      { label: "Générer un nouveau lien d'invitation", accelerator: 'CmdOrCtrl+Shift+L', click: menuAction('new-link') },
-      { label: "Copier le lien d'invitation", accelerator: 'CmdOrCtrl+Shift+C', click: menuAction('copy-link') },
+      { label: "Générer un nouveau lien d'invitation", accelerator: acc('new-link', 'CmdOrCtrl+Shift+L'), click: menuAction('new-link') },
+      { label: "Copier le lien d'invitation", accelerator: acc('copy-link', 'CmdOrCtrl+Shift+C'), click: menuAction('copy-link') },
       { type: 'separator' },
-      { label: "Démarrer ou arrêter l'enregistrement", accelerator: 'CmdOrCtrl+Shift+R', click: menuAction('toggle-record') },
-      { label: "Mettre en pause ou reprendre l'enregistrement", accelerator: 'CmdOrCtrl+Shift+P', click: menuAction('toggle-pause') },
-      { label: 'Couper ou réactiver mon micro', accelerator: 'CmdOrCtrl+Shift+M', click: menuAction('toggle-mute') },
-      { label: 'Annoncer l\'état actuel', accelerator: 'CmdOrCtrl+Shift+E', click: menuAction('announce-state') },
-      { label: 'Aller au champ de message', accelerator: 'CmdOrCtrl+Shift+T', click: menuAction('chat') },
+      { label: "Démarrer ou arrêter l'enregistrement", accelerator: acc('toggle-record', 'CmdOrCtrl+Shift+R'), click: menuAction('toggle-record') },
+      { label: "Mettre en pause ou reprendre l'enregistrement", accelerator: acc('toggle-pause', 'CmdOrCtrl+Shift+P'), click: menuAction('toggle-pause') },
+      { label: 'Couper ou réactiver mon micro', accelerator: acc('toggle-mute', 'CmdOrCtrl+Shift+M'), click: menuAction('toggle-mute') },
+      { label: 'Annoncer l\'état actuel', accelerator: acc('announce-state', 'CmdOrCtrl+Shift+E'), click: menuAction('announce-state') },
+      { label: 'Aller au champ de message', accelerator: acc('chat', 'CmdOrCtrl+Shift+T'), click: menuAction('chat') },
       { type: 'separator' },
-      { label: 'Ouvrir le dossier des enregistrements', accelerator: 'CmdOrCtrl+Shift+O', click: menuAction('open-folder') },
+      { label: 'Ouvrir le dossier des enregistrements', accelerator: acc('open-folder', 'CmdOrCtrl+Shift+O'), click: menuAction('open-folder') },
       { type: 'separator' },
-      { label: 'Post-production : ouvrir une séance enregistrée…', accelerator: 'CmdOrCtrl+O', click: postAction('open-session') },
+      { label: 'Post-production : ouvrir une séance enregistrée…', accelerator: acc('post:open-session', 'CmdOrCtrl+O'), click: postAction('open-session') },
       { label: 'Post-production : ouvrir des fichiers audio ou vidéo…', click: postAction('open-files') },
       { label: 'Post-production : ouvrir un projet…', click: postAction('open-project') },
       { label: 'Post-production : projets récents…', click: postAction('recent') },
       { label: 'Post-production : ajouter des fichiers audio ou vidéo au projet…', click: postAction('add-files') },
-      { label: 'Post-production : enregistrer le projet', accelerator: 'CmdOrCtrl+S', click: postAction('save') },
-      { label: 'Post-production : enregistrer une nouvelle version…', accelerator: 'CmdOrCtrl+Shift+S', click: postAction('save-version') },
-      { label: 'Post-production : exporter…', accelerator: 'CmdOrCtrl+E', click: postAction('export') },
+      { label: 'Post-production : enregistrer le projet', accelerator: acc('post:save', 'CmdOrCtrl+S'), click: postAction('save') },
+      { label: 'Post-production : enregistrer une nouvelle version…', accelerator: acc('post:save-version', 'CmdOrCtrl+Shift+S'), click: postAction('save-version') },
+      { label: 'Post-production : exporter…', accelerator: acc('post:export', 'CmdOrCtrl+E'), click: postAction('export') },
       { label: 'Post-production : exporter la sélection…', click: postAction('export-selection') },
-      { label: 'Post-production : exporter une vidéo…', accelerator: 'CmdOrCtrl+Alt+E', click: postAction('export-video') },
-      { label: 'Post-production : insérer un fichier (générique, jingle, musique)…', accelerator: 'CmdOrCtrl+I', click: postAction('insert') },
+      { label: 'Post-production : exporter une vidéo…', accelerator: acc('post:export-video', 'CmdOrCtrl+Alt+E'), click: postAction('export-video') },
+      { label: 'Post-production : insérer un fichier (générique, jingle, musique)…', accelerator: acc('post:insert', 'CmdOrCtrl+I'), click: postAction('insert') },
       { label: 'Post-production : bibliothèque de génériques…', click: postAction('library') },
-      { label: 'Post-production : enregistrer une voix off…', accelerator: 'CmdOrCtrl+Alt+R', click: postAction('voiceover') },
+      { label: 'Post-production : enregistrer une voix off…', accelerator: acc('post:voiceover', 'CmdOrCtrl+Alt+R'), click: postAction('voiceover') },
       { label: 'Post-production : pistes masquées…', click: postAction('hidden') },
       { label: 'Post-production : fermer le projet', click: postAction('close') },
       ...(isMac ? [] : [
         { type: 'separator' },
-        { label: 'Réglages…', accelerator: 'Ctrl+,', click: menuAction('settings') },
+        { label: 'Réglages…', accelerator: acc('settings', 'Ctrl+,'), click: menuAction('settings') },
         { type: 'separator' },
         { role: 'quit', label: 'Quitter' },
       ]),
@@ -176,7 +203,7 @@ function buildMenu() {
     submenu: [
       // Dans l'onglet Post-production, annule la dernière action de montage (son nom est affiché) ;
       // dans un champ de texte, annule la saisie.
-      { label: undoLabels.undo ? `Annuler : ${undoLabels.undo}` : 'Annuler', accelerator: 'CmdOrCtrl+Z', click: menuAction('undo') },
+      { label: undoLabels.undo ? `Annuler : ${undoLabels.undo}` : 'Annuler', accelerator: acc('undo', 'CmdOrCtrl+Z'), click: menuAction('undo') },
       { label: undoLabels.redo ? `Rétablir : ${undoLabels.redo}` : 'Rétablir', accelerator: isMac ? 'Cmd+Shift+Z' : 'Ctrl+Y', click: menuAction('redo') },
       { type: 'separator' },
       { role: 'cut', label: 'Couper' },
@@ -202,20 +229,20 @@ function buildMenu() {
   template.push({
     label: 'Vidéo',
     submenu: [
-      { label: 'Effets de la vidéo (flou ou fond, retouches)…', accelerator: 'CmdOrCtrl+Alt+F', click: postAction('vfx') },
-      { label: 'Montage multicaméra…', accelerator: 'CmdOrCtrl+Alt+M', click: postAction('multicam') },
+      { label: 'Effets de la vidéo (flou ou fond, retouches)…', accelerator: acc('post:vfx', 'CmdOrCtrl+Alt+F'), click: postAction('vfx') },
+      { label: 'Montage multicaméra…', accelerator: acc('post:multicam', 'CmdOrCtrl+Alt+M'), click: postAction('multicam') },
       { label: 'Montrer tout le monde (grille) à partir de la tête de lecture', click: postAction('shot-grid') },
       { label: 'Retirer le changement de plan le plus proche', click: postAction('shot-remove') },
       { type: 'separator' },
-      { label: 'Habillage (bandeaux, logo, transitions, fondus)…', accelerator: 'CmdOrCtrl+Alt+H', click: postAction('dress') },
-      { label: 'Ajouter un bandeau de nom…', accelerator: 'CmdOrCtrl+Alt+B', click: postAction('add-banner') },
+      { label: 'Habillage (bandeaux, logo, transitions, fondus)…', accelerator: acc('post:dress', 'CmdOrCtrl+Alt+H'), click: postAction('dress') },
+      { label: 'Ajouter un bandeau de nom…', accelerator: acc('post:add-banner', 'CmdOrCtrl+Alt+B'), click: postAction('add-banner') },
       { label: "Ajouter une image à l'écran…", click: postAction('add-image') },
       { label: "Ajouter une image dans l'image…", click: postAction('add-pip') },
-      { label: 'Insérer un carton de titre…', accelerator: 'CmdOrCtrl+Alt+T', click: postAction('card') },
+      { label: 'Insérer un carton de titre…', accelerator: acc('post:card', 'CmdOrCtrl+Alt+T'), click: postAction('card') },
       { label: 'Insérer un générique de fin…', click: postAction('credits') },
       { label: 'Ralenti ou accéléré sur la sélection…', click: postAction('speed') },
       { type: 'separator' },
-      { label: "Aperçu de l'image (5 secondes)…", accelerator: 'CmdOrCtrl+Alt+P', click: postAction('video-preview') },
+      { label: "Aperçu de l'image (5 secondes)…", accelerator: acc('post:video-preview', 'CmdOrCtrl+Alt+P'), click: postAction('video-preview') },
       { label: 'Miniature YouTube…', click: postAction('thumbnail') },
       { label: 'Créer un audiogramme…', click: postAction('audiogram') },
       { label: 'Exporter une vidéo…', click: postAction('export-video') },
@@ -224,9 +251,9 @@ function buildMenu() {
   template.push({
     label: 'Texte',
     submenu: [
-      { label: "Transcrire (Whisper, sur l'ordinateur)…", accelerator: 'CmdOrCtrl+Alt+W', click: postAction('transcribe') },
-      { label: "Texte de l'épisode et sous-titres…", accelerator: 'CmdOrCtrl+Alt+L', click: postAction('text') },
-      { label: 'Repérer les longs silences, bruits forts et hésitations…', accelerator: 'CmdOrCtrl+Alt+D', click: postAction('find') },
+      { label: "Transcrire (Whisper, sur l'ordinateur)…", accelerator: acc('post:transcribe', 'CmdOrCtrl+Alt+W'), click: postAction('transcribe') },
+      { label: "Texte de l'épisode et sous-titres…", accelerator: acc('post:text', 'CmdOrCtrl+Alt+L'), click: postAction('text') },
+      { label: 'Repérer les longs silences, bruits forts et hésitations…', accelerator: acc('post:find', 'CmdOrCtrl+Alt+D'), click: postAction('find') },
       { type: 'separator' },
       { label: 'Exporter les sous-titres (.srt)', click: postAction('export-srt') },
       { label: "Exporter le texte de l'épisode (.txt)", click: postAction('export-txt') },
@@ -237,8 +264,8 @@ function buildMenu() {
   template.push({
     label: 'Affichage',
     submenu: [
-      { label: 'Production', type: 'radio', checked: currentTab === 'production', accelerator: 'CmdOrCtrl+1', click: menuAction('tab:production') },
-      { label: 'Post-production', type: 'radio', checked: currentTab === 'post', accelerator: 'CmdOrCtrl+2', click: menuAction('tab:post') },
+      { label: 'Production', type: 'radio', checked: currentTab === 'production', accelerator: acc('tab:production', 'CmdOrCtrl+1'), click: menuAction('tab:production') },
+      { label: 'Post-production', type: 'radio', checked: currentTab === 'post', accelerator: acc('tab:post', 'CmdOrCtrl+2'), click: menuAction('tab:post') },
       { type: 'separator' },
       { label: 'Petite fenêtre', click: () => setSize('small') },
       { label: 'Fenêtre moyenne', click: () => setSize('medium') },
@@ -276,7 +303,13 @@ function buildMenu() {
   template.push({
     label: 'Aide',
     submenu: [
+      { label: "Manuel d'utilisation", click: menuAction('manual') },
+      { label: 'Aide sur cet élément', accelerator: acc('help-context', 'F1'), click: menuAction('help-context') },
+      { label: 'Rechercher une fonction…', accelerator: acc('command-search', 'CmdOrCtrl+Shift+F'), click: menuAction('command-search') },
+      { label: 'Nouveautés de cette version', click: menuAction('notes') },
+      { type: 'separator' },
       { label: 'Liste des raccourcis clavier', click: menuAction('shortcuts') },
+      { label: 'Personnaliser les raccourcis…', click: menuAction('shortcuts-edit') },
       { type: 'separator' },
       { label: 'Rechercher les mises à jour…', click: () => checkForUpdates(true) },
       { label: 'Rapport de diagnostic de la post-production…', click: postAction('diagnostic') },
@@ -285,6 +318,7 @@ function buildMenu() {
       { label: `Version installée : ${app.getVersion()}`, enabled: false },
     ],
   });
+  menuCommands = collectCommands(template);
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
@@ -461,9 +495,21 @@ async function checkForUpdates(interactive) {
 // ---------- Échanges avec la fenêtre ----------
 function registerIpc() {
   ipcMain.handle('config:get', () => config.publicView());
+  ipcMain.handle('app:commands', () => menuCommands);
+  ipcMain.handle('app:setShortcut', (_e, action, accel) => {
+    const all = { ...config.get('shortcuts', {}) };
+    if (accel === null) delete all[action]; else all[action] = String(accel || '');
+    // Une combinaison ne sert qu'à une commande : l'autre la perd.
+    if (accel) for (const c of menuCommands) if (c.action !== action && c.accelerator === accel) all[c.action] = '';
+    config.set({ shortcuts: all });
+    buildMenu();
+    log(`raccourci : ${action} = ${accel === null ? "d'origine" : accel || 'aucun'}`);
+    return menuCommands;
+  });
+  ipcMain.handle('app:resetShortcuts', () => { config.set({ shortcuts: {} }); buildMenu(); log("raccourcis remis d'origine"); return menuCommands; });
 
   ipcMain.handle('config:set', (_e, values) => {
-    const allowed = ['hostName', 'recordingsDir', 'volume', 'micId', 'outputId', 'camId', 'post'];
+    const allowed = ['hostName', 'recordingsDir', 'volume', 'micId', 'outputId', 'camId', 'post', 'notesSeen'];
     const clean = {};
     for (const k of allowed) if (values && k in values) clean[k] = values[k];
     config.set(clean);

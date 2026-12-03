@@ -108,6 +108,11 @@ try {
     }
   });
   const announcedAll = () => page.evaluate(() => window.__ann.join(' | '));
+  // Nouveautés : affichées une seule fois, au premier lancement de la grosse mise à jour.
+  await page.waitForFunction(() => document.querySelector('#notes-dialog').open, { timeout: 15000, polling: 200 });
+  check(/Post-production/.test(await page.$eval('#notes-content', (d) => d.textContent)), 'Nouveautés affichées au premier lancement');
+  await page.$eval('#notes-dialog form button[value="close"]', (b) => b.click());
+  check(JSON.parse(fs.readFileSync(join(userData, 'reglages.json'), 'utf8')).notesSeen === 'post-production-2026-12', 'Nouveautés marquées comme vues (plus affichées ensuite)');
   await click('#tab-post');
   await wait(() => !document.querySelector('#post-panel').hidden);
   check(true, 'Onglet Post-production affiché');
@@ -652,6 +657,78 @@ try {
   const vsStatus = await page.$eval('#post-exports li', (li) => li.textContent);
   check(/Terminé et vérifié/.test(vsStatus), `Vidéo sous-titrée : ${vsStatus.slice(0, 200)}`);
   check(fs.readdirSync(ex6).filter((f) => /\.srt$/.test(f)).length >= 2, 'Fichier .srt à côté de la vidéo');
+
+  // ===== Étape 7 : aide =====
+  const axe7 = (sel) => page.evaluate(async (x) => {
+    const r = await window.axe.run(document.querySelector(x), { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'best-practice'], rules: { region: { enabled: false } } });
+    return r.violations.map((v) => `${v.id} (${v.nodes.length}) : ${v.help} → ${v.nodes[0].target}`);
+  }, sel);
+  await page.evaluate(() => window.AppMenu('manual'));
+  await wait(() => document.querySelector('#manual-dialog').open);
+  let v7 = await axe7('#manual-dialog');
+  check(v7.length === 0, `Accessibilité du manuel${v7.length ? ' → ' + v7.join(' | ') : ''}`);
+  const nToc = await page.$$eval('#man-toc option', (o) => o.length);
+  await page.$eval('#man-search', (i) => { i.value = 'sous-titres'; i.dispatchEvent(new Event('input')); });
+  const man = await page.evaluate(() => ({ n: document.querySelectorAll('#man-toc option').length, marks: document.querySelectorAll('#man-content mark').length, count: document.querySelector('#man-count').textContent }));
+  check(nToc >= 15 && man.n >= 1 && man.n < nToc && man.marks > 0, `Manuel : ${nToc} sections, recherche « sous-titres » : ${man.count} (${man.marks} surlignés)`);
+  await page.$eval('#manual-dialog form button[value="close"]', (b) => b.click());
+  // F1 dans une fenêtre : la bonne page du manuel.
+  await page.evaluate(() => PostUI._test.run('find'));
+  await wait(() => document.querySelector('#find-dialog').open);
+  await page.evaluate(() => window.AppMenu('help-context'));
+  await wait(() => document.querySelector('#manual-dialog').open);
+  check(/Menu Texte/.test(await page.$eval('#man-section-title', (h) => h.textContent)), 'F1 dans « Repérer » : page du menu Texte');
+  await page.$eval('#manual-dialog form button[value="close"]', (b) => b.click());
+  await page.$eval('#find-form button[value="close"]', (b) => b.click());
+  // Rechercher une fonction.
+  await page.evaluate(() => window.AppMenu('command-search'));
+  await wait(() => document.querySelector('#cmd-dialog').open);
+  v7 = await axe7('#cmd-dialog');
+  check(v7.length === 0, `Accessibilité de « Rechercher une fonction »${v7.length ? ' → ' + v7.join(' | ') : ''}`);
+  const nCmd = await page.$$eval('#cmd-list option', (o) => o.length);
+  await page.focus('#cmd-search');
+  await page.keyboard.type('audiogr');
+  const cmdFound = await page.$$eval('#cmd-list option', (o) => o.map((x) => x.textContent));
+  check(nCmd > 60 && cmdFound.length >= 1 && /audiogramme/i.test(cmdFound[0]), `Recherche de fonction : ${nCmd} fonctions, « audiogr » → ${cmdFound[0]}`);
+  await page.keyboard.press('Enter');
+  await wait(() => document.querySelector('#ag-dialog').open);
+  check(true, 'Entrée lance la fonction trouvée (audiogramme)');
+  await page.$eval('#ag-form button[value="cancel"]', (b) => b.click());
+  // Personnaliser les raccourcis : lettre de timeline et raccourci de menu.
+  await page.evaluate(() => window.AppMenu('shortcuts-edit'));
+  await wait(() => document.querySelector('#keys-dialog').open);
+  v7 = await axe7('#keys-dialog');
+  check(v7.length === 0, `Accessibilité des raccourcis${v7.length ? ' → ' + v7.join(' | ') : ''}`);
+  await page.$eval('#keys-list', (s) => { s.value = 'key:marker'; });
+  await page.$eval('#keys-change', (b) => b.click());
+  await wait(() => document.activeElement && document.activeElement.id === 'keys-capture');
+  await page.keyboard.press('KeyQ');
+  await sleep(300);
+  check(/Q/.test(await page.$eval('#keys-status', (p) => p.textContent)), `Lettre changée : ${await page.$eval('#keys-status', (p) => p.textContent)}`);
+  await page.$eval('#keys-list', (s) => { s.value = 'post:find'; });
+  await page.$eval('#keys-change', (b) => b.click());
+  await wait(() => document.activeElement && document.activeElement.id === 'keys-capture');
+  await page.keyboard.down('Control'); await page.keyboard.down('Alt'); await page.keyboard.press('KeyK'); await page.keyboard.up('Alt'); await page.keyboard.up('Control');
+  await sleep(500);
+  const cmds7 = await page.evaluate(() => studio.commands());
+  check(cmds7.find((c) => c.action === 'post:find').accelerator === 'CmdOrCtrl+Alt+K', 'Raccourci de menu changé (Ctrl + Alt + K pour Repérer), menu reconstruit');
+  await page.$eval('#keys-form button[value="close"]', (b) => b.click());
+  const mBefore = (await st5()).markers.length;
+  await focusLane('master');
+  await key('q');
+  await sleep(300);
+  check((await st5()).markers.length === mBefore + 1, 'La nouvelle lettre Q pose un marqueur');
+  await page.evaluate(() => window.AppMenu('shortcuts'));
+  await wait(() => document.querySelector('#shortcuts-dialog').open);
+  check(/Ctrl \+ Alt \+ K/.test(await page.$eval('#shortcuts-list', (d) => d.textContent)), 'La liste des raccourcis montre les raccourcis personnalisés');
+  await page.evaluate(() => document.querySelector('#shortcuts-dialog').close());
+  await page.evaluate(() => window.AppMenu('shortcuts-edit'));
+  await wait(() => document.querySelector('#keys-dialog').open);
+  await page.$eval('#keys-reset', (b) => b.click());
+  await sleep(400);
+  const cmds8 = await page.evaluate(() => studio.commands());
+  check(cmds8.find((c) => c.action === 'post:find').accelerator === 'CmdOrCtrl+Alt+D' && (await page.evaluate(() => PostUI.keymap().find((k) => k.id === 'marker').key)) === 'M', "Tout remis d'origine");
+  await page.$eval('#keys-form button[value="close"]', (b) => b.click());
 
   // Rapport de diagnostic.
   await page.evaluate(() => PostUI.menu('diagnostic'));

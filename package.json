@@ -16,7 +16,8 @@
     "dist:mac": "npm run build:worker && electron-builder --mac dmg --arm64 --publish never",
     "dist:win": "npm run build:worker && electron-builder --win nsis --x64 --publish never",
     "test:electron": "npm run build:worker && node test/e2e/electron.mjs",
-    "test:post": "node test/e2e/post.mjs"
+    "test:post": "node test/e2e/post.mjs",
+    "build:manual": "node scripts/build-manual.mjs"
   },
   "dependencies": {
     "@mediapipe/selfie_segmentation": "^0.1.1675465747",
