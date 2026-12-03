@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; media-src 'self' blob: mediastream:; connect-src 'self' https: wss: http://localhost:* ws://localhost:*; worker-src 'self' blob:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; media-src 'self' blob: mediastream: file:; connect-src 'self' https: wss: http://localhost:* ws://localhost:*; worker-src 'self' blob:">
 <title>À contre clichés Studio</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -227,7 +227,8 @@
           <h2 id="post-project-title" tabindex="-1">Projet : <span id="post-project-name"></span></h2>
           <p id="post-project-status" class="help"></p>
           <div class="actions">
-            <button type="button" id="post-export" class="primary">Exporter…</button>
+            <button type="button" id="post-export" class="primary">Exporter le son…</button>
+            <button type="button" id="post-export-video">Exporter une vidéo…</button>
             <button type="button" id="post-save">Enregistrer</button>
             <button type="button" id="post-save-version">Enregistrer une nouvelle version</button>
             <button type="button" id="post-add-files">Ajouter des fichiers audio…</button>
@@ -257,6 +258,16 @@
               <button type="button" id="post-zoom-fit">Tout afficher</button>
             </div>
           </div>
+        </section>
+
+        <section class="card" id="post-preview-card" aria-labelledby="post-preview-title" hidden>
+          <h2 id="post-preview-title">Aperçu vidéo</h2>
+          <div class="field">
+            <label for="post-preview-source">Vidéo affichée</label>
+            <select id="post-preview-source"></select>
+          </div>
+          <video id="post-preview" class="preview" muted playsinline preload="auto" aria-label="Aperçu de la vidéo : image seulement, le son vient du montage"></video>
+          <p class="help">L'aperçu suit la tête de lecture et les coupes. Il est allégé pour rester fluide ; l'export utilise la vidéo d'origine en pleine qualité.</p>
         </section>
 
         <section class="card" aria-labelledby="post-edit-title">
@@ -472,6 +483,86 @@
       <p id="exp-error" class="error" role="alert" hidden></p>
       <div class="actions">
         <button type="submit" value="ok" class="primary" id="exp-go">Exporter</button>
+        <button type="submit" value="cancel" formnovalidate>Annuler</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="post-video-dialog" aria-labelledby="vx-title-h" class="wide">
+    <form id="vx-form" method="dialog">
+      <h2 id="vx-title-h">Exporter une vidéo</h2>
+      <p class="help">La vidéo d'origine est découpée selon votre montage, en pleine qualité. Tous vos choix sont mémorisés.</p>
+      <fieldset>
+        <legend>Image</legend>
+        <div class="field"><label for="vx-source">Vidéo à exporter</label><select id="vx-source"></select></div>
+        <div class="field check"><input type="radio" name="vx-range" id="vx-range-all" value="all"><label for="vx-range-all" id="vx-range-all-label">Tout le montage</label></div>
+        <div class="field check"><input type="radio" name="vx-range" id="vx-range-sel" value="selection"><label for="vx-range-sel" id="vx-range-sel-label">Seulement la sélection</label></div>
+      </fieldset>
+      <fieldset>
+        <legend>Son de la vidéo</legend>
+        <div class="field"><label for="vx-sound">Son</label>
+          <select id="vx-sound">
+            <option value="original">Son d'origine de cette vidéo</option>
+            <option value="mix">Remplacer par la piste fusionnée (pistes cochées ci-dessous)</option>
+            <option value="both">Mélange : son d'origine et piste fusionnée</option>
+            <option value="none">Aucun son</option>
+          </select>
+        </div>
+        <div id="vx-tracks-wrap"><p class="label-like">Pistes de la piste fusionnée</p><div id="vx-tracks"></div></div>
+        <div class="settings-grid">
+          <div class="field"><label for="vx-channels">Voies</label>
+            <select id="vx-channels"><option value="stereo">Stéréo</option><option value="placement">Stéréo avec placement des voix</option><option value="binaural">Binaural 3D (casque)</option><option value="mono">Mono</option></select>
+          </div>
+          <div class="field"><label for="vx-loudness">Volume final</label>
+            <select id="vx-loudness"><option value="-14">−14 LUFS (YouTube)</option><option value="-16">−16 LUFS (podcast)</option><option value="none">Ne pas changer le volume</option></select>
+          </div>
+          <div class="field"><label for="vx-fadein">Fondu du son au début</label>
+            <select id="vx-fadein"><option value="0">Aucun</option><option value="0.5">0,5 seconde</option><option value="1">1 seconde</option><option value="2">2 secondes</option></select>
+          </div>
+          <div class="field"><label for="vx-fadeout">Fondu du son à la fin</label>
+            <select id="vx-fadeout"><option value="0">Aucun</option><option value="0.5">0,5 seconde</option><option value="1">1 seconde</option><option value="2">2 secondes</option><option value="3">3 secondes</option></select>
+          </div>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Format et qualité</legend>
+        <div class="settings-grid">
+          <div class="field"><label for="vx-format">Format</label>
+            <select id="vx-format">
+              <option value="mp4-h264">MP4, H.264 (YouTube, tous les appareils)</option>
+              <option value="mp4-h265">MP4, H.265 (plus léger, appareils récents)</option>
+              <option value="mov-h264">MOV, H.264 (montage sur Mac, Final Cut, iMovie)</option>
+              <option value="webm-vp9">WebM, VP9 (web, plus lent à créer)</option>
+            </select>
+          </div>
+          <div class="field"><label for="vx-res">Résolution</label>
+            <select id="vx-res"><option value="source">Comme la vidéo d'origine</option><option value="1080">1080p</option><option value="720">720p</option><option value="480">480p (léger)</option></select>
+          </div>
+          <div class="field"><label for="vx-quality">Qualité</label>
+            <select id="vx-quality"><option value="high">Haute</option><option value="medium">Moyenne</option><option value="light">Légère (fichier plus petit)</option></select>
+          </div>
+        </div>
+        <div class="field check"><input id="vx-hw" type="checkbox"><label for="vx-hw">Utiliser la puce vidéo de l'ordinateur (bien plus rapide)</label></div>
+        <p id="vx-hw-help" class="help"></p>
+      </fieldset>
+      <fieldset>
+        <legend>Informations et chapitres</legend>
+        <div class="field"><label for="vx-title-input">Titre de la vidéo</label><input id="vx-title-input" type="text" maxlength="200"></div>
+        <div class="field check"><input id="vx-chapters" type="checkbox"><label for="vx-chapters" id="vx-chapters-label">Inclure les chapitres dans la vidéo</label></div>
+        <div class="field check"><input id="vx-youtube" type="checkbox"><label for="vx-youtube">Créer aussi la liste des chapitres pour la description YouTube</label></div>
+      </fieldset>
+      <fieldset>
+        <legend>Dossier d'export</legend>
+        <label for="vx-dir">La vidéo sera créée dans</label>
+        <input id="vx-dir" type="text" readonly>
+        <div class="actions">
+          <button type="button" id="vx-dir-pick">Choisir un autre dossier…</button>
+          <button type="button" id="vx-dir-reset">Dossier « Exports » du projet</button>
+        </div>
+      </fieldset>
+      <p id="vx-summary" class="summary" aria-live="polite"></p>
+      <div class="actions">
+        <button type="submit" value="ok" class="primary" id="vx-go">Exporter la vidéo</button>
         <button type="submit" value="cancel" formnovalidate>Annuler</button>
       </div>
     </form>

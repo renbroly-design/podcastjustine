@@ -11,8 +11,10 @@ const { Engine } = require('./engine');
 const { analyze, loadAnalysis } = require('./analyze');
 const { WavWriter } = require('../wav');
 const { ExportQueue } = require('./export');
+const media = require('./media');
+const { pathToFileURL } = require('node:url');
 
-const AUDIO_EXT = ['wav', 'mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'aif', 'aiff', 'caf', 'weba', 'webm'];
+const AUDIO_EXT = ['wav', 'mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'aif', 'aiff', 'caf', 'weba', 'wma', 'amr'];
 
 function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
   const engine = new Engine();
@@ -74,7 +76,9 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
         if (path.basename(dir) === P.PROJECT_DIR) dir = path.dirname(dir);
       }
       const { file, project, created } = P.forSession(dir, prefs());
-      return opened(file, project, { created });
+      let added = 0;
+      if (!created) { added = P.syncSessionVideos(file, project, prefs()); if (added) P.save(file, project); }
+      return opened(file, project, { created, addedVideos: added });
     } catch (e) { return fail(e, 'ouverture de séance'); }
   });
 
@@ -90,7 +94,10 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
         if (r.canceled || !r.filePaths[0]) return { ok: false, canceled: true };
         file = r.filePaths[0];
       }
-      return opened(file, P.load(file));
+      const project = P.load(file);
+      const added = P.syncSessionVideos(file, project, prefs());
+      if (added) P.save(file, project);
+      return opened(file, project, { addedVideos: added });
     } catch (e) { return fail(e, 'ouverture de projet'); }
   });
 
@@ -98,7 +105,12 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
     const r = await dialog.showOpenDialog(win(), {
       title,
       properties: ['openFile', 'multiSelections'],
-      filters: [{ name: 'Fichiers audio', extensions: AUDIO_EXT }, { name: 'Tous les fichiers', extensions: ['*'] }],
+      filters: [
+        { name: 'Fichiers audio et vidéo', extensions: [...AUDIO_EXT, ...media.VIDEO_EXT] },
+        { name: 'Fichiers audio', extensions: AUDIO_EXT },
+        { name: 'Fichiers vidéo', extensions: media.VIDEO_EXT },
+        { name: 'Tous les fichiers', extensions: ['*'] },
+      ],
     });
     return r.canceled ? [] : r.filePaths;
   }
@@ -119,7 +131,10 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
     const tracks = [];
     for (const f of files) {
       const name = path.basename(f).replace(/\.[^.]+$/, '');
-      if (probe(f).direct) {
+      if (media.isVideoFile(f)) {
+        // Vidéo importée : son utilisé dans la timeline générale (c'est souvent le seul son).
+        tracks.push(P.videoTrack(projectFile, f, name, { view: prefs().view || 'wave', mixAudio: true }));
+      } else if (probe(f).direct) {
         tracks.push(P.newTrack(path.relative(dir, f), name, { view: prefs().view || 'wave' }));
       } else {
         fs.mkdirSync(path.join(dir, 'imports'), { recursive: true });
@@ -134,7 +149,7 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
 
   ipcMain.handle('post:openFiles', async (_e, files) => {
     try {
-      if (!files) files = await pickAudio('Ouvrir des fichiers audio');
+      if (!files) files = await pickAudio('Ouvrir des fichiers audio ou vidéo');
       if (!files.length) return { ok: false, canceled: true };
       const { file, project } = P.forFiles([files[0]], prefs());
       project.tracks = importTracks(file, files);
@@ -146,7 +161,7 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
   ipcMain.handle('post:addFiles', async (_e, files) => {
     try {
       if (!current) return { ok: false, message: "Ouvrez d'abord un projet." };
-      if (!files) files = await pickAudio('Ajouter des fichiers audio au projet');
+      if (!files) files = await pickAudio('Ajouter des fichiers audio ou vidéo au projet');
       if (!files.length) return { ok: false, canceled: true };
       const tracks = importTracks(current, files);
       plog(`ajout de ${tracks.length} fichier(s)`);
@@ -179,6 +194,30 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
     writers.delete(id);
     if (x) x.w.close();
   });
+
+  // Préparation d'une piste : vidéo (aperçu, vignettes, son) ou fichier audio à convertir.
+  ipcMain.handle('post:prepare', async (e, track) => {
+    if (!current) return { ok: false, message: 'Aucun projet ouvert.' };
+    const projectFile = current;
+    const send = (ratio) => { if (!e.sender.isDestroyed()) e.sender.send('post:progress', track.id, ratio, 'preparation'); };
+    try {
+      if (track.kind === 'video') {
+        const m = await media.prepareVideo(P.trackPath(projectFile, track.video), path.join(path.dirname(projectFile), '.cache'), P.trackPath(projectFile, track.file), send);
+        if (!m.cached) plog(`vidéo préparée : ${track.name} (${Math.round(m.duration)} s, ${m.w}x${m.h})`);
+        return { ok: true, media: { ...m, proxyUrl: pathToFileURL(m.proxy).href } };
+      }
+      if (track.convertFrom) {
+        await media.convertAudio(track.convertFrom, P.trackPath(projectFile, track.file), send);
+        plog(`fichier converti : ${track.name}`);
+        return { ok: true };
+      }
+      return { ok: true };
+    } catch (err) { return fail(err, `préparation de ${track.name}`); }
+  });
+
+  ipcMain.handle('post:thumbs', (_e, dir, indexes) => indexes.map((i) => media.readThumb(dir, i)));
+
+  ipcMain.handle('post:encoders', () => [...media.detectEncoders()]);
 
   ipcMain.handle('post:save', (_e, project, history) => {
     if (!current) return { ok: false };
@@ -295,6 +334,7 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
     if (!current) return { ok: false, message: "Aucun projet ouvert." };
     const projectFile = current;
     const dir = req.dir || path.join(path.dirname(projectFile), 'Exports');
+    if (req.video) req.video.path = P.trackPath(projectFile, req.video.videoRel);
     const id = queue.add({ ...req, dir, resolvePath: (f) => P.trackPath(projectFile, f) });
     plog(`export demandé : ${req.label} → ${dir}`);
     return { ok: true, id, dir };

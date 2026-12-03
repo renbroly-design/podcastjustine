@@ -58,6 +58,44 @@ function newTrack(file, name, extra) {
   };
 }
 
+// Nom lisible d'une vidéo de séance.
+function videoName(fileName) {
+  const base = fileName.replace(/\.[^.]+$/, '');
+  if (/_mosaique(-\d+)?$/i.test(base)) return 'Mosaïque';
+  if (/_orateur(-\d+)?$/i.test(base)) return "Plan de l'orateur";
+  const m = base.match(/^\d{4}-\d{2}-\d{2}_[^_]+_(.+)_video(-\d+)?$/i);
+  return m ? `Vidéo de ${m[1].replace(/_/g, ' ')}${m[2] ? ' (' + m[2].slice(1) + ')' : ''}` : base;
+}
+
+function videoTrack(projectFile, videoAbs, name, extra) {
+  const dir = path.dirname(projectFile);
+  const safe = path.basename(videoAbs).replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '_');
+  return newTrack(path.join('.cache', 'son-des-videos', `${safe}.wav`), name, {
+    kind: 'video', video: path.relative(dir, videoAbs), mixAudio: false, ...(extra || {}),
+  });
+}
+
+// Ajoute au projet d'une séance les vidéos qui n'y sont pas encore (projets créés avant l'étape 3,
+// ou vidéos réparées après un arrêt brutal). Renvoie le nombre de vidéos ajoutées.
+function syncSessionVideos(projectFile, project, prefs = {}) {
+  if (project.source !== 'session') return 0;
+  const sessionDir = path.dirname(path.dirname(projectFile));
+  let videos = [];
+  try { videos = scanSession(sessionDir).videos; } catch (e) { return 0; }
+  const known = new Set(project.tracks.filter((t) => t.kind === 'video').map((t) => path.resolve(path.dirname(projectFile), t.video)));
+  // Ordre : plan de l'orateur, mosaïque, puis les vidéos de chaque personne.
+  const rank = (f) => (/_orateur/i.test(f) ? 0 : /_mosaique/i.test(f) ? 1 : 2);
+  const add = videos
+    .map((f) => path.join(sessionDir, f))
+    .filter((f) => !known.has(path.resolve(f)))
+    .sort((a, b) => rank(path.basename(a)) - rank(path.basename(b)) || a.localeCompare(b))
+    .map((f) => videoTrack(projectFile, f, videoName(path.basename(f)), { view: prefs.view || 'wave' }));
+  // Les vidéos se placent avant les pistes audio.
+  const firstAudio = project.tracks.findIndex((t) => t.kind !== 'video');
+  if (add.length) project.tracks.splice(firstAudio < 0 ? project.tracks.length : firstAudio, 0, ...add);
+  return add.length;
+}
+
 function isSessionDir(dir) {
   try { return scanSession(dir).people.length > 0; } catch (e) { return false; }
 }
@@ -87,6 +125,7 @@ function forSession(sessionDir, prefs = {}) {
     markers: [],
   };
   fs.mkdirSync(dir, { recursive: true });
+  syncSessionVideos(file, project, prefs);
   save(file, project);
   return { file, project, created: true };
 }
@@ -170,5 +209,5 @@ function listSessions(recordingsDir, max = 8) {
 
 module.exports = {
   PROJECT_DIR, PROJECT_FILE, scanSession, personName, forSession, forFiles, load, save, trackPath, relTo,
-  versionFile, saveHistory, loadHistory, listSessions, isSessionDir, newTrack, writeAtomic,
+  versionFile, saveHistory, loadHistory, listSessions, isSessionDir, newTrack, writeAtomic, syncSessionVideos, videoTrack, videoName,
 };
