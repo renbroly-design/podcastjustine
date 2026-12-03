@@ -423,6 +423,149 @@ try {
     await page.screenshot({ path: process.env.SHOT.replace('.png', '-step4.png') });
   }
 
+  // ===== Étape 5 : traitement de l'image =====
+  const axeOn = (sel) => page.evaluate(async (s) => {
+    const r = await window.axe.run(document.querySelector(s), { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'best-practice'], rules: { region: { enabled: false } } });
+    return r.violations.map((v) => `${v.id} (${v.nodes.length}) : ${v.help} → ${v.nodes[0].target}`);
+  }, sel);
+  {
+    const { spawnSync } = await import('node:child_process');
+    const ff = require(join(root, 'app/lib/post/ffmpeg.js')).ffmpegPath();
+    const pv = join(libDir, '2026-12-03_AContreCliches_Justine_video.mkv');
+    const r = spawnSync(ff, ['-hide_banner', '-y', '-f', 'lavfi', '-i', `color=c=0x00ff00:s=640x360:r=25:d=${totalSec.toFixed(2)}`, '-loop', '1', '-i', join(root, 'test/fixtures/astronaut.png'), '-filter_complex', '[1]scale=220:220[a];[0][a]overlay=x=210:y=140:shortest=1,format=yuv420p', '-t', totalSec.toFixed(2), '-c:v', 'libx264', '-preset', 'ultrafast', pv]);
+    if (r.status !== 0) throw new Error('vidéo de test : ' + r.stderr);
+    await page.evaluate((f) => PostUI._test.addFiles([f]), pv);
+  }
+  await page.waitForFunction(() => { const t = PostUI._state().project.tracks.find((x) => x.name === 'Vidéo de Justine'); return t && document.querySelector(`#post-preview-source option[value="${t.id}"]`); }, { timeout: 90000, polling: 500 });
+  const st5 = () => page.evaluate(() => PostUI._state().project);
+  const jusVid = (await st5()).tracks.find((t) => t.name === 'Vidéo de Justine').id;
+  // Effets : fond remplacé par une couleur (détection de la personne par l'IA).
+  await page.evaluate((id) => PostUI._test.run('vfx', id), jusVid);
+  await wait(() => document.querySelector('#vfx-dialog').open);
+  let v5 = await axeOn('#vfx-dialog');
+  check(v5.length === 0, `Accessibilité des effets de la vidéo${v5.length ? ' → ' + v5.join(' | ') : ''}`);
+  await page.$eval('#vfx-bg', (s) => { s.value = 'color'; s.dispatchEvent(new Event('change')); });
+  check(!(await page.$eval('#vfx-color-wrap', (d) => d.hidden)) && (await page.$eval('#vfx-strength-wrap', (d) => d.hidden)), 'Champs adaptés au choix (couleur affichée, intensité du flou masquée)');
+  await page.$eval('#vfx-color', (i) => { i.value = '#ff0000'; });
+  await page.$eval('#vfx-color-mode', (s) => { s.value = 'auto'; s.dispatchEvent(new Event('change')); });
+  await page.$eval('#vfx-form button[value="ok"]', (b) => b.click());
+  await wait(() => PostUI._state().project.vfx);
+  let p5 = await st5();
+  check(p5.vfx.cams[jusVid].bg.mode === 'color' && p5.vfx.cams[jusVid].adj.color.mode === 'auto', 'Fond de couleur et couleurs automatiques enregistrés dans le projet');
+  await page.waitForFunction(() => /Personne détectée/.test(window.__ann.join(' ')), { timeout: 240000, polling: 1000 });
+  const masks = join(session, 'Post-production', '.cache', 'masques');
+  check(fs.existsSync(masks) && fs.readdirSync(masks).length === 1, 'Personne détectée par l\'IA locale (masque gardé en cache)');
+  // Aperçu de 5 secondes.
+  await page.evaluate(() => PostUI._test.run('video-preview'));
+  await page.waitForFunction(() => document.querySelector('#vprev-dialog').open && document.querySelector('#vprev-video').src, { timeout: 120000, polling: 500 });
+  check(true, 'Aperçu de 5 secondes affiché');
+  await page.$eval('#vprev-dialog form button', (b) => b.click());
+  // Multicaméra automatique selon qui parle.
+  await page.evaluate(() => PostUI._test.run('multicam'));
+  await wait(() => document.querySelector('#mc-dialog').open);
+  v5 = await axeOn('#mc-dialog');
+  check(v5.length === 0, `Accessibilité du multicaméra${v5.length ? ' → ' + v5.join(' | ') : ''}`);
+  const voiceSel = await page.$eval(`#mc-voice-${jusVid}`, (s) => s.selectedOptions[0].textContent);
+  check(voiceSel === 'Justine', `Voix associée automatiquement : « ${voiceSel} »`);
+  await page.$eval('#mc-form button[value="ok"]', (b) => b.click());
+  await wait(() => PostUI._state().project.vfx.multicam);
+  p5 = await st5();
+  check(p5.vfx.multicam.on && p5.vfx.multicam.shots.length >= 1 && p5.vfx.multicam.shots[0].s === 0, `Multicaméra : ${p5.vfx.multicam.shots.length} plan(s) créés automatiquement`);
+  await page.evaluate(() => PostUI._test.run('shot-grid'));
+  check((await st5()).vfx.multicam.shots.some((s) => s.cam === 'grid'), 'Plan manuel « grille » ajouté à la tête de lecture');
+  // Bandeau de nom.
+  await page.evaluate(() => PostUI._test.run('add-banner'));
+  await wait(() => document.querySelector('#ov-dialog').open);
+  v5 = await axeOn('#ov-dialog');
+  check(v5.length === 0, `Accessibilité du bandeau${v5.length ? ' → ' + v5.join(' | ') : ''}`);
+  await page.$eval('#ov-name', (i) => { i.value = 'Justine'; });
+  await page.$eval('#ov-sub', (i) => { i.value = 'Animatrice'; });
+  await page.$eval('#ov-start', (i) => { i.value = '0.5'; });
+  await page.$eval('#ov-go', (b) => b.click());
+  await page.waitForFunction(() => (PostUI._state().project.vfx.overlays || []).length === 1, { timeout: 15000, polling: 200 });
+  p5 = await st5();
+  check(p5.vfx.overlays[0].png && fs.existsSync(join(session, 'Post-production', p5.vfx.overlays[0].png)), 'Bandeau de nom dessiné et enregistré dans le projet');
+  // Habillage : transitions en fondu enchaîné.
+  await page.evaluate(() => PostUI._test.run('dress'));
+  await wait(() => document.querySelector('#dress-dialog').open);
+  v5 = await axeOn('#dress-dialog');
+  check(v5.length === 0, `Accessibilité de l'habillage${v5.length ? ' → ' + v5.join(' | ') : ''}`);
+  check((await page.$$eval('#dress-list option', (o) => o.length)) === 1, 'Bandeau listé dans l\'habillage');
+  await page.$eval('#tr-kind', (s) => { s.value = 'crossfade'; s.dispatchEvent(new Event('change')); });
+  await page.$eval('#fade-end', (s) => { s.value = '1'; });
+  await page.$eval('#dress-form button[value="ok"]', (b) => b.click());
+  await wait(() => PostUI._state().project.vfx.transition);
+  p5 = await st5();
+  check(p5.vfx.transition.kind === 'crossfade' && p5.vfx.fade.end === 1, 'Fondu enchaîné et fondu au noir final enregistrés');
+  // Carton de titre au début (la suite est décalée).
+  const gapsBefore = p5.gaps.length;
+  await page.evaluate(() => PostUI._test.run('card'));
+  await wait(() => document.querySelector('#card-dialog').open);
+  v5 = await axeOn('#card-dialog');
+  check(v5.length === 0, `Accessibilité du carton de titre${v5.length ? ' → ' + v5.join(' | ') : ''}`);
+  await page.$eval('#card-dur', (s) => { s.value = '3'; });
+  await page.$eval('#card-zoom', (s) => { s.value = 'in'; });
+  await page.$eval('#card-form button[value="ok"]', (b) => b.click());
+  await page.waitForFunction((n) => PostUI._state().project.gaps.length === n + 1, { timeout: 20000, polling: 300 }, gapsBefore);
+  p5 = await st5();
+  const cardTrack = p5.tracks.find((t) => /^Carton/.test(t.name));
+  check(cardTrack && cardTrack.videoFill.imageRel && cardTrack.videoFill.zoom === 'in' && Math.abs(p5.vfx.overlays[0].s - 3.5) < 0.01, 'Carton inséré au début (image, zoom) ; le bandeau est décalé avec le reste');
+  // Ralenti sur une sélection.
+  await page.evaluate(() => PostUI._test.run('select-all'));
+  await page.evaluate(() => PostUI._test.run('speed'));
+  await wait(() => document.querySelector('#speed-dialog').open);
+  await page.$eval('#speed-form button[value="ok"]', (b) => b.click());
+  await sleep(500);
+  check(((await st5()).vfx.speed || []).length >= 1, 'Ralenti appliqué à la sélection');
+  await page.$eval('#post-undo', (b) => b.click());
+  await sleep(300);
+  check(!((await st5()).vfx.speed || []).length, 'Annuler : ralenti retiré');
+  await page.evaluate(() => PostUI._test.run('clear-sel'));
+  // Miniature YouTube.
+  await page.evaluate(() => PostUI._test.run('thumbnail'));
+  await wait(() => document.querySelector('#thumb-dialog').open);
+  v5 = await axeOn('#thumb-dialog');
+  check(v5.length === 0, `Accessibilité de la miniature${v5.length ? ' → ' + v5.join(' | ') : ''}`);
+  await page.$eval('#thumb-go', (b) => b.click());
+  await page.waitForFunction(() => /enregistrée|impossible/.test(document.querySelector('#thumb-help').textContent), { timeout: 60000, polling: 300 });
+  const thumbs = fs.readdirSync(join(session, 'Post-production', 'Exports')).filter((f) => f.endsWith('.jpg'));
+  check(thumbs.length === 1 && fs.statSync(join(session, 'Post-production', 'Exports', thumbs[0])).size < 2 * 1024 * 1024, `Miniature créée (moins de 2 Mo) : ${thumbs.join(', ')}`);
+  await page.$eval('#thumb-form button[value="cancel"]', (b) => b.click());
+  // Export vertical du montage multicaméra, recadré sur la personne.
+  await page.evaluate(() => PostUI.menu('export-video'));
+  await wait(() => document.querySelector('#post-video-dialog').open);
+  check((await page.$eval('#vx-source', (s) => s.value)) === '__mc' || (await page.$$eval('#vx-source option', (o) => o.some((x) => x.value === '__mc'))), 'Export : « Montage multicaméra » proposé');
+  await page.$eval('#vx-source', (s) => { s.value = '__mc'; s.dispatchEvent(new Event('change')); });
+  await page.$eval('#vx-aspect', (s) => { s.value = '9:16'; s.dispatchEvent(new Event('change')); });
+  check(!(await page.$eval('#vx-reframe-wrap', (d) => d.hidden)) && /multicaméra/.test(await page.$eval('#vx-effects-summary', (p) => p.textContent)), 'Cadrage vertical et résumé des effets affichés');
+  await page.$eval('#vx-res', (s) => { s.value = '480'; s.dispatchEvent(new Event('change')); });
+  await page.$eval('#vx-go', (b) => b.click());
+  await page.waitForFunction(() => [...document.querySelectorAll('#post-exports li')].some((li) => /vertical/.test(li.textContent) && /Terminé|Erreur/.test(li.querySelector('.exp-status').textContent)), { timeout: 400000, polling: 1000 });
+  const vertStatus = await page.$$eval('#post-exports li', (lis) => lis.find((li) => /vertical/.test(li.textContent)).textContent);
+  check(/Terminé et vérifié/.test(vertStatus), `Export vertical multicaméra : ${vertStatus.slice(0, 260)}`);
+  const vert = fs.readdirSync(join(session, 'Post-production', 'Exports')).find((f) => /vertical\.mp4$/.test(f));
+  const vi = vert && require(join(root, 'app/lib/post/media.js')).probe(join(session, 'Post-production', 'Exports', vert));
+  check(vi && vi.video.w === 480 && vi.video.h === 854, `Vidéo verticale ${vi ? vi.video.w + '×' + vi.video.h : '?'}`);
+  // Audiogramme.
+  await page.evaluate(() => PostUI._test.run('audiogram'));
+  await wait(() => document.querySelector('#ag-dialog').open);
+  v5 = await axeOn('#ag-dialog');
+  check(v5.length === 0, `Accessibilité de l'audiogramme${v5.length ? ' → ' + v5.join(' | ') : ''}`);
+  await page.$eval('#ag-res', (s) => { s.value = '720'; });
+  await page.$eval('#ag-go', (b) => b.click());
+  await page.waitForFunction(() => [...document.querySelectorAll('#post-exports li')].some((li) => /audiogramme/.test(li.textContent) && /Terminé|Erreur/.test(li.querySelector('.exp-status').textContent)), { timeout: 300000, polling: 1000 });
+  const agStatus = await page.$$eval('#post-exports li', (lis) => lis.find((li) => /audiogramme/.test(li.textContent)).textContent);
+  check(/Terminé et vérifié/.test(agStatus), `Audiogramme : ${agStatus.slice(0, 200)}`);
+  const cfg5 = JSON.parse(fs.readFileSync(join(userData, 'reglages.json'), 'utf8'));
+  check(cfg5.post.videoExport.aspect === '9:16' && cfg5.post.agLast && cfg5.post.ovLast, 'Choix vidéo mémorisés (format, audiogramme, bandeau)');
+  if (process.env.SHOT) {
+    await page.evaluate(() => PostUI._test.run('dress'));
+    await wait(() => document.querySelector('#dress-dialog').open);
+    await sleep(400);
+    await page.screenshot({ path: process.env.SHOT.replace('.png', '-step5.png') });
+    await page.$eval('#dress-form button[value="cancel"]', (b) => b.click());
+  }
+
   // Rapport de diagnostic.
   await page.evaluate(() => PostUI.menu('diagnostic'));
   await wait(() => document.querySelector('#post-report-dialog').open && /Théo/.test(document.querySelector('#post-report-text').value));

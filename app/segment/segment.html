@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<!-- Fenêtre invisible de détection de la silhouette (IA locale, sans Internet). -->
+<meta http-equiv="Content-Security-Policy" content="default-src acc:; script-src acc: 'unsafe-eval' 'wasm-unsafe-eval' blob:; connect-src acc: blob: data:; img-src acc: blob: data:; worker-src acc: blob:">
+<title>Détection de la silhouette</title>
+</head>
+<body>
+<canvas id="in"></canvas>
+<canvas id="out"></canvas>
+<script src="acc://app/node_modules/@mediapipe/selfie_segmentation/selfie_segmentation.js"></script>
+<script src="segment.js"></script>
+</body>
+</html>

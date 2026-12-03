@@ -133,7 +133,7 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
       const name = path.basename(f).replace(/\.[^.]+$/, '');
       if (media.isVideoFile(f)) {
         // Vidéo importée : son utilisé dans la timeline générale (c'est souvent le seul son).
-        tracks.push(P.videoTrack(projectFile, f, name, { view: prefs().view || 'wave', mixAudio: true }));
+        tracks.push(P.videoTrack(projectFile, f, P.videoName(path.basename(f)), { view: prefs().view || 'wave', mixAudio: true }));
       } else if (probe(f).direct) {
         tracks.push(P.newTrack(path.relative(dir, f), name, { view: prefs().view || 'wave' }));
       } else {
@@ -410,14 +410,151 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
     log: plog,
   });
 
+  // ---------- Étape 5 : traitement de l'image ----------
+  const crypto = require('node:crypto');
+  const VG = require('./video-graph');
+  const { spawn } = require('node:child_process');
+  const { ffmpegPath } = require('./ffmpeg');
+  const maskDir = (projectFile, abs) => {
+    let key = abs;
+    try { const st = fs.statSync(abs); key += ':' + st.size + ':' + st.mtimeMs; } catch (e) { /* fichier absent */ }
+    return path.join(path.dirname(projectFile), '.cache', 'masques', crypto.createHash('sha1').update(key).digest('hex').slice(0, 16));
+  };
+  const maskInfo = (projectFile, abs) => {
+    const d = maskDir(projectFile, abs);
+    try {
+      const j = JSON.parse(fs.readFileSync(path.join(d, 'masque.json'), 'utf8'));
+      if (fs.existsSync(path.join(d, 'masque.mkv'))) return { file: path.join(d, 'masque.mkv'), cx: j.cx };
+    } catch (e) { /* pas encore détecté */ }
+    return null;
+  };
+  const resolveRel = (projectFile, rel) => (rel ? P.trackPath(projectFile, rel) : null);
+  // Chemins absolus et masques pour une description d'image venue de la fenêtre.
+  function resolveVideo(projectFile, v) {
+    if (v.videoRel) v.path = P.trackPath(projectFile, v.videoRel);
+    for (const f of v.gapFills || []) { if (f.rel) f.path = P.trackPath(projectFile, f.rel); if (f.imageRel) f.path = P.trackPath(projectFile, f.imageRel); }
+    for (const c of Object.values(v.cams || {})) {
+      c.path = P.trackPath(projectFile, c.videoRel);
+      const mi = maskInfo(projectFile, c.path);
+      if (mi) { c.mask = mi.file; c.cx = mi.cx; }
+      if (c.bg && c.bg.imageRel) c.bg.path = P.trackPath(projectFile, c.bg.imageRel);
+    }
+    for (const o of v.overlays || []) if (o.rel) o.path = P.trackPath(projectFile, o.rel);
+    if (v.logo) v.logo.path = resolveRel(projectFile, v.logo.rel);
+    if (v.audiogram && v.audiogram.imageRel) v.audiogram.image = P.trackPath(projectFile, v.audiogram.imageRel);
+    return v;
+  }
+
+  // Détection de la silhouette (flou, fond de remplacement, recadrage vertical sur la personne).
+  ipcMain.handle('post:maskStatus', (_e, rels) => {
+    if (!current) return {};
+    const out = {};
+    for (const rel of rels || []) out[rel] = !!maskInfo(current, P.trackPath(current, rel));
+    return out;
+  });
+  ipcMain.handle('post:mask', async (e, trackId, rel) => {
+    if (!current) return { ok: false, message: 'Aucun projet ouvert.' };
+    const projectFile = current;
+    try {
+      const abs = P.trackPath(projectFile, rel);
+      const info = media.probe(abs);
+      if (!info.video) throw new Error("Ce fichier n'a pas d'image.");
+      const t0 = Date.now();
+      const r = await require('./segmenter').createMask(abs, maskDir(projectFile, abs), { w: info.video.w, h: info.video.h, duration: info.duration }, (ratio) => {
+        if (!e.sender.isDestroyed()) e.sender.send('post:progress', trackId, ratio, 'masque');
+      });
+      if (!r.cached) plog(`silhouette détectée : ${path.basename(abs)} (${Math.round((Date.now() - t0) / 1000)} s)`);
+      return { ok: true };
+    } catch (err) { return fail(err, 'détection de la silhouette'); }
+  });
+
+  // Images et graphismes du projet (copiés dans le dossier du projet : il reste complet).
+  ipcMain.handle('post:pickImage', async (_e, title) => {
+    if (!current) return null;
+    const r = await dialog.showOpenDialog(win(), { title: title || 'Choisir une image', properties: ['openFile'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }] });
+    if (r.canceled) return null;
+    const src = r.filePaths[0];
+    const dir = path.join(path.dirname(current), 'images');
+    fs.mkdirSync(dir, { recursive: true });
+    const ext = path.extname(src), base = path.basename(src, ext);
+    let dest = path.join(dir, base + ext);
+    for (let i = 2; fs.existsSync(dest) && fs.statSync(dest).size !== fs.statSync(src).size; i++) dest = path.join(dir, `${base} ${i}${ext}`);
+    if (!fs.existsSync(dest)) fs.copyFileSync(src, dest);
+    return { rel: P.relTo(current, dest), name: path.basename(src), url: pathToFileURL(dest).href };
+  });
+  ipcMain.handle('post:saveGraphic', (_e, name, bytes) => {
+    if (!current) return null;
+    const dir = path.join(path.dirname(current), 'graphismes');
+    fs.mkdirSync(dir, { recursive: true });
+    const safe = String(name || 'graphisme').replace(/[\\/:*?"<>|]/g, '-').slice(0, 60);
+    const f = path.join(dir, `${safe}-${Date.now().toString(36)}.png`);
+    fs.writeFileSync(f, Buffer.from(bytes));
+    return { rel: P.relTo(current, f), url: pathToFileURL(f).href };
+  });
+  ipcMain.handle('post:fileUrl', (_e, rel) => (current && rel ? pathToFileURL(P.trackPath(current, rel)).href : null));
+
+  // FFmpeg sur un graphe d'image, sans son (aperçu de quelques secondes, miniature).
+  function runGraph(built, extra, out, audio) {
+    return new Promise((resolve, reject) => {
+      const tmpGraph = path.join(os.tmpdir(), `acc-apercu-${process.pid}-${Date.now().toString(36)}.txt`);
+      const args = ['-hide_banner', '-nostdin', '-y', ...VG.inputArgs(built.inputs, built.total)];
+      let audioIndex = -1;
+      if (audio) { audioIndex = built.inputs.length; args.push('-ss', String(audio.at), '-t', String(built.total), '-i', audio.file); }
+      fs.writeFileSync(tmpGraph, built.graph.replace(/\{AUDIO\}/g, String(audioIndex)));
+      for (const c of built.cmdFiles) fs.writeFileSync(path.join(os.tmpdir(), c.name), c.text);
+      args.push('-filter_complex_script', tmpGraph, '-map', '[vout]');
+      if (built.audioFromGraph) args.push('-map', '[aout]');
+      args.push(...extra, out);
+      const proc = spawn(ffmpegPath(), args, { stdio: ['ignore', 'ignore', 'pipe'], cwd: os.tmpdir() });
+      let err = '';
+      proc.stderr.on('data', (d) => { err = (err + d).slice(-4000); });
+      proc.on('error', reject);
+      proc.on('close', (code) => {
+        try { fs.unlinkSync(tmpGraph); } catch (e) { /* rien */ }
+        for (const c of built.cmdFiles) { try { fs.unlinkSync(path.join(os.tmpdir(), c.name)); } catch (e) { /* rien */ } }
+        if (code === 0) resolve(out); else { plog('FFmpeg (aperçu) : ' + err.slice(-1500)); reject(new Error('Image impossible à préparer : ' + err.split('\n').filter((l) => l && !/^\s*frame=/.test(l)).slice(-2).join(' / '))); }
+      });
+    });
+  }
+  ipcMain.handle('post:videoPreview', async (_e, req) => {
+    if (!current) return { ok: false, message: 'Aucun projet ouvert.' };
+    try {
+      const v = resolveVideo(current, req.video);
+      const built = VG.buildGraph(v, { t0: req.t0, t1: req.t1, cuts: req.cuts, gaps: req.gaps }, { outH: req.height || 360 });
+      const dir = path.join(path.dirname(current), '.cache', 'apercus');
+      fs.mkdirSync(dir, { recursive: true });
+      for (const f of fs.readdirSync(dir)) { try { fs.unlinkSync(path.join(dir, f)); } catch (e) { /* utilisé */ } }
+      const out = path.join(dir, `apercu-${Date.now().toString(36)}.mp4`);
+      const audio = v.audiogram && req.audioRel ? { file: P.trackPath(current, req.audioRel), at: req.audioAt || 0 } : null;
+      await runGraph(built, ['-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26', '-pix_fmt', 'yuv420p', ...(audio ? ['-c:a', 'aac', '-b:a', '96k'] : ['-an']), '-movflags', '+faststart'], out, audio);
+      plog(`aperçu de l'image : ${Math.round((req.t1 - req.t0) * 10) / 10} s`);
+      return { ok: true, url: pathToFileURL(out).href, w: built.FW, h: built.FH };
+    } catch (err) { return fail(err, "aperçu de l'image"); }
+  });
+  ipcMain.handle('post:thumbnail', async (_e, req) => {
+    if (!current) return { ok: false, message: 'Aucun projet ouvert.' };
+    try {
+      const v = resolveVideo(current, req.video);
+      const built = VG.buildGraph({ ...v, fade: null, transition: null }, { t0: req.t0, t1: req.t0 + 0.5, cuts: req.cuts, gaps: req.gaps }, { outH: 720, noTransitions: true });
+      const dir = req.dir || path.join(path.dirname(current), 'Exports');
+      fs.mkdirSync(dir, { recursive: true });
+      const { uniqueFile } = require('./export');
+      const out = uniqueFile(dir, req.name || 'Miniature YouTube', 'jpg');
+      // YouTube refuse les miniatures de plus de 2 Mo : on baisse la qualité si besoin.
+      for (const q of [2, 4, 7, 12]) {
+        await runGraph(built, ['-frames:v', '1', '-q:v', String(q), '-update', '1'], out);
+        if (fs.statSync(out).size < 2 * 1024 * 1024) break;
+      }
+      plog(`miniature : ${out}`);
+      return { ok: true, file: out, url: pathToFileURL(out).href + '?' + Date.now(), size: fs.statSync(out).size, w: built.FW, h: built.FH };
+    } catch (err) { return fail(err, 'miniature'); }
+  });
+
   ipcMain.handle('post:exportStart', (_e, req) => {
     if (!current) return { ok: false, message: "Aucun projet ouvert." };
     const projectFile = current;
     const dir = req.dir || path.join(path.dirname(projectFile), 'Exports');
-    if (req.video) {
-      req.video.path = P.trackPath(projectFile, req.video.videoRel);
-      for (const f of req.video.gapFills || []) if (f.rel) f.path = P.trackPath(projectFile, f.rel);
-    }
+    if (req.video) resolveVideo(projectFile, req.video);
     const id = queue.add({ ...req, dir, resolvePath: (f) => P.trackPath(projectFile, f) });
     plog(`export demandé : ${req.label} → ${dir}`);
     return { ok: true, id, dir };

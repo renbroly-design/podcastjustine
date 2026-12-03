@@ -383,69 +383,15 @@ class ExportQueue {
     const need = (mbps * 1.3 * 1e6 / 8 + 192000 / 8) * total + 5 * 1048576;
     if (free < need) throw new Error(`Espace disque insuffisant : il faut environ ${Math.ceil(need / 1048576)} Mo, il reste ${Math.floor(free / 1048576)} Mo.`);
 
-    const segs = Timeline.segments(j.t0, j.t1, Timeline.normalize(j.cuts || []));
-    if (!segs.length) throw new Error('La partie à exporter est vide.');
-    const fps = Math.max(10, Math.min(60, Math.round(v.fps) || 30));
-    // Taille de sortie (paire) : hauteur choisie, largeur selon la vidéo principale.
-    const aspect = v.width && v.height ? v.width / v.height : 16 / 9;
-    const H = Math.round(outH / 2) * 2;
-    const W = Math.round((H * aspect) / 2) * 2;
-    // Morceaux d'image : la vidéo principale, et pendant un passage inséré, la vidéo insérée,
-    // une image ou une couleur (fond choisi pour un son inséré).
-    const gaps = (j.gaps || []).slice().sort((a, b) => a.s - b.s);
-    const base = { offset: v.offset || 0 };
-    const pieces = [];
-    for (const g of segs) {
-      let s = g.src0;
-      const cutPoints = [g.src0, g.src1];
-      for (const gp of gaps) { if (gp.s > g.src0 && gp.s < g.src1) cutPoints.push(gp.s); if (gp.e > g.src0 && gp.e < g.src1) cutPoints.push(gp.e); }
-      const pts = [...new Set(cutPoints)].sort((a, b) => a - b);
-      for (let k = 0; k + 1 < pts.length; k++) {
-        const a = pts[k], b = pts[k + 1];
-        s = a;
-        const gap = Timeline.inGap((a + b) / 2, gaps);
-        if (!gap) {
-          // Vidéo principale (noir si elle ne couvre pas ce passage).
-          const ps = Timeline.trackPieces(base, a, b, gaps, v.duration || 1e9);
-          let cur = a;
-          for (const p of ps) {
-            if (p.s0 > cur + 1e-3) pieces.push({ kind: 'color', color: 'black', len: p.s0 - cur });
-            pieces.push({ kind: 'base', f0: p.f0, len: p.s1 - p.s0 });
-            cur = p.s1;
-          }
-          if (b > cur + 1e-3) pieces.push({ kind: 'color', color: 'black', len: b - cur });
-        } else {
-          const fill = (v.gapFills || []).find((f) => Math.abs(f.s - gap.s) < 1e-3) || { kind: 'color', color: 'black' };
-          if (fill.kind === 'video') {
-            const f0 = a - fill.anchor;
-            pieces.push({ kind: 'clip', path: fill.path, f0, len: b - a, fadeIn: fill.fadeIn && f0 < 1e-3 ? fill.fadeIn : 0, fadeOut: fill.fadeOut && Math.abs(f0 + (b - a) - fill.duration) < 0.05 ? fill.fadeOut : 0 });
-          } else if (fill.kind === 'image' && fill.path) pieces.push({ kind: 'image', path: fill.path, len: b - a });
-          else pieces.push({ kind: 'color', color: fill.color || 'black', len: b - a });
-        }
-      }
-      void s;
-    }
-    const inputs = [v.path];
-    const inputIndex = (pth) => { let i = inputs.indexOf(pth); if (i < 0) { inputs.push(pth); i = inputs.length - 1; } return i; };
-    const norm = `scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps},format=yuv420p`;
-    const lines = [];
-    pieces.forEach((pc, i) => {
-      const len = pc.len.toFixed(4);
-      if (pc.kind === 'base') lines.push(`[0:v]trim=start=${pc.f0.toFixed(4)}:duration=${len},setpts=PTS-STARTPTS,${norm}[p${i}]`);
-      else if (pc.kind === 'clip') {
-        const fx = [];
-        if (pc.fadeIn) fx.push(`fade=t=in:st=0:d=${pc.fadeIn}`);
-        if (pc.fadeOut) fx.push(`fade=t=out:st=${Math.max(0, pc.len - pc.fadeOut).toFixed(3)}:d=${pc.fadeOut}`);
-        lines.push(`[${inputIndex(pc.path)}:v]trim=start=${pc.f0.toFixed(4)}:duration=${len},setpts=PTS-STARTPTS,${norm}${fx.length ? ',' + fx.join(',') : ''}[p${i}]`);
-      } else if (pc.kind === 'image') lines.push(`[${inputIndex('IMG:' + pc.path)}:v]trim=duration=${len},setpts=PTS-STARTPTS,${norm}[p${i}]`);
-      else lines.push(`color=c=${String(pc.color).replace(/[^#\w]/g, '')}:s=${W}x${H}:r=${fps}:d=${len},format=yuv420p,setsar=1[p${i}]`);
-    });
-    const graph = lines.join(';\n') + `;\n${pieces.map((_, i) => `[p${i}]`).join('')}concat=n=${pieces.length}:v=1:a=0[vout]`;
+    const VG = require('./video-graph');
+    const built = VG.buildGraph(v, { t0: j.t0, t1: j.t1, cuts: j.cuts, gaps: j.gaps }, { outH });
+    const inputs = built.inputs;
     const graphFile = path.join(os.tmpdir(), `acc-video-${process.pid}-${j.id}.txt`);
-    fs.writeFileSync(graphFile, graph);
+    for (const c of built.cmdFiles) fs.writeFileSync(path.join(os.tmpdir(), c.name), c.text);
+    const writeGraph = (audioIndex) => fs.writeFileSync(graphFile, built.graph.replace(/\{AUDIO\}/g, String(audioIndex)));
 
-    const withAudio = v.sound !== 'none';
-    const audioIds = v.sound === 'original' ? [v.trackId] : v.sound === 'mix' ? v.mixIds : v.sound === 'both' ? [v.trackId, ...v.mixIds] : [];
+    const withAudio = v.audiogram ? true : v.sound !== 'none';
+    const audioIds = v.audiogram ? v.mixIds : v.sound === 'original' ? [v.trackId] : v.sound === 'mix' ? v.mixIds : v.sound === 'both' ? [v.trackId, ...v.mixIds] : [];
     const srcSpec = { trackIds: audioIds.filter(Boolean), channels: s.channels };
     const started = Date.now();
     const steps = withAudio && s.loudness !== 'none' ? 2 : 1;
@@ -481,21 +427,19 @@ class ExportQueue {
     }
     const available = media.detectEncoders();
     const attempt = async (useHw) => {
-      const enc = videoEncoderArgs(v.codec, q, useHw, available, outH, mbps);
+      const enc = videoEncoderArgs(v.codec, q, useHw, available, built.FH, mbps);
       j.encoder = enc.name;
       const channels = s.channels === 'mono' ? 1 : 2;
       const args = ['-hide_banner', '-nostdin', '-y', '-progress', 'pipe:1', '-nostats'];
       // Entrées vidéo (principale, vidéos insérées, images fixes en boucle).
-      for (const inp of inputs) {
-        if (inp.startsWith('IMG:')) args.push('-loop', '1', '-t', String(Math.ceil(total + 1)), '-i', inp.slice(4));
-        else args.push('-i', inp);
-      }
+      args.push(...VG.inputArgs(inputs, total));
       const audioIndex = inputs.length;
+      writeGraph(audioIndex);
       if (withAudio) args.push('-f', 'f32le', '-ar', String(RATE), '-ac', String(channels), '-i', 'pipe:0');
       const metaIndex = metaFile ? audioIndex + (withAudio ? 1 : 0) : -1;
       if (metaFile) args.push('-f', 'ffmetadata', '-i', metaFile);
       args.push('-filter_complex_script', graphFile, '-map', '[vout]');
-      if (withAudio) args.push('-map', `${audioIndex}:a`);
+      if (withAudio) args.push('-map', built.audioFromGraph ? '[aout]' : `${audioIndex}:a`);
       if (metaIndex >= 0) args.push('-map_chapters', String(metaIndex));
       args.push(...enc.args);
       if (withAudio) args.push(...(ext === 'webm' ? ['-c:a', 'libopus', '-b:a', '160k'] : ['-c:a', 'aac', '-b:a', '192k']), '-ar', '48000');
@@ -506,7 +450,7 @@ class ExportQueue {
       const limiter = withAudio ? new StreamLimiter(channels, RATE, CEILING, gain) : null;
       const after = withAudio ? Array.from({ length: channels }, () => new LoudnessMeter(RATE)) : [];
       await new Promise((resolve, reject) => {
-        const proc = spawn(ffmpegPath(), args, { stdio: [withAudio ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
+        const proc = spawn(ffmpegPath(), args, { stdio: [withAudio ? 'pipe' : 'ignore', 'pipe', 'pipe'], cwd: os.tmpdir() });
         j.proc = proc;
         let err = '', outBuf = '';
         proc.stdout.on('data', (d) => {
@@ -520,7 +464,7 @@ class ExportQueue {
           j.proc = null;
           if (src) src.close();
           if (j.canceled) { try { fs.unlinkSync(file); } catch (e) { /* rien */ } reject(new Error('annulé')); return; }
-          if (code === 0) resolve(); else reject(new Error(`FFmpeg a échoué (code ${code}, ${enc.name}) : ${err.split('\n').filter(Boolean).slice(-3).join(' / ')}`));
+          if (code === 0) resolve(); else { this.log(`FFmpeg (vidéo) : ${err.slice(-3000)}`); reject(new Error(`FFmpeg a échoué (code ${code}, ${enc.name}) : ${err.split('\n').filter((l) => l && !/^\s*(frame=|\[aac|\[libx26|video:|Conversion)/.test(l)).slice(-3).join(' / ')}`)); }
         });
         if (!withAudio) return;
         proc.stdin.on('error', () => { /* FFmpeg arrêté */ });
@@ -560,6 +504,7 @@ class ExportQueue {
       res = await attempt(false);
     } finally {
       try { fs.unlinkSync(graphFile); } catch (e) { /* rien */ }
+      for (const c of built.cmdFiles) { try { fs.unlinkSync(path.join(os.tmpdir(), c.name)); } catch (e) { /* rien */ } }
     }
     if (metaFile) { try { fs.unlinkSync(metaFile); } catch (e) { /* rien */ } }
     step = steps;
