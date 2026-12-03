@@ -76,6 +76,7 @@ class Config {
       theme: ['system', 'light', 'dark'].includes(this.data.theme) ? this.data.theme : 'system',
       post: this.data.post && typeof this.data.post === 'object' ? this.data.post : {},
       notesSeen: this.data.notesSeen || '',
+      autoLock: !!this.data.autoLock,
     };
   }
 }

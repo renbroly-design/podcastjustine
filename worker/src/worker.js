@@ -155,11 +155,38 @@ export class Room extends DurableObject {
         for (const m of this.members()) if (m.ws !== ws) this.sendTo(m.ws, { type: 'recording', active, paused });
         break;
       }
+      case 'kick': {
+        // L'animatrice retire un invité ; « ban » : il ne pourra plus revenir avec ce lien
+        // depuis ce navigateur.
+        if (!me.joined || me.role !== 'host' || typeof msg.to !== 'string') return;
+        const target = this.members().find((m) => m.a.id === msg.to && m.a.role === 'guest');
+        if (!target) return;
+        if (msg.ban && target.a.client) {
+          const banned = ((await this.ctx.storage.get('banned')) || []).filter((c) => c !== target.a.client).concat(target.a.client).slice(-200);
+          await this.ctx.storage.put('banned', banned);
+        }
+        this.sendTo(target.ws, { type: 'kicked', ban: !!msg.ban });
+        this.leave(target.ws);
+        try { target.ws.close(4006, 'kicked'); } catch (e) { /* ignore */ }
+        break;
+      }
+      case 'lock': {
+        // Canal verrouillé : seuls les invités déjà présents (même navigateur) peuvent se reconnecter.
+        if (!me.joined || me.role !== 'host') return;
+        const locked = !!msg.locked;
+        await this.ctx.storage.put('locked', locked);
+        await this.ctx.storage.put('allowed', locked ? this.members().filter((m) => m.a.role === 'guest' && m.a.client).map((m) => m.a.client) : []);
+        for (const m of this.members()) this.sendTo(m.ws, { type: 'lock', locked });
+        break;
+      }
       case 'close-room': {
         if (!me.joined || me.role !== 'host') return;
         await this.ctx.storage.put('active', false);
         await this.ctx.storage.put('recording', false);
         await this.ctx.storage.delete('chat');
+        await this.ctx.storage.delete('locked');
+        await this.ctx.storage.delete('allowed');
+        await this.ctx.storage.delete('banned');
         for (const m of this.members()) {
           if (m.ws === ws) continue;
           this.sendTo(m.ws, { type: 'room-closed' });
@@ -223,6 +250,19 @@ export class Room extends DurableObject {
       ws.close(4004, 'invalid-room');
       return;
     }
+    const client = typeof msg.client === 'string' ? msg.client.slice(0, 64) : '';
+    if (role === 'guest') {
+      if (client && ((await this.ctx.storage.get('banned')) || []).includes(client)) {
+        this.sendTo(ws, { type: 'error', code: 'banned' });
+        ws.close(4007, 'banned');
+        return;
+      }
+      if ((await this.ctx.storage.get('locked')) && !(client && ((await this.ctx.storage.get('allowed')) || []).includes(client))) {
+        this.sendTo(ws, { type: 'error', code: 'locked' });
+        ws.close(4008, 'locked');
+        return;
+      }
+    }
 
     const current = this.members();
     if (current.length >= MAX_PARTICIPANTS) {
@@ -234,7 +274,7 @@ export class Room extends DurableObject {
     const name = cleanName(msg.name) || (role === 'host' ? 'Animatrice' : 'Invité');
     const id = crypto.randomUUID();
     const muted = !!msg.muted;
-    ws.serializeAttachment({ joined: true, id, role, name, muted });
+    ws.serializeAttachment({ joined: true, id, role, name, muted, client });
     const recording = !!(await this.ctx.storage.get('recording'));
     const paused = recording && !!(await this.ctx.storage.get('paused'));
     this.sendTo(ws, {
@@ -242,6 +282,7 @@ export class Room extends DurableObject {
       id,
       recording,
       paused,
+      locked: !!(await this.ctx.storage.get('locked')),
       chat: (await this.ctx.storage.get('chat')) || [],
       peers: current.map((m) => ({ id: m.a.id, role: m.a.role, name: m.a.name, muted: !!m.a.muted })),
     });

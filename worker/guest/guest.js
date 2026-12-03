@@ -265,7 +265,13 @@
       } catch (e) { ducker = null; }
       try { leveler = new VoiceLeveler(audioCtx); } catch (e) { leveler = null; }
     }
-    mesh = new PodcastMesh({ baseUrl: location.origin, roomId, role: 'guest', name, localStream });
+    // Identifiant propre à ce navigateur : permet de revenir dans un canal verrouillé après une coupure.
+    let client = '';
+    try {
+      client = localStorage.getItem('acc-client') || '';
+      if (!client) { client = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now()); localStorage.setItem('acc-client', client); }
+    } catch (e) { client = 'sans-stockage-' + String(Math.random()).slice(2); }
+    mesh = new PodcastMesh({ baseUrl: location.origin, roomId, role: 'guest', name, localStream, client });
     mesh.addEventListener('status', (e) => {
       const { state } = e.detail;
       if (state === 'connected') {
@@ -338,6 +344,10 @@
         full: 'Le canal est complet : 4 participants au maximum.',
         'invalid-room': "Ce lien n'est plus valide. Demandez un nouveau lien à l'animatrice.",
         'room-closed': "L'animatrice a fermé ce canal. Merci pour votre participation !",
+        kicked: "L'animatrice vous a retiré(e) du canal. Vous pouvez la contacter si c'est une erreur.",
+        'kicked-banned': "L'animatrice vous a retiré(e) du canal et ce lien ne fonctionnera plus pour vous.",
+        banned: "Ce lien ne fonctionne plus pour vous. Contactez l'animatrice si c'est une erreur.",
+        locked: "Le canal est verrouillé : plus personne ne peut entrer pour le moment. Contactez l'animatrice.",
       };
       const msg = messages[e.detail.code];
       if (msg) end(msg);

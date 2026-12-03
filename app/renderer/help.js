@@ -73,7 +73,7 @@ const Help = (() => {
     'ov-dialog': 'video', 'card-dialog': 'video', 'speed-dialog': 'video', 'thumb-dialog': 'video', 'ag-dialog': 'video', 'vprev-dialog': 'video',
     'tr-dialog': 'texte', 'txt-dialog': 'texte', 'find-dialog': 'texte', 'ins-dialog': 'post-inserer', 'lib-dialog': 'post-inserer',
     'vo-dialog': 'post-inserer', 'fx-dialog': 'post-traiter', 'dn-dialog': 'post-traiter', 'sync-dialog': 'post-traiter',
-    'cmd-dialog': 'aide', 'keys-dialog': 'aide', 'notes-dialog': 'aide', 'shortcuts-dialog': 'aide', 'setup-dialog': 'installation',
+    'kick-dialog': 'invitation', 'pkg-dialog': 'post-ouvrir', 'cmd-dialog': 'aide', 'keys-dialog': 'aide', 'notes-dialog': 'aide', 'shortcuts-dialog': 'aide', 'setup-dialog': 'installation',
   };
   function contextSection() {
     const open = [...document.querySelectorAll('dialog[open]')].filter((d) => d.id !== 'manual-dialog').pop();
@@ -227,6 +227,9 @@ const Help = (() => {
     <h3>Texte (menu Texte)</h3>
     <ul><li>Transcription gratuite sur l'ordinateur (Whisper), avec la carte graphique la plus puissante choisie automatiquement.</li>
     <li>Sous-titres activables ou incrustés, texte de l'épisode, repérage des longs silences, bruits et hésitations, audiodescription.</li></ul>
+    <h3>Production et projet</h3>
+    <ul><li>Retirer un invité (avec ou sans possibilité de revenir) et verrouiller le canal, à la main ou au début de l'enregistrement.</li>
+    <li>« Exporter le projet complet » : tout le montage et ses fichiers dans un dossier, pour continuer sur un autre ordinateur, Mac ou Windows.</li></ul>
     <h3>Aide</h3>
     <ul><li>Manuel intégré, F1 sur n'importe quel élément, « Rechercher une fonction » (${isMac ? 'Cmd' : 'Ctrl'} + Maj + F), raccourcis personnalisables (menu Aide).</li></ul>
     <p>Ces nouveautés restent disponibles dans Aide › Nouveautés de cette version.</p>`;

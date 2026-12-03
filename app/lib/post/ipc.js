@@ -304,6 +304,28 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
     } catch (e) { return fail(e, 'sauvegarde'); }
   });
 
+  // « Exporter le projet complet » (pour un autre ordinateur).
+  let pkgJob = null;
+  ipcMain.handle('post:packageInfo', (_e, includeExports) => {
+    if (!current) return null;
+    const p = require('./package').plan(current, { includeExports });
+    return { files: p.files, bytes: p.bytes, missing: p.missing };
+  });
+  ipcMain.handle('post:packageStart', async (e, dest, includeExports) => {
+    if (!current) return { ok: false, message: 'Aucun projet ouvert.' };
+    if (pkgJob) return { ok: false, message: 'Un export du projet est déjà en cours.' };
+    pkgJob = {};
+    try {
+      const r = await require('./package').exportFull(current, dest, {
+        includeExports, job: pkgJob, log: plog,
+        onProgress: (x) => { if (!e.sender.isDestroyed()) e.sender.send('post:progress', '__package', x, 'projet'); },
+      });
+      plog(`projet complet exporté : ${r.dir}`);
+      return { ok: true, ...r };
+    } catch (err) { return pkgJob.canceled ? { ok: false, canceled: true, message: 'Export du projet arrêté.' } : fail(err, 'export du projet complet'); } finally { pkgJob = null; }
+  });
+  ipcMain.handle('post:packageCancel', () => { if (pkgJob) pkgJob.canceled = true; return true; });
+
   ipcMain.handle('post:saveVersion', (_e, project, history) => {
     if (!current) return { ok: false };
     try {

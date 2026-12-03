@@ -730,6 +730,29 @@ try {
   check(cmds8.find((c) => c.action === 'post:find').accelerator === 'CmdOrCtrl+Alt+D' && (await page.evaluate(() => PostUI.keymap().find((k) => k.id === 'marker').key)) === 'M', "Tout remis d'origine");
   await page.$eval('#keys-form button[value="close"]', (b) => b.click());
 
+  // ===== Exporter le projet complet =====
+  const pkgDest = join(tmp, 'cle-usb');
+  fs.mkdirSync(pkgDest, { recursive: true });
+  await page.evaluate((d) => PostUI._test.setPref('pkg', { dir: d, exports: false }), pkgDest);
+  await page.evaluate(() => PostUI._test.run('package'));
+  await page.waitForFunction(() => document.querySelector('#pkg-dialog').open && /fichiers/.test(document.querySelector('#pkg-summary').textContent), { timeout: 15000, polling: 200 });
+  v7 = await axe7('#pkg-dialog');
+  check(v7.length === 0, `Accessibilité de l'export du projet complet${v7.length ? ' → ' + v7.join(' | ') : ''}`);
+  check(/\d+ fichiers, .*à copier/.test(await page.$eval('#pkg-summary', (p) => p.textContent)), `Taille annoncée : ${await page.$eval('#pkg-summary', (p) => p.textContent)}`);
+  await page.$eval('#pkg-go', (b) => b.click());
+  await page.waitForFunction(() => /créé|impossible|Pas assez/.test(document.querySelector('#pkg-summary').textContent), { timeout: 120000, polling: 500 });
+  const pkgTxt = await page.$eval('#pkg-summary', (p) => p.textContent);
+  const pkgDir = fs.readdirSync(pkgDest).map((n) => join(pkgDest, n))[0];
+  const pkgProj = pkgDir && join(pkgDir, 'Post-production', 'projet.json');
+  let allThere = false;
+  if (pkgProj && fs.existsSync(pkgProj)) {
+    const PP = require(join(root, 'app/lib/post/project.js'));
+    const pj = JSON.parse(fs.readFileSync(pkgProj, 'utf8'));
+    allThere = pj.tracks.every((t) => (/^\.cache\//.test(t.file) || fs.existsSync(PP.trackPath(pkgProj, t.file))) && (!t.video || fs.existsSync(PP.trackPath(pkgProj, t.video))));
+  }
+  check(/Projet complet créé/.test(pkgTxt) && allThere && fs.existsSync(join(pkgDir, 'LISEZ-MOI.txt')) && !fs.existsSync(join(pkgDir, 'Post-production', '.cache')), `Projet complet exporté, tous les fichiers présents (${pkgTxt.slice(0, 120)})`);
+  await page.$eval('#pkg-form button[value="close"]', (b) => b.click());
+
   // Rapport de diagnostic.
   await page.evaluate(() => PostUI.menu('diagnostic'));
   await wait(() => document.querySelector('#post-report-dialog').open && /Théo/.test(document.querySelector('#post-report-text').value));

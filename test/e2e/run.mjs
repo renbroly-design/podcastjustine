@@ -298,6 +298,46 @@ try {
   await waitText(host, '#people', /^(?![\s\S]*Léa)/);
   check(true, "Léa quitte : l'app la retire de la liste");
 
+  // ---- Verrouiller le canal, retirer un invité ----
+  const ctxB = await (browser.createBrowserContext ? browser.createBrowserContext() : browser.createIncognitoBrowserContext());
+  const joinAs = async (page, name) => { await page.goto(link); await page.$eval('#name', (el) => { el.value = ''; }); await page.type('#name', name); await press(page, '#join-btn'); };
+  await press(host, '#lock-btn');
+  await waitText(host, '#lock-status', /Canal verrouillé/);
+  check(await host.$eval('#lock-btn', (b) => b.getAttribute('aria-pressed') === 'true' && /Déverrouiller/.test(b.textContent)), 'Canal verrouillé : bouton et état mis à jour');
+  const intrus = await ctxB.newPage();
+  await joinAs(intrus, 'Intrus');
+  await waitText(intrus, '#end-msg', /verrouillé/);
+  check(true, "Canal verrouillé : un nouveau venu ne peut pas entrer");
+  const marc2 = await browser.newPage();
+  marc2.on('dialog', (d) => d.accept());
+  await joinAs(marc2, 'Marcus');
+  await waitText(marc2, '#state', /Connexion active/);
+  check(true, "Canal verrouillé : un invité déjà présent (même navigateur) peut se reconnecter");
+  await waitText(host, '#people', /Marcus/);
+  await host.evaluate(() => [...document.querySelectorAll('#people button')].find((b) => /Retirer Marcus/.test(b.textContent)).click());
+  await host.waitForFunction(() => document.querySelector('#kick-dialog').open);
+  await axe(host, 'fenêtre « Retirer un invité »');
+  await host.$eval('#kick-dialog button[value="ban"]', (b) => b.click());
+  await waitText(marc2, '#end-msg', /ne fonctionnera plus/);
+  await waitText(host, '#people', /^(?![\s\S]*Marcus)/);
+  check(true, "Invité retiré et empêché de revenir ; l'app le retire de la liste");
+  await press(host, '#lock-btn');
+  await waitText(host, '#lock-status', /Canal ouvert/);
+  await joinAs(intrus, 'Invitée');
+  await waitText(intrus, '#state', /Connexion active/);
+  check(true, 'Canal déverrouillé : le lien fonctionne de nouveau');
+  await waitText(host, '#people', /Invitée/);
+  await host.evaluate(() => [...document.querySelectorAll('#people button')].find((b) => /Retirer Invitée/.test(b.textContent)).click());
+  await host.waitForFunction(() => document.querySelector('#kick-dialog').open);
+  await host.$eval('#kick-dialog button[value="kick"]', (b) => b.click());
+  await waitText(intrus, '#end-msg', /retiré\(e\) du canal\. Vous pouvez/);
+  check(true, 'Invité retiré (sans blocage)');
+  const marc3 = await browser.newPage();
+  await joinAs(marc3, 'Marcus');
+  await waitText(marc3, '#end-msg', /ne fonctionne plus pour vous/);
+  check(true, "L'invité bloqué ne peut pas revenir avec le lien");
+  await marc3.close(); await marc2.close(); await ctxB.close();
+
   // ---- Nouveau lien : l'ancien ne fonctionne plus ----
   host.on('dialog', (d) => d.accept());
   await press(host, '#new-link');

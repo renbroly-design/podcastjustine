@@ -31,6 +31,8 @@ La mise en relation avec les invités passe par un petit service gratuit chez Cl
 - La liste **Participants** montre qui est connecté et si son micro est ouvert. Vous pouvez couper le micro d'un invité et lui demander de le réactiver. « Copier le diagnostic de connexion » aide en cas de souci.
 - **Messages** : fil de discussion avec les invités (Ctrl/Cmd + Maj + T pour aller au champ de message). Les invités peuvent vous envoyer leur diagnostic de connexion.
 - Ctrl/Cmd + Maj + E annonce l'état complet : service, invités, enregistrement.
+- **Retirer un invité** : dans Participants, bouton « Retirer … du canal ». Deux choix : le retirer (il peut revenir avec le lien) ou le retirer et l'empêcher de revenir (le lien ne fonctionne plus depuis son navigateur). Sa piste déjà enregistrée est conservée.
+- **Verrouiller le canal** (bouton dans Participants, ou Ctrl/Cmd + Maj + K) : plus personne d'autre ne peut entrer ; les invités présents peuvent se reconnecter s'ils sont coupés. Même bouton pour déverrouiller. Option dans Réglages : verrouiller automatiquement au début de l'enregistrement. Pour une sécurité totale, générez un nouveau lien.
 
 ## Enregistrer {#enregistrer}
 - « Démarrer l'enregistrement » (Ctrl/Cmd + Maj + R) ; même raccourci pour arrêter. « Mettre en pause » (Ctrl/Cmd + Maj + P) : les passages en pause sont retirés de toutes les pistes, qui restent alignées.
@@ -59,6 +61,14 @@ La mise en relation avec les invités passe par un petit service gratuit chez Cl
 - « Ajouter des fichiers audio ou vidéo » : pour compléter un projet ouvert.
 - « Projets récents » : reprendre un montage là où il était.
 - Les pistes s'analysent (environ 15 à 20 secondes par piste pour 2 h), puis c'est gardé.
+
+## Exporter le projet complet {#post-projet-complet}
+Pour continuer le montage sur un autre ordinateur (Mac ou Windows) : Fichier › « Post-production : exporter le projet complet (pour un autre ordinateur) » (aussi au clic droit).
+
+- Choisissez le dossier de destination (clé USB, disque externe…) ; le nombre de fichiers et la taille sont indiqués avant de commencer, et la place disponible est vérifiée.
+- Le dossier créé (« … (projet complet) ») contient le montage, son historique (Annuler fonctionne toujours), les pistes et vidéos utilisées, les génériques, images, transcriptions… Les fichiers déjà exportés sont inclus si vous cochez la case.
+- Sur l'autre ordinateur : Post-production › Ouvrir un projet, puis « Post-production/projet.json » dans ce dossier. Les aperçus sont recréés automatiquement.
+- Rien n'est déplacé ni modifié chez vous ; un nouvel export crée un nouveau dossier sans rien écraser.
 
 ## Les timelines {#post-timelines}
 

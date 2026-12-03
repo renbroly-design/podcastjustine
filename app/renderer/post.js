@@ -1478,6 +1478,7 @@ const PostUI = (() => {
         { type: 'separator' },
         { label: `Pistes masquées (${hidden.length})`, enabled: hidden.length > 0, submenu: hidden.map((h) => ({ id: 'show:' + h.id, label: `Réafficher ${h.name}` })) },
         { id: 'add-files', label: 'Ajouter des fichiers audio ou vidéo au projet…' },
+        { id: 'package', label: 'Exporter le projet complet (pour un autre ordinateur)…' },
         { id: 'insert', label: `Insérer un fichier… (${mod} + I)` },
         { id: 'library', label: 'Bibliothèque de génériques…' },
         { id: 'voiceover', label: 'Enregistrer une voix off…' },
@@ -1595,6 +1596,7 @@ const PostUI = (() => {
       case 'video-preview': { const c = camList(); if (!c.length) { announce('Pas de vidéo dans le projet.'); break; } previewFive(videoSpec(multicamOn() ? V().multicam.cams[0] : (c.find((x) => x.id === previewId) || c[0]).id, { multicam: true })); break; }
       case 'thumbnail': openThumb(); break;
       case 'audiogram': openAudiogram(); break;
+      case 'package': openPackage(); break;
       case 'transcribe': openTranscribe(); break;
       case 'text': openText(); break;
       case 'find': openFind(); break;
@@ -4026,6 +4028,60 @@ const PostUI = (() => {
     studio.post.onProgress((trackId, ratio, kind, extra) => { if (kind === 'transcription' || kind === 'modele') onTrProgress(trackId, ratio, kind, extra); });
   }
 
+
+  // ======================= Exporter le projet complet =======================
+  let pkgDir = '';
+  let pkgOut = null;
+  let pkgSaid = -1;
+  const sizeText = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1).replace('.', ',')} Go` : `${Math.max(1, Math.round(b / 1e6))} Mo`);
+  async function updatePkg() {
+    const info = await studio.post.packageInfo($('pkg-exports').checked);
+    if (!info) return;
+    $('pkg-summary').textContent = `${info.files} fichiers, ${sizeText(info.bytes)} à copier.${info.missing.length ? ` Introuvables (non copiés) : ${info.missing.join(', ')}.` : ''}${pkgDir ? '' : ' Choisissez le dossier de destination.'}`;
+    $('pkg-go').disabled = !pkgDir;
+  }
+  async function openPackage() {
+    if (!project) { announce("Ouvrez d'abord un projet."); return; }
+    await saveNow();
+    pkgDir = (prefs.pkg && prefs.pkg.dir) || '';
+    $('pkg-dir').value = pkgDir || 'Aucun dossier choisi';
+    $('pkg-exports').checked = !!(prefs.pkg && prefs.pkg.exports);
+    $('pkg-prog').hidden = true; $('pkg-open').hidden = true; $('pkg-cancel').hidden = true;
+    await updatePkg();
+    $('pkg-dialog').showModal();
+    (pkgDir ? $('pkg-go') : $('pkg-pick')).focus();
+    announce(`Exporter le projet complet. ${$('pkg-summary').textContent}`);
+  }
+  async function startPackage() {
+    prefs.pkg = { dir: pkgDir, exports: $('pkg-exports').checked }; savePrefs();
+    await saveNow();
+    $('pkg-go').disabled = true; $('pkg-cancel').hidden = false; $('pkg-prog').hidden = false; $('pkg-prog').value = 0; pkgSaid = -1;
+    announce("Export du projet complet en cours. L'avancement est annoncé.");
+    const r = await studio.post.packageStart(pkgDir, $('pkg-exports').checked);
+    $('pkg-cancel').hidden = true; $('pkg-go').disabled = false;
+    if (!r.ok) { $('pkg-summary').textContent = r.message; announce(r.message, null, !r.canceled); return; }
+    pkgOut = r.dir;
+    $('pkg-open').hidden = false;
+    $('pkg-summary').textContent = `Projet complet créé : ${r.dir} (${r.files} fichiers, ${sizeText(r.bytes)}).`;
+    beep('done');
+    announce(`Projet complet créé dans ${r.dir}. Sur l'autre ordinateur : Post-production, Ouvrir un projet, puis le fichier projet.json de ce dossier.`, 'Projet complet créé.');
+    $('pkg-open').focus();
+  }
+  function initPackage() {
+    $('pkg-pick').addEventListener('click', async () => { const d = await studio.post.pickExportDir(pkgDir); if (d) { pkgDir = d; $('pkg-dir').value = d; await updatePkg(); announce('Dossier choisi : ' + d); } });
+    $('pkg-exports').addEventListener('change', updatePkg);
+    $('pkg-go').addEventListener('click', startPackage);
+    $('pkg-cancel').addEventListener('click', () => studio.post.packageCancel());
+    $('pkg-open').addEventListener('click', () => { if (pkgOut) studio.openPath(pkgOut); });
+    $('pkg-dialog').addEventListener('close', () => focusBody(focusLane));
+    studio.post.onProgress((id, ratio, kind) => {
+      if (kind !== 'projet') return;
+      $('pkg-prog').value = Math.round(ratio * 100);
+      const step = Math.floor(ratio * 4);
+      if (step > 0 && ratio < 1 && step !== pkgSaid) { pkgSaid = step; announce(`Export du projet : ${step * 25} %.`); }
+    });
+  }
+
   // ---------- Commandes des menus ----------
   async function menu(action) {
     if (action !== 'diagnostic') showTab('post');
@@ -4037,6 +4093,7 @@ const PostUI = (() => {
       case 'add-files': if (project) addFiles(); else announce("Ouvrez d'abord un projet."); break;
       case 'save': if (project) { const r = await saveNow(); if (r && r.ok) { beep('done'); announce('Projet enregistré.'); } } break;
       case 'save-version': if (project) await saveVersion(); break;
+      case 'package': await openPackage(); break;
       case 'hidden': if (project) showHidden(); break;
       case 'close': if (project) closeProject(); break;
       case 'diagnostic': diagnostic(); break;
@@ -4115,6 +4172,7 @@ const PostUI = (() => {
     initVideoExport();
     initVideoFx();
     initStep6();
+    initPackage();
     initStep4();
     $('post-save-version').addEventListener('click', () => menu('save-version'));
     $('post-add-files').addEventListener('click', () => menu('add-files'));
@@ -4163,7 +4221,7 @@ const PostUI = (() => {
     init, menu, undo, redo, showTab, setOutput, SHORTCUTS, keymap, setKey, resetKeys, runKey, FIXED_KEYS,
     isActive: () => active,
     // Pour les tests automatiques.
-    _test: { addFiles, run: (a, id) => runAction(a, id) },
+    _test: { addFiles, run: (a, id) => runAction(a, id), setPref: (k, v) => { prefs[k] = v; savePrefs(); } },
     _state: () => ({ project, playhead, sel, focusLane, history: { index: history.index, labels: history.stack.map((s) => s.label) }, analyses: [...analyses.entries()].map(([k, a]) => [k, !!(a && a.meta)]) }),
   };
 })();

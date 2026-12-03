@@ -126,7 +126,9 @@
         <section aria-labelledby="people-title" class="card">
           <h2 id="people-title">Participants</h2>
           <ul id="people" class="people"></ul>
+          <p id="lock-status" class="help">Canal ouvert : toute personne qui a le lien peut entrer.</p>
           <div class="actions">
+            <button type="button" id="lock-btn" aria-pressed="false">Verrouiller le canal</button>
             <button type="button" id="diag-btn">Copier le diagnostic de connexion</button>
           </div>
         </section>
@@ -192,6 +194,7 @@
               <option value="dark">Sombre</option>
             </select>
           </div>
+          <div class="field check"><input id="auto-lock" type="checkbox"><label for="auto-lock">Verrouiller automatiquement le canal au début de l'enregistrement (les invités présents peuvent se reconnecter)</label></div>
           <div class="actions">
             <button type="button" id="reconfigure">Reconfigurer le service Cloudflare…</button>
             <button type="button" id="show-shortcuts">Raccourcis clavier</button>
@@ -672,6 +675,37 @@
       <button type="button" id="vo-stop" disabled>Arrêter et placer la voix off</button>
       <button type="button" id="vo-cancel">Fermer</button>
     </div>
+  </dialog>
+
+  <dialog id="kick-dialog" aria-labelledby="kick-title">
+    <form method="dialog">
+      <h2 id="kick-title">Retirer un invité</h2>
+      <p id="kick-help" class="help"></p>
+      <div class="actions">
+        <button type="submit" value="kick">Retirer (il peut revenir avec le lien)</button>
+        <button type="submit" value="ban">Retirer et l'empêcher de revenir</button>
+        <button type="submit" value="cancel" class="primary">Annuler</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="pkg-dialog" aria-labelledby="pkg-title">
+    <form id="pkg-form" method="dialog">
+      <h2 id="pkg-title">Exporter le projet complet</h2>
+      <p class="help">Un dossier avec le montage et tous les fichiers dont il a besoin, à copier sur un autre ordinateur (Mac ou Windows) puis à ouvrir avec « Ouvrir un projet ». Les originaux ne bougent pas.</p>
+      <div class="field"><label for="pkg-dir">Dossier où créer le projet complet (clé USB, disque externe…)</label><input id="pkg-dir" type="text" readonly></div>
+      <div class="actions"><button type="button" id="pkg-pick">Choisir le dossier…</button></div>
+      <div class="field check"><input id="pkg-exports" type="checkbox"><label for="pkg-exports">Inclure aussi les fichiers déjà exportés (dossier « Exports »)</label></div>
+      <p id="pkg-summary" class="help" aria-live="polite"></p>
+      <label for="pkg-prog" class="visually-hidden">Progression de l'export du projet</label>
+      <progress id="pkg-prog" max="100" value="0" hidden></progress>
+      <div class="actions">
+        <button type="button" id="pkg-go" class="primary">Exporter</button>
+        <button type="button" id="pkg-cancel" hidden>Arrêter</button>
+        <button type="button" id="pkg-open" hidden>Ouvrir le dossier créé</button>
+        <button type="submit" value="close">Fermer</button>
+      </div>
+    </form>
   </dialog>
 
   <!-- ===== Étape 7 : aide ===== -->

@@ -167,12 +167,14 @@ function save(file, project) {
 
 // Chemin absolu d'une piste (les chemins sont relatifs au dossier du projet, pour qu'un
 // dossier de séance copié ailleurs, ou sur l'autre ordinateur, reste utilisable).
+// Chemins relatifs écrits avec « / » : le projet s'ouvre aussi bien sur Mac que sur Windows.
 function trackPath(projectFile, rel) {
-  return path.isAbsolute(rel) ? rel : path.resolve(path.dirname(projectFile), rel);
+  if (path.isAbsolute(rel) || /^[a-zA-Z]:[\\/]/.test(rel)) return rel;
+  return path.resolve(path.dirname(projectFile), String(rel).replace(/[\\/]/g, path.sep));
 }
 
 function relTo(projectFile, abs) {
-  return path.relative(path.dirname(projectFile), abs);
+  return path.relative(path.dirname(projectFile), abs).split(path.sep).join('/');
 }
 
 // « Enregistrer une nouvelle version » : projet.json → projet - version 2.json, etc.
