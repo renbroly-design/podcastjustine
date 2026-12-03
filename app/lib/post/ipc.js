@@ -10,6 +10,7 @@ const P = require('./project');
 const { Engine } = require('./engine');
 const { analyze, loadAnalysis } = require('./analyze');
 const { WavWriter } = require('../wav');
+const { ExportQueue } = require('./export');
 
 const AUDIO_EXT = ['wav', 'mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'aif', 'aiff', 'caf', 'weba', 'webm'];
 
@@ -283,7 +284,37 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
 
   ipcMain.handle('post:copy', (_e, text) => { clipboard.writeText(String(text)); return true; });
 
-  return { currentProject: () => current };
+  // ---------- Export ----------
+  const queue = new ExportQueue({
+    resolvePath: (f) => P.trackPath(current, f),
+    onStatus: (st) => { const w = win(); if (w && !w.isDestroyed()) w.webContents.send('post:exportStatus', st); },
+    log: plog,
+  });
+
+  ipcMain.handle('post:exportStart', (_e, req) => {
+    if (!current) return { ok: false, message: "Aucun projet ouvert." };
+    const projectFile = current;
+    const dir = req.dir || path.join(path.dirname(projectFile), 'Exports');
+    const id = queue.add({ ...req, dir, resolvePath: (f) => P.trackPath(projectFile, f) });
+    plog(`export demandé : ${req.label} → ${dir}`);
+    return { ok: true, id, dir };
+  });
+  ipcMain.handle('post:exportCancel', (_e, id) => { queue.cancel(id); plog(`export annulé (${id})`); });
+  ipcMain.handle('post:exportDefaultDir', () => (current ? path.join(path.dirname(current), 'Exports') : ''));
+  ipcMain.handle('post:pickExportDir', async (_e, cur) => {
+    const r = await dialog.showOpenDialog(win(), { title: "Dossier d'export", defaultPath: cur || undefined, properties: ['openDirectory', 'createDirectory'] });
+    return r.canceled ? null : r.filePaths[0];
+  });
+  ipcMain.handle('post:pickCover', async () => {
+    const r = await dialog.showOpenDialog(win(), { title: 'Image de couverture', properties: ['openFile'], filters: [{ name: 'Images', extensions: ['jpg', 'jpeg', 'png'] }] });
+    return r.canceled ? null : r.filePaths[0];
+  });
+
+  return {
+    currentProject: () => current,
+    exportBusy: () => queue.jobs.some((j) => ['queued', 'running'].includes(j.state) && !j.canceled),
+    cancelAllExports: () => { for (const j of queue.jobs) queue.cancel(j.id); },
+  };
 }
 
 module.exports = { setup };

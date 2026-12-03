@@ -155,6 +155,8 @@ function buildMenu() {
       { label: 'Post-production : ajouter des fichiers audio au projet…', click: postAction('add-files') },
       { label: 'Post-production : enregistrer le projet', accelerator: 'CmdOrCtrl+S', click: postAction('save') },
       { label: 'Post-production : enregistrer une nouvelle version…', accelerator: 'CmdOrCtrl+Shift+S', click: postAction('save-version') },
+      { label: 'Post-production : exporter…', accelerator: 'CmdOrCtrl+E', click: postAction('export') },
+      { label: 'Post-production : exporter la sélection…', click: postAction('export-selection') },
       { label: 'Post-production : pistes masquées…', click: postAction('hidden') },
       { label: 'Post-production : fermer le projet', click: postAction('close') },
       ...(isMac ? [] : [
@@ -235,6 +237,7 @@ function buildMenu() {
       { type: 'separator' },
       { label: 'Rechercher les mises à jour…', click: () => checkForUpdates(true) },
       { label: 'Rapport de diagnostic de la post-production…', click: postAction('diagnostic') },
+      { label: 'Licences des logiciels libres inclus (FFmpeg…)', click: () => showLicenses() },
       { label: "Afficher le journal de l'app", click: () => { log('journal ouvert'); shell.showItemInFolder(logPath()); } },
       { label: `Version installée : ${app.getVersion()}`, enabled: false },
     ],
@@ -315,6 +318,19 @@ function createWindow() {
     if (level >= 3) log('erreur dans la fenêtre : ' + String(message).slice(0, 300));
   });
   win.on('close', async (e) => {
+    if (!isRecording && !quitting && postApi && postApi.exportBusy()) {
+      e.preventDefault();
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'warning',
+        buttons: ['Annuler les exports et quitter', 'Continuer les exports'],
+        defaultId: 1,
+        cancelId: 1,
+        message: 'Un export est en cours.',
+        detail: 'Si vous quittez maintenant, les exports en cours seront annulés (le montage, lui, est déjà enregistré).',
+      });
+      if (response === 0) { postApi.cancelAllExports(); quitting = true; app.quit(); }
+      return;
+    }
     if (!isRecording || quitting) return;
     e.preventDefault();
     const { response } = await dialog.showMessageBox(win, {
@@ -328,6 +344,18 @@ function createWindow() {
     if (response === 0) send('menu', 'stop-and-quit');
   });
   win.on('closed', () => { win = null; });
+}
+
+// FFmpeg est distribué sous licence GPL : son texte de licence est fourni avec l'app.
+function showLicenses() {
+  const p = path.join(path.dirname(require.resolve('ffmpeg-static')), 'ffmpeg.LICENSE').replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep);
+  dialog.showMessageBox(win, {
+    type: 'info',
+    message: 'Logiciels libres inclus',
+    detail: "À contre clichés Studio utilise notamment FFmpeg (https://ffmpeg.org), sous licence GNU GPL version 3, pour encoder les fichiers exportés, et RNNoise (licence BSD) pour le filtre anti-bruit. Le code source de FFmpeg est disponible sur https://ffmpeg.org/download.html. Le bouton ci-dessous ouvre le texte complet de la licence.",
+    buttons: ['Ouvrir le texte de la licence', 'Fermer'],
+    defaultId: 1,
+  }).then((r) => { if (r.response === 0) shell.openPath(p); });
 }
 
 // ---------- Mises à jour ----------

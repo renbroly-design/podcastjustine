@@ -1226,6 +1226,7 @@ const PostUI = (() => {
       { id: 'silence', label: 'Remplacer la sélection par un silence (S)' + (isMaster ? ' sur toutes les pistes incluses' : ''), enabled: !!r },
       { id: 'silence-tone', label: "Remplacer par l'ambiance de la pièce (Maj + S)", enabled: !!r },
       { id: 'unsilence', label: 'Rétablir le son de la sélection (R)', enabled: !!r },
+      { id: 'export-selection', label: 'Exporter la sélection…', enabled: !!r },
       { type: 'separator' },
       { id: 'marker', label: 'Poser un marqueur (M)' },
       { id: 'chapter', label: 'Poser un chapitre… (Maj + M)' },
@@ -1257,6 +1258,7 @@ const PostUI = (() => {
         { id: 'gain-down', label: "Niveau d'export −1 dB" },
         { id: 'gain-reset', label: "Niveau d'export d'origine (0 dB)", enabled: !!t.gainDb },
         { type: 'separator' },
+        { id: 'export-track', label: `Exporter ${t.name} seule…` },
         { id: 'exclude', label: `Exclure ${t.name} du montage et la masquer (I)` },
       );
     } else {
@@ -1265,6 +1267,7 @@ const PostUI = (() => {
         { type: 'separator' },
         { label: `Pistes masquées (${hidden.length})`, enabled: hidden.length > 0, submenu: hidden.map((h) => ({ id: 'show:' + h.id, label: `Réafficher ${h.name}` })) },
         { id: 'add-files', label: 'Ajouter des fichiers audio au projet…' },
+        { id: 'export', label: `Exporter… (${mod} + E)` },
       );
     }
     items.push(
@@ -1311,6 +1314,9 @@ const PostUI = (() => {
       case 'gain-reset': setGain(id, 0); break;
       case 'exclude': setIncluded(id, false); break;
       case 'add-files': addFiles(); break;
+      case 'export': openExport(); break;
+      case 'export-selection': openExport({ selection: true }); break;
+      case 'export-track': openExport({ track: id }); break;
       case 'undo': undo(); break;
       case 'redo': redo(); break;
       case 'position': announce(`Position : ${sayT(playhead)} sur ${T.say(duration())}.`); break;
@@ -1408,6 +1414,344 @@ const PostUI = (() => {
     $('post-report-text').focus();
   }
 
+
+  // ---------- Export ----------
+  const QUALITIES = {
+    mp3: [['320', '320 kb/s (maximum)'], ['256', '256 kb/s'], ['192', '192 kb/s'], ['160', '160 kb/s'], ['128', '128 kb/s (léger)'], ['V0', 'Variable, très haute qualité'], ['V2', 'Variable, haute qualité']],
+    m4a: [['320', '320 kb/s'], ['256', '256 kb/s'], ['192', '192 kb/s'], ['128', '128 kb/s']],
+    wav: [['24', '24 bits (recommandé)'], ['16', '16 bits (qualité CD)'], ['32', '32 bits flottant']],
+    flac: [['24', '24 bits'], ['16', '16 bits (qualité CD)']],
+    opus: [['192', '192 kb/s'], ['128', '128 kb/s'], ['96', '96 kb/s'], ['64', '64 kb/s']],
+  };
+  const PRESETS = {
+    podcast: { format: 'mp3', quality: '320', rate: '44100', channels: 'mono', loudness: '-16' },
+    'podcast-stereo': { format: 'mp3', quality: '320', rate: '44100', channels: 'placement', loudness: '-16' },
+    headphones: { format: 'mp3', quality: '320', rate: '44100', channels: 'binaural', loudness: '-16' },
+    youtube: { format: 'm4a', quality: '256', rate: '48000', channels: 'placement', loudness: '-14' },
+    archive: { format: 'wav', quality: '24', rate: '48000', channels: 'mono', loudness: 'none' },
+  };
+  const DEFAULT_EXPORT = {
+    what: 'mix', preset: 'podcast', ...PRESETS.podcast, fadeIn: '0', fadeOut: '0',
+    artist: 'À contre clichés', album: 'À contre clichés', cover: '', chapters: true, youtube: true, dir: '',
+  };
+  const exportJobs = new Map();
+
+  function exportPrefs() { return { ...DEFAULT_EXPORT, ...(prefs.export || {}) }; }
+
+  function fillQuality(format, value) {
+    const q = $('exp-quality');
+    q.textContent = '';
+    for (const [v, label] of QUALITIES[format]) q.appendChild(el('option', { value: v, text: label }));
+    q.value = QUALITIES[format].some(([v]) => v === value) ? value : QUALITIES[format][0][0];
+  }
+
+  function applyPreset(name) {
+    const p = PRESETS[name];
+    if (!p) return;
+    $('exp-format').value = p.format;
+    fillQuality(p.format, p.quality);
+    $('exp-rate').value = p.rate;
+    $('exp-channels').value = p.channels;
+    $('exp-loudness').value = p.loudness;
+  }
+
+  function matchPreset() {
+    const cur = { format: $('exp-format').value, quality: $('exp-quality').value, rate: $('exp-rate').value, channels: $('exp-channels').value, loudness: $('exp-loudness').value };
+    const name = Object.keys(PRESETS).find((k) => Object.keys(cur).every((f) => PRESETS[k][f] === cur[f]));
+    $('exp-preset').value = name || 'custom';
+  }
+
+  function exportChecked() {
+    return [...document.querySelectorAll('#exp-tracks input[type="checkbox"]')].filter((c) => c.checked).map((c) => c.value);
+  }
+
+  function placementSpeech(mode, v) {
+    if (mode === 'binaural') return v === 0 ? 'devant' : `${Math.abs(v)} degrés à ${v < 0 ? 'gauche' : 'droite'}`;
+    return v === 0 ? 'au centre' : `${Math.abs(v)} % à ${v < 0 ? 'gauche' : 'droite'}`;
+  }
+
+  function defaultSpread(n, max) {
+    if (n <= 1) return [0];
+    const span = Math.min(max, 25 * (n - 1));
+    return Array.from({ length: n }, (_, i) => Math.round(-span + (2 * span * i) / (n - 1)));
+  }
+
+  function renderPlacement(reset) {
+    const mode = $('exp-channels').value;
+    const box = $('exp-placement-list');
+    const show = mode === 'placement' || mode === 'binaural';
+    $('exp-placement').hidden = !show;
+    if (!show) return;
+    const ids = exportChecked();
+    const max = mode === 'binaural' ? 90 : 100;
+    const saved = (project.exportPlacement && project.exportPlacement[mode]) || {};
+    const spread = defaultSpread(ids.length, mode === 'binaural' ? 60 : 60);
+    $('exp-placement-help').textContent = mode === 'binaural'
+      ? 'Angle de chaque voix autour de l\'auditeur, de −90° (tout à gauche) à +90° (tout à droite). Effet à écouter au casque.'
+      : 'Position de chaque voix, de −100 (tout à gauche) à +100 (tout à droite). 0 = au centre.';
+    box.textContent = '';
+    ids.forEach((id, i) => {
+      const t = trackById(id);
+      const v = reset || saved[id] === undefined ? spread[i] : saved[id];
+      const inputId = `exp-pl-${id}`;
+      const input = el('input', { type: 'range', id: inputId, min: -max, max, step: 5, value: v, 'data-track': id });
+      const out = el('output', { for: inputId, 'aria-hidden': 'true', text: placementSpeech(mode, v) });
+      input.setAttribute('aria-valuetext', placementSpeech(mode, v));
+      input.addEventListener('input', () => { const x = +input.value; out.textContent = placementSpeech(mode, x); input.setAttribute('aria-valuetext', placementSpeech(mode, x)); });
+      box.appendChild(el('div', { class: 'placement-row' }, el('label', { for: inputId, text: t.name }), input, out));
+    });
+  }
+
+  function exportChapters(t0, t1) {
+    return visibleMarkers().filter((m) => m.kind === 'chapter' && m.t >= t0 - 0.01 && m.t < t1).map((m) => ({ t: Math.max(0, m.t - t0), title: m.title }));
+  }
+
+  function clockYT(sec) {
+    const s2 = Math.max(0, Math.round(sec));
+    const h = Math.floor(s2 / 3600), m = Math.floor((s2 % 3600) / 60), r2 = s2 % 60;
+    return h ? `${h}:${String(m).padStart(2, '0')}:${String(r2).padStart(2, '0')}` : `${String(m).padStart(2, '0')}:${String(r2).padStart(2, '0')}`;
+  }
+
+  function exportRange() {
+    const r = selectionRange();
+    return $('exp-range-sel').checked && r ? { t0: r.a, t1: r.b, part: true } : { t0: 0, t1: duration(), part: false };
+  }
+
+  function updateExportSummary() {
+    const what = document.querySelector('input[name="exp-what"]:checked').value;
+    const ids = exportChecked();
+    const fmt = $('exp-format').value;
+    const { t0, t1 } = exportRange();
+    const n = (what !== 'tracks' ? 1 : 0) + (what !== 'mix' ? ids.length : 0);
+    const chapters = exportChapters(t0, t1);
+    $('exp-chapters-label').textContent = `Inclure les chapitres dans le fichier (${chapters.length} chapitre${chapters.length > 1 ? 's' : ''})`;
+    const noChap = fmt === 'wav';
+    $('exp-chapters').disabled = noChap || !chapters.length;
+    $('exp-youtube').disabled = !chapters.length;
+    $('exp-cover-help').textContent = fmt === 'wav' || fmt === 'opus' ? `L'image de couverture n'est pas prise en charge en ${fmt === 'wav' ? 'WAV' : 'Opus'} : elle sera ignorée.` : '';
+    const warn = $('exp-chapter-warnings');
+    warn.textContent = '';
+    if ($('exp-youtube').checked && chapters.length) {
+      const list = chapters.slice();
+      if (list[0].t > 0.5) warn.appendChild(el('li', { text: 'YouTube exige que la liste commence à 00:00 : un chapitre « Début » sera ajouté.' }));
+      if (list.length + (list[0].t > 0.5 ? 1 : 0) < 3) warn.appendChild(el('li', { text: 'YouTube demande au moins 3 chapitres pour les afficher.' }));
+      list.forEach((c, i) => { const end = i + 1 < list.length ? list[i + 1].t : t1 - t0; if (end - c.t < 10) warn.appendChild(el('li', { text: `Le chapitre « ${c.title} » dure moins de 10 secondes (minimum demandé par YouTube).` })); });
+    }
+    $('exp-summary').textContent = ids.length
+      ? `${n} fichier${n > 1 ? 's' : ''} ${QUALITIES[fmt] ? $('exp-format').selectedOptions[0].textContent.split(' (')[0] : ''}, durée ${T.say(t1 - t0)}.`
+      : 'Cochez au moins une piste.';
+    $('exp-go').disabled = !ids.length || n === 0;
+  }
+
+  async function openExport(opts = {}) {
+    if (!project) { announce("Ouvrez d'abord un projet."); return; }
+    if (!duration()) { announce('Attendez la fin de l\'analyse des pistes.'); return; }
+    const ep = exportPrefs();
+    const meta = project.exportMeta || {};
+    const what = opts.track ? 'tracks' : ep.what;
+    for (const rb of document.querySelectorAll('input[name="exp-what"]')) rb.checked = rb.value === what;
+    // Pistes : toutes les pistes incluses (ou celle demandée).
+    const box = $('exp-tracks');
+    box.textContent = '';
+    for (const t of visibleTracks()) {
+      const id = `exp-tr-${t.id}`;
+      const cb = el('input', { type: 'checkbox', id, value: t.id });
+      cb.checked = opts.track ? t.id === opts.track : true;
+      cb.addEventListener('change', () => { renderPlacement(false); updateExportSummary(); });
+      box.appendChild(el('div', { class: 'field check' }, cb, el('label', { for: id, text: `${t.name}${t.gainDb ? ` (niveau ${dbText(t.gainDb)})` : ''}` })));
+    }
+    const r = selectionRange();
+    $('exp-range-sel').disabled = !r;
+    $('exp-range-sel-label').textContent = r ? `Seulement la sélection, de ${T.clock(r.a)} à ${T.clock(r.b)} (${T.say(r.b - r.a)})` : 'Seulement la sélection (aucune sélection)';
+    $('exp-range-all-label').textContent = `Tout le montage (${T.say(duration())})`;
+    $('exp-range-all').checked = !(opts.selection && r);
+    $('exp-range-sel').checked = !!(opts.selection && r);
+    $('exp-format').value = ep.format;
+    fillQuality(ep.format, ep.quality);
+    $('exp-rate').value = ep.rate;
+    $('exp-channels').value = ep.channels;
+    $('exp-loudness').value = ep.loudness;
+    $('exp-fadein').value = ep.fadeIn;
+    $('exp-fadeout').value = ep.fadeOut;
+    matchPreset();
+    $('exp-title-input').value = meta.title || defaultTitle();
+    $('exp-episode').value = meta.episode || '';
+    $('exp-description').value = meta.description || '';
+    $('exp-artist').value = ep.artist;
+    $('exp-album').value = ep.album;
+    $('exp-year').value = meta.year || String(new Date().getFullYear());
+    exportCover = ep.cover || '';
+    $('exp-cover-name').textContent = exportCover ? `Image : ${exportCover.split(/[\\/]/).pop()}` : 'Aucune image.';
+    $('exp-chapters').checked = !!ep.chapters;
+    $('exp-youtube').checked = !!ep.youtube;
+    exportDir = ep.dirMode === 'custom' && ep.dir ? ep.dir : await studio.post.exportDefaultDir();
+    $('exp-dir').value = exportDir;
+    $('exp-error').hidden = true;
+    renderPlacement(false);
+    updateExportSummary();
+    const dlg = $('post-export-dialog');
+    dlg.showModal();
+    document.querySelector('input[name="exp-what"]:checked').focus();
+    announce('Fenêtre d\'export ouverte. Les réglages de la dernière fois sont repris.', 'Exporter.');
+  }
+
+  // Titre proposé : « À contre clichés du 3 décembre 2026 » pour une séance, sinon le nom du fichier.
+  function defaultTitle() {
+    const m = project.source === 'session' && project.name.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) return project.name;
+    const d = new Date(+m[1], +m[2] - 1, +m[3]);
+    return `À contre clichés du ${d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}`;
+  }
+
+  let exportCover = '';
+  let exportDir = '';
+
+  async function startExport() {
+    const what = document.querySelector('input[name="exp-what"]:checked').value;
+    const ids = exportChecked();
+    const { t0, t1, part } = exportRange();
+    const settings = {
+      format: $('exp-format').value, quality: $('exp-quality').value, rate: $('exp-rate').value,
+      channels: $('exp-channels').value, loudness: $('exp-loudness').value, fadeIn: $('exp-fadein').value, fadeOut: $('exp-fadeout').value,
+    };
+    const placements = {};
+    for (const inp of document.querySelectorAll('#exp-placement-list input')) placements[inp.dataset.track] = +inp.value;
+    const meta = {
+      title: $('exp-title-input').value.trim() || project.name,
+      artist: $('exp-artist').value.trim(), album: $('exp-album').value.trim(), episode: $('exp-episode').value.trim(),
+      year: $('exp-year').value.trim(), description: $('exp-description').value.trim(), cover: exportCover,
+    };
+    // Mémoriser : réglages généraux dans les préférences, informations propres au projet dans le projet.
+    const defaultDir = await studio.post.exportDefaultDir();
+    prefs.export = {
+      ...exportPrefs(), what, preset: $('exp-preset').value, ...settings, artist: meta.artist, album: meta.album, cover: exportCover,
+      chapters: $('exp-chapters').checked, youtube: $('exp-youtube').checked,
+      dirMode: exportDir && exportDir !== defaultDir ? 'custom' : 'project', dir: exportDir,
+    };
+    savePrefs();
+    project.exportMeta = { title: meta.title, episode: meta.episode, description: meta.description, year: meta.year };
+    if (settings.channels === 'placement' || settings.channels === 'binaural') {
+      project.exportPlacement = { ...(project.exportPlacement || {}), [settings.channels]: { ...((project.exportPlacement || {})[settings.channels] || {}), ...placements } };
+    }
+    saveSoon();
+    const base = `${meta.episode ? `${meta.episode} - ` : ''}${meta.title}${part ? ' - extrait' : ''}`;
+    const outputs = [];
+    if (what !== 'tracks') outputs.push({ kind: 'mix', label: 'piste fusionnée', trackIds: ids, fileBase: `${base} - podcast` });
+    if (what !== 'mix') for (const id of ids) { const t = trackById(id); outputs.push({ kind: 'track', label: t.name, trackIds: [id], fileBase: `${base} - ${t.name}` }); }
+    const chapters = $('exp-chapters').checked || $('exp-youtube').checked ? exportChapters(t0, t1) : [];
+    const req = {
+      label: `${base} (${outputs.length} fichier${outputs.length > 1 ? 's' : ''}, ${$('exp-format').selectedOptions[0].textContent.split(' (')[0]})`,
+      baseName: base,
+      dir: exportDir || undefined,
+      tracks: ids.map((id) => {
+        const t = trackById(id);
+        const a = analyses.get(t.file);
+        return { id, name: t.name, file: t.file, gainDb: t.gainDb || 0, silences: t.silences, roomTone: a && a.meta ? a.meta.roomTone : null };
+      }),
+      cuts: project.cuts, t0, t1, settings, placements, meta,
+      chapters: $('exp-chapters').checked && settings.format !== 'wav' ? chapters : [],
+      youtubeChapters: chapters,
+      youtubeList: $('exp-youtube').checked && chapters.length > 0,
+      outputs,
+    };
+    const res = await studio.post.exportStart(req);
+    if (!res.ok) { announce('Export impossible : ' + res.message, null, true); return; }
+    exportJobs.set(res.id, { label: req.label, dir: res.dir, last: -1 });
+    renderExport({ id: res.id, label: req.label, state: 'queued', ratio: 0, dir: res.dir, results: [] });
+    announce(`Export lancé : ${req.label}. Vous pouvez continuer à travailler ; la fin de l'export sera annoncée.`, 'Export lancé.');
+  }
+
+  function renderExport(st) {
+    const list = $('post-exports');
+    $('post-exports-empty').hidden = true;
+    let li = list.querySelector(`li[data-job="${st.id}"]`);
+    if (!li) {
+      li = el('li', { 'data-job': st.id },
+        el('h3', { text: st.label }),
+        el('label', { for: `exp-prog-${st.id}`, class: 'visually-hidden', text: `Progression de l'export ${st.label}` }),
+        el('progress', { id: `exp-prog-${st.id}`, max: 100, value: 0 }),
+        el('p', { class: 'exp-status' }),
+        el('ul', { class: 'exp-results' }),
+        el('div', { class: 'actions' }));
+      list.prepend(li);
+    }
+    const job = exportJobs.get(st.id) || {};
+    Object.assign(job, { state: st.state, dir: st.dir || job.dir, youtube: st.youtube || job.youtube });
+    exportJobs.set(st.id, job);
+    const pct = Math.round((st.ratio || 0) * 100);
+    li.querySelector('progress').value = pct;
+    const phases = { mesure: 'mesure du volume', encodage: 'encodage', 'vérification': 'vérification du fichier' };
+    const stText = {
+      queued: 'En attente.',
+      running: `${pct} % — ${phases[st.phase] || ''}${st.current ? ` (${st.current})` : ''}${st.eta !== undefined ? ` — reste environ ${T.say(st.eta, 0)}` : ''}.`,
+      done: 'Terminé et vérifié.',
+      error: `Erreur : ${st.message || ''}`,
+      canceled: 'Annulé.',
+    }[st.state] || '';
+    li.querySelector('.exp-status').textContent = stText;
+    const ul = li.querySelector('.exp-results');
+    ul.textContent = '';
+    for (const r of st.results || []) {
+      const name = r.file.split(/[\\/]/).pop();
+      const loud = Number.isFinite(r.lufs) ? `${r.lufs.toFixed(1).replace('.', ',')} LUFS` : 'volume non mesuré';
+      ul.appendChild(el('li', { text: `${name} : ${T.say(r.duration)}, ${loud}, crête ${r.peakDb.toFixed(1).replace('.', ',')} dB, ${(r.size / 1048576).toFixed(1).replace('.', ',')} Mo${r.ok ? '' : ' — ATTENTION : durée inattendue'}` }));
+    }
+    const actions = li.querySelector('.actions');
+    actions.textContent = '';
+    if (st.state === 'queued' || st.state === 'running') {
+      actions.appendChild(el('button', { type: 'button', text: 'Annuler cet export', on: { click: () => studio.post.exportCancel(st.id) } }));
+    } else {
+      if (job.dir) actions.appendChild(el('button', { type: 'button', text: 'Ouvrir le dossier d\'export', on: { click: () => studio.openPath(job.dir) } }));
+      if (job.youtube) {
+        actions.appendChild(el('button', { type: 'button', text: 'Copier la liste des chapitres pour YouTube', on: { click: async () => { await studio.post.copy(job.youtube.text); announce('Liste des chapitres copiée : collez-la dans la description de la vidéo sur YouTube.'); } } }));
+      }
+    }
+    // Annonces : début, chaque quart, fin.
+    if (st.state === 'running') {
+      const q = Math.floor(pct / 25);
+      if (q > (job.last ?? -1) && q > 0 && q < 4) { job.last = q; announce(`Export : ${q * 25} %.`); }
+    } else if (st.state === 'done' && !job.announced) {
+      job.announced = true;
+      beep('done');
+      const n = (st.results || []).length;
+      const bad = (st.results || []).filter((r) => !r.ok).length;
+      announce(`Export terminé : ${n} fichier${n > 1 ? 's' : ''} créé${n > 1 ? 's' : ''}${bad ? `, dont ${bad} à vérifier` : ' et vérifié' + (n > 1 ? 's' : '')}.${job.youtube && job.youtube.warnings.length ? ' Attention, la liste des chapitres YouTube ne respecte pas toutes les règles de YouTube.' : ''}`, 'Export terminé.');
+    } else if (st.state === 'error' && !job.announced) {
+      job.announced = true;
+      beep('error');
+      announce(`L'export a échoué : ${st.message}`, null, true);
+    } else if (st.state === 'canceled' && !job.announced) {
+      job.announced = true;
+      announce('Export annulé.');
+    }
+  }
+
+  function initExport() {
+    const dlg = $('post-export-dialog');
+    $('exp-format').addEventListener('change', () => { fillQuality($('exp-format').value, $('exp-quality').value); matchPreset(); updateExportSummary(); });
+    for (const id of ['exp-quality', 'exp-rate', 'exp-loudness']) $(id).addEventListener('change', () => { matchPreset(); updateExportSummary(); });
+    $('exp-channels').addEventListener('change', () => { matchPreset(); renderPlacement(false); updateExportSummary(); });
+    $('exp-preset').addEventListener('change', () => { applyPreset($('exp-preset').value); renderPlacement(false); updateExportSummary(); });
+    for (const rb of document.querySelectorAll('input[name="exp-what"], input[name="exp-range"]')) rb.addEventListener('change', updateExportSummary);
+    for (const id of ['exp-chapters', 'exp-youtube']) $(id).addEventListener('change', updateExportSummary);
+    $('exp-spread').addEventListener('click', () => { renderPlacement(true); announce('Voix réparties automatiquement.'); });
+    $('exp-cover-pick').addEventListener('click', async () => {
+      const f = await studio.post.pickCover();
+      if (f) { exportCover = f; $('exp-cover-name').textContent = `Image : ${f.split(/[\\/]/).pop()}`; announce('Image de couverture choisie.'); }
+    });
+    $('exp-cover-clear').addEventListener('click', () => { exportCover = ''; $('exp-cover-name').textContent = 'Aucune image.'; announce('Image retirée.'); });
+    $('exp-dir-pick').addEventListener('click', async () => {
+      const d = await studio.post.pickExportDir(exportDir);
+      if (d) { exportDir = d; $('exp-dir').value = d; announce('Dossier choisi.'); }
+    });
+    $('exp-dir-reset').addEventListener('click', async () => { exportDir = await studio.post.exportDefaultDir(); $('exp-dir').value = exportDir; announce('Dossier « Exports » du projet.'); });
+    dlg.addEventListener('close', () => {
+      if (dlg.returnValue === 'ok') startExport();
+      focusBody(focusLane);
+    });
+    studio.post.onExportStatus(renderExport);
+  }
+
   // ---------- Commandes des menus ----------
   async function menu(action) {
     if (action !== 'diagnostic') showTab('post');
@@ -1422,6 +1766,8 @@ const PostUI = (() => {
       case 'hidden': if (project) showHidden(); break;
       case 'close': if (project) closeProject(); break;
       case 'diagnostic': diagnostic(); break;
+      case 'export': openExport(); break;
+      case 'export-selection': openExport({ selection: true }); break;
       default:
         if (!project) { announce("Ouvrez d'abord un projet."); return; }
         runAction(action, focusLane);
@@ -1443,6 +1789,7 @@ const PostUI = (() => {
     [`${mod} + 1 / ${mod} + 2`, 'Onglet Production / Post-production'],
     [`${mod} + O`, 'Ouvrir une séance enregistrée'],
     [`${mod} + S`, 'Enregistrer le projet'],
+    [`${mod} + E`, 'Exporter (pistes séparées, piste fusionnée, formats, volume, chapitres…)'],
     [`${mod} + Maj + S`, 'Enregistrer une nouvelle version'],
     [`${mod} + Z / ${isMac ? 'Cmd + Maj + Z' : 'Ctrl + Y'}`, 'Annuler / Rétablir (avec le nom de l\'action)'],
     ['Espace ou Entrée', 'Lire ou mettre en pause (la sélection si elle existe)'],
@@ -1473,6 +1820,8 @@ const PostUI = (() => {
     $('post-open-files').addEventListener('click', () => menu('open-files'));
     $('post-open-project').addEventListener('click', () => menu('open-project'));
     $('post-save').addEventListener('click', () => menu('save'));
+    $('post-export').addEventListener('click', () => menu('export'));
+    initExport();
     $('post-save-version').addEventListener('click', () => menu('save-version'));
     $('post-add-files').addEventListener('click', () => menu('add-files'));
     $('post-hidden-btn').addEventListener('click', showHidden);
