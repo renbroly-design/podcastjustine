@@ -225,8 +225,10 @@ try {
   await page.$eval('#exp-channels', (s) => { s.value = 'placement'; s.dispatchEvent(new Event('change')); });
   check(!(await page.$eval('#exp-placement', (f) => f.hidden)) && (await page.$$('#exp-placement-list input')).length === 2, 'Placement des voix proposé pour 2 pistes');
   check((await page.$eval('#exp-preset', (s) => s.value)) === 'podcast-stereo', 'Préréglage reconnu : « Podcast stéréo »');
+  await page.$eval('#exp-binaural-extra', (c) => c.click());
+  check((await page.$$('#exp-placement-bin input')).length === 2, 'Version casque en plus : angles proposés pour 2 voix');
   const summary = await page.$eval('#exp-summary', (p) => p.textContent);
-  check(/3 fichiers MP3/.test(summary), `Résumé : « ${summary} »`);
+  check(/4 fichiers MP3/.test(summary), `Résumé : « ${summary} »`);
   check((await page.$eval('#exp-title-input', (i) => i.value)) === 'À contre clichés du 3 décembre 2026', 'Titre proposé : « À contre clichés du 3 décembre 2026 »');
   if (process.env.SHOT) {
     await page.setViewport({ width: 1280, height: 1000 });
@@ -241,7 +243,7 @@ try {
   check(/Terminé et vérifié/.test(expStatus), `Export terminé : ${expStatus.slice(0, 300)}`);
   const exportDir = join(session, 'Post-production', 'Exports');
   const made = fs.existsSync(exportDir) ? fs.readdirSync(exportDir) : [];
-  check(made.filter((f) => f.endsWith('.mp3')).length === 3, `Fichiers créés : ${made.join(', ')}`);
+  check(made.filter((f) => f.endsWith('.mp3')).length === 4 && made.some((f) => /casque \(binaural\)\.mp3$/.test(f)), `Fichiers créés (dont la version casque) : ${made.join(', ')}`);
   check(made.some((f) => /chapitres YouTube/.test(f)), 'Liste des chapitres YouTube créée');
   check(/Export terminé/.test(await announced()), "Fin de l'export annoncée");
   const cfg2 = JSON.parse(fs.readFileSync(join(userData, 'reglages.json'), 'utf8'));
