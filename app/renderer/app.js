@@ -1,5 +1,5 @@
 // Fenêtre principale de « À contre clichés Studio ».
-/* global PodcastMesh, EchoDucker, VoiceLeveler, ChatUI, studio */
+/* global PodcastMesh, EchoDucker, VoiceLeveler, ChatUI, PostUI, studio */
 (function () {
   'use strict';
 
@@ -1107,6 +1107,7 @@
       if (ctx && ctx.setSinkId) await ctx.setSinkId(id);
       await studio.setConfig({ outputId: id });
       config.outputId = id;
+      PostUI.setOutput(id);
       announce('Sortie audio changée.');
     } catch (e) {
       announce('Impossible d\'utiliser cette sortie audio.', true);
@@ -1128,20 +1129,40 @@
   ];
 
   function showShortcuts() {
-    const ul = $('shortcuts-list');
-    ul.textContent = '';
-    for (const [keys, label] of SHORTCUTS) {
-      const li = document.createElement('li');
-      const k = document.createElement('kbd');
-      k.textContent = keys;
-      li.append(k, ' : ' + label);
-      ul.appendChild(li);
+    const box = $('shortcuts-list');
+    box.textContent = '';
+    for (const [title, list] of [['Production', SHORTCUTS], ['Post-production', PostUI.SHORTCUTS]]) {
+      const h = document.createElement('h3');
+      h.textContent = title;
+      const ul = document.createElement('ul');
+      for (const [keys, label] of list) {
+        const li = document.createElement('li');
+        const k = document.createElement('kbd');
+        k.textContent = keys;
+        li.append(k, ' : ' + label);
+        ul.appendChild(li);
+      }
+      box.append(h, ul);
     }
     $('shortcuts-dialog').showModal();
   }
 
+  // Annuler / Rétablir : dans un champ de texte, la saisie ; dans la post-production, le montage.
+  function isTextField(e) {
+    return e && (e.tagName === 'TEXTAREA' || (e.tagName === 'INPUT' && /^(text|password|search|email|url|)$/i.test(e.type)) || e.isContentEditable);
+  }
+  function undoRedo(kind) {
+    if (isTextField(document.activeElement)) { document.execCommand(kind); return; }
+    if (PostUI.isActive()) { if (kind === 'undo') PostUI.undo(); else PostUI.redo(); }
+  }
+
   function onMenu(action) {
+    if (action.startsWith('post:')) { PostUI.menu(action.slice(5)); return; }
+    if (['new-link', 'copy-link', 'toggle-record', 'toggle-pause', 'toggle-mute', 'chat', 'open-folder', 'settings'].includes(action) && PostUI.isActive()) PostUI.showTab('production');
     switch (action) {
+      case 'undo': case 'redo': undoRedo(action); break;
+      case 'tab:production': PostUI.showTab('production'); break;
+      case 'tab:post': PostUI.showTab('post'); break;
       case 'new-link': if (creds) newLink(); break;
       case 'copy-link': if (creds) copyLink(); break;
       case 'toggle-record': toggleRecording(); break;
@@ -1169,6 +1190,7 @@
   async function init() {
     config = await studio.getConfig();
     studio.onMenu(onMenu);
+    PostUI.init(config).catch((e) => studio.log('post-production : ' + e.message));
     studio.onDeployStep((step) => {
       const li = document.createElement('li');
       li.textContent = step;

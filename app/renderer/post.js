@@ -1,0 +1,1524 @@
+// Onglet Post-production : timelines, lecture, sélection, marqueurs, silences, coupes,
+// annuler / rétablir, menus contextuels, réglages mémorisés. Tout est utilisable au clavier
+// et au lecteur d'écran (VoiceOver, NVDA) ; chaque action existe en bouton, en menu et en
+// menu contextuel.
+/* global studio, Timeline */
+/* exported PostUI */
+
+const PostUI = (() => {
+  const $ = (id) => document.getElementById(id);
+  const T = Timeline;
+  const isMac = studio.platform === 'darwin';
+  const mod = isMac ? 'Cmd' : 'Ctrl';
+  const RATE = 48000;
+  const MAX_HISTORY = 100;
+  const HEIGHTS = { small: 70, medium: 110, large: 170 };
+
+  // ---------- Réglages mémorisés ----------
+  const DEFAULT_PREFS = {
+    announce: 'detailed', step: '1', laneHeight: 'medium', view: 'wave', variant: 'filtre',
+    sounds: true, snap: true, follow: true, contrast: false, thickHead: false, listen: 80, lastTab: 'production',
+  };
+  let prefs = { ...DEFAULT_PREFS };
+  let prefsTimer = null;
+  function savePrefs() {
+    clearTimeout(prefsTimer);
+    prefsTimer = setTimeout(() => studio.setConfig({ post: prefs }), 200);
+  }
+
+  // ---------- État ----------
+  let project = null;
+  let projectFile = null;
+  let history = { stack: [], index: -1 };
+  const analyses = new Map(); // fichier (relatif) -> { meta, peaks, spec, progress, error }
+  const views = new Map(); // id de timeline -> { pps, start }
+  let playhead = 0;
+  let sel = null; // { lane, a, b } en secondes du montage
+  let anchor = null;
+  let focusLane = 'master';
+  let saveTimer = null;
+  let active = false; // onglet affiché
+  let userZoomed = false; // tant que l'utilisateur n'a pas zoomé, tout le montage reste affiché
+
+  // ---------- Annonces et sons ----------
+  function announce(detailed, brief, urgent) {
+    const text = prefs.announce === 'brief' && brief ? brief : detailed;
+    const el = urgent ? $('alerter') : $('announcer');
+    el.textContent = '';
+    setTimeout(() => { el.textContent = text; }, 60);
+  }
+
+  let beepCtx = null;
+  function beep(kind) {
+    if (!prefs.sounds) return;
+    try {
+      if (!beepCtx) beepCtx = new AudioContext();
+      const notes = { marker: [880], chapter: [660, 990], end: [520, 390], done: [740], error: [220, 180] }[kind] || [600];
+      let t = beepCtx.currentTime + 0.01;
+      for (const f of notes) {
+        const o = beepCtx.createOscillator();
+        const g = beepCtx.createGain();
+        o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.12, t + 0.01);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
+        o.connect(g).connect(beepCtx.destination);
+        o.start(t);
+        o.stop(t + 0.1);
+        t += 0.1;
+      }
+    } catch (e) { /* sons facultatifs */ }
+  }
+
+  const sayT = (t) => T.say(t, prefs.announce === 'brief' ? 1 : 1);
+
+  // ---------- Projet : utilitaires ----------
+  const tracks = () => (project ? project.tracks : []);
+  const visibleTracks = () => tracks().filter((t) => t.included);
+  const hiddenTracks = () => tracks().filter((t) => !t.included);
+  const trackById = (id) => tracks().find((t) => t.id === id);
+  const laneName = (id) => (id === 'master' ? 'timeline générale' : (trackById(id) || {}).name || '');
+
+  function sourceDuration() {
+    let d = 0;
+    for (const t of tracks()) {
+      const a = analyses.get(t.file);
+      if (a && a.meta) d = Math.max(d, a.meta.duration);
+    }
+    return d;
+  }
+  function duration() { return project ? T.duration(sourceDuration(), project.cuts) : 0; }
+
+  // ---------- Historique (annuler / rétablir) ----------
+  function snapshot() { return JSON.stringify(project); }
+
+  function updateUndoUi() {
+    const u = history.index > 0 ? history.stack[history.index].label : null;
+    const r = history.index < history.stack.length - 1 ? history.stack[history.index + 1].label : null;
+    studio.post.undoLabels({ undo: u, redo: r });
+    $('post-undo').textContent = u ? `Annuler : ${u}` : 'Annuler';
+    $('post-undo').disabled = !u;
+    $('post-redo').textContent = r ? `Rétablir : ${r}` : 'Rétablir';
+    $('post-redo').disabled = !r;
+  }
+
+  function saveSoon() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveNow, 250);
+  }
+  async function saveNow() {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    if (!project) return null;
+    const res = await studio.post.save(project, history);
+    if (res && res.ok) setStatus(`Enregistré automatiquement à ${new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}.`);
+    else if (res) announce('Échec de l\'enregistrement du projet : ' + (res.message || ''), null, true);
+    return res;
+  }
+
+  // Applique une modification au projet, l'inscrit dans l'historique et l'enregistre.
+  function commit(label, fn, { brief, sound = 'done' } = {}) {
+    fn(project);
+    history.stack = history.stack.slice(0, history.index + 1);
+    history.stack.push({ label, state: snapshot() });
+    if (history.stack.length > MAX_HISTORY) history.stack.shift();
+    history.index = history.stack.length - 1;
+    studio.post.log('action : ' + label);
+    updateUndoUi();
+    saveSoon();
+    renderAll();
+    beep(sound);
+    announce(label + '.', brief);
+  }
+
+  function restore(index, verb) {
+    const label = verb === 'Annulé' ? history.stack[history.index].label : history.stack[index].label;
+    history.index = index;
+    project = JSON.parse(history.stack[index].state);
+    ensureAnalyses();
+    updateUndoUi();
+    saveSoon();
+    rebuildLanes();
+    studio.post.log(`${verb.toLowerCase()} : ${label}`);
+    beep('done');
+    announce(`${verb} : ${label}.`, `${verb}.`);
+  }
+  function undo() {
+    if (!project || history.index <= 0) { announce('Rien à annuler.'); return; }
+    restore(history.index - 1, 'Annulé');
+  }
+  function redo() {
+    if (!project || history.index >= history.stack.length - 1) { announce('Rien à rétablir.'); return; }
+    restore(history.index + 1, 'Rétabli');
+  }
+
+  // ---------- Ouverture / fermeture ----------
+  function setStatus(text) { $('post-project-status').textContent = text; }
+
+  async function loadResult(res) {
+    if (!res) return;
+    if (!res.ok) {
+      if (!res.canceled) { beep('error'); announce('Impossible d\'ouvrir : ' + res.message, null, true); }
+      return;
+    }
+    stopPlayback(true);
+    analyses.clear();
+    userZoomed = false;
+    project = res.project;
+    projectFile = res.file;
+    const snap = snapshot();
+    const h = res.history;
+    if (h && Array.isArray(h.stack) && h.stack[h.index] && h.stack[h.index].state === snap) history = h;
+    else history = { stack: [{ label: 'Ouverture du projet', state: snap }], index: 0 };
+    playhead = 0;
+    sel = null;
+    views.clear();
+    $('post-project-name').textContent = project.name;
+    $('post-start').hidden = true;
+    $('post-work').hidden = false;
+    setStatus(`Dossier du projet : ${res.dir}`);
+    updateUndoUi();
+    rebuildLanes();
+    ensureAnalyses();
+    showTab('post');
+    $('post-project-title').focus();
+    const n = project.tracks.length;
+    announce(`Projet ${project.name} ouvert : ${n} piste${n > 1 ? 's' : ''}. ${res.created ? 'Nouveau projet créé ; les fichiers d\'origine ne seront jamais modifiés.' : 'Montage repris là où il était.'} Analyse des pistes en cours.`, `Projet ${project.name} ouvert.`);
+  }
+
+  // Avant d'ouvrir un autre projet : arrêter la lecture et enregistrer celui en cours.
+  async function beforeSwitch() {
+    stopPlayback(true);
+    if (project) await saveNow();
+  }
+
+  async function closeProject(silent) {
+    stopPlayback();
+    if (project) await saveNow();
+    await studio.post.close();
+    project = null;
+    projectFile = null;
+    analyses.clear();
+    history = { stack: [], index: -1 };
+    sel = null;
+    updateUndoUi();
+    studio.post.undoLabels({ undo: null, redo: null });
+    $('post-lanes').textContent = '';
+    $('post-work').hidden = true;
+    $('post-start').hidden = false;
+    refreshStart();
+    if (!silent) { announce('Projet fermé et enregistré.'); $('post-start-title').focus(); }
+  }
+
+  async function refreshStart() {
+    const [sessions, recent] = await Promise.all([studio.post.sessions(), studio.post.recent()]);
+    const fill = (ul, empty, items, label, open) => {
+      ul.textContent = '';
+      $(empty).hidden = items.length > 0;
+      for (const it of items) {
+        const li = document.createElement('li');
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'link';
+        b.textContent = label(it);
+        b.addEventListener('click', () => open(it));
+        li.appendChild(b);
+        ul.appendChild(li);
+      }
+    };
+    fill($('post-sessions'), 'post-sessions-empty', sessions, (s) => `Monter la séance ${s.name}`, async (s) => { await beforeSwitch(); loadResult(await studio.post.openSession(s.path)); });
+    fill($('post-recent'), 'post-recent-empty', recent, (r) => `Reprendre le projet ${r.name}`, async (r) => { await beforeSwitch(); loadResult(await studio.post.openProject(r.file)); });
+  }
+
+  // ---------- Analyse et conversion des pistes ----------
+  async function convertTrack(t) {
+    const a = { progress: 0, converting: true };
+    analyses.set(t.file, a);
+    renderLaneStatus(t);
+    const bytes = await studio.post.readBytes(t.convertFrom);
+    const ctx = new AudioContext({ sampleRate: RATE });
+    let buf;
+    try { buf = await ctx.decodeAudioData(bytes); } finally { ctx.close(); }
+    const id = await studio.post.wavOpen(t.file, RATE);
+    const CH = RATE * 10;
+    const chans = [];
+    for (let c = 0; c < buf.numberOfChannels; c++) chans.push(buf.getChannelData(c));
+    for (let i = 0; i < buf.length; i += CH) {
+      const n = Math.min(CH, buf.length - i);
+      const out = new Float32Array(n);
+      for (const ch of chans) for (let k = 0; k < n; k++) out[k] += ch[i + k] / chans.length;
+      await studio.post.wavWrite(id, out);
+      a.progress = (i + n) / buf.length / 2;
+      renderLaneStatus(t);
+    }
+    await studio.post.wavClose(id);
+    // La conversion fait partie de l'ouverture : pas d'entrée dans l'historique.
+    for (const s of history.stack) { const st = JSON.parse(s.state); for (const x of st.tracks) if (x.id === t.id) delete x.convertFrom; s.state = JSON.stringify(st); }
+    delete t.convertFrom;
+    saveSoon();
+  }
+
+  async function ensureAnalyses() {
+    for (const t of tracks()) {
+      if (analyses.has(t.file)) continue;
+      const a = { progress: 0 };
+      analyses.set(t.file, a);
+      (async () => {
+        try {
+          if (t.convertFrom) await convertTrack(t);
+          const cur = analyses.get(t.file) || a;
+          const res = await studio.post.analyze(t.id, t.file);
+          if (!res.ok) throw new Error(res.message);
+          cur.meta = res.meta;
+          cur.peaks = new Int16Array(res.peaks);
+          cur.spec = new Uint8Array(res.spec);
+          cur.progress = 1;
+          cur.converting = false;
+          analyses.set(t.file, cur);
+          if (!userZoomed) fitAll();
+          renderAll();
+          updateTimes();
+          const pending = tracks().filter((x) => { const y = analyses.get(x.file); return !y || !y.meta; });
+          if (!pending.length) announce(`Analyse terminée. Durée du montage : ${T.say(duration())}.`, 'Analyse terminée.');
+        } catch (e) {
+          a.error = e.message;
+          renderLaneStatus(t);
+          announce(`Impossible d'analyser ${t.name} : ${e.message}`, null, true);
+          studio.post.log(`analyse impossible (${t.name}) : ${e.message}`);
+        }
+      })();
+    }
+  }
+
+  // ---------- Vues (zoom, défilement) ----------
+  function bodyWidth() {
+    const b = document.querySelector('.lane-body');
+    return Math.max(200, b ? b.clientWidth : 800);
+  }
+  function view(id) {
+    let v = views.get(id);
+    if (!v) { v = { ...(views.get('master') || fitView()) }; views.set(id, v); }
+    return v;
+  }
+  function fitView() {
+    const d = Math.max(1, duration());
+    return { pps: bodyWidth() / d, start: 0 };
+  }
+  function clampView(v) {
+    const d = Math.max(1, duration());
+    const W = bodyWidth();
+    v.pps = Math.min(2000, Math.max(W / d / 2, v.pps));
+    v.start = Math.max(0, Math.min(v.start, Math.max(0, d - W / v.pps)));
+    return v;
+  }
+  function fitAll() {
+    views.clear();
+    views.set('master', fitView());
+    for (const t of visibleTracks()) views.set(t.id, { ...views.get('master') });
+  }
+  function zoom(id, factor, around) {
+    userZoomed = true;
+    const ids = id === 'all' ? ['master', ...visibleTracks().map((t) => t.id)] : [id];
+    for (const k of ids) {
+      const v = view(k);
+      const W = bodyWidth();
+      const center = around === undefined ? playhead : around;
+      const x = (center - v.start) * v.pps;
+      v.pps *= factor;
+      v.start = center - (Math.min(Math.max(x, 0), W)) / v.pps;
+      clampView(v);
+    }
+    renderAll();
+    const v = view(id === 'all' ? 'master' : id);
+    announce(`${id === 'all' ? 'Toutes les timelines' : laneName(id)} : on voit ${T.say(bodyWidth() / v.pps)}.`, `Zoom : ${T.say(bodyWidth() / v.pps)}.`);
+  }
+  function zoomFit(id) {
+    if (id === 'all') userZoomed = false;
+    if (id === 'all') fitAll(); else views.set(id, fitView());
+    renderAll();
+    announce(`${id === 'all' ? 'Toutes les timelines affichent' : laneName(id) + ' affiche'} la totalité du montage.`, 'Tout affiché.');
+  }
+  function followPlayhead() {
+    for (const [id, v] of views) {
+      const W = bodyWidth();
+      const x = (playhead - v.start) * v.pps;
+      if (x < 0 || x > W - 20) { v.start = Math.max(0, playhead - (W * 0.1) / v.pps); clampView(v); scheduleDraw(id); }
+    }
+  }
+
+  // ---------- Construction des timelines ----------
+  function rebuildLanes() {
+    const box = $('post-lanes');
+    const focused = focusLane;
+    box.textContent = '';
+    if (!project) return;
+    box.appendChild(buildLane('master'));
+    for (const t of visibleTracks()) box.appendChild(buildLane(t.id));
+    $('post-hidden-btn').textContent = `Pistes masquées (${hiddenTracks().length})`;
+    applyDisplayPrefs();
+    renderAll();
+    if (!document.querySelector(`.lane[data-lane="${CSS.escape(focused)}"]`)) focusLane = 'master';
+  }
+
+  function el(tag, attrs = {}, ...children) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === 'text') e.textContent = v;
+      else if (k === 'on') for (const [ev, fn] of Object.entries(v)) e.addEventListener(ev, fn);
+      else if (v !== false && v !== undefined && v !== null) e.setAttribute(k, v === true ? '' : v);
+    }
+    for (const c of children) if (c) e.appendChild(c);
+    return e;
+  }
+
+  function buildLane(id) {
+    const isMaster = id === 'master';
+    const t = isMaster ? null : trackById(id);
+    const titleId = `lane-title-${id}`;
+    const lane = el('div', { class: 'lane' + (isMaster ? ' master' : ''), 'data-lane': id });
+    const head = el('div', { class: 'lane-head' });
+    head.appendChild(el('h3', { id: titleId, text: isMaster ? 'Timeline générale (toutes les pistes incluses)' : t.name }));
+    const ctrl = el('div', { class: 'lane-controls' });
+    if (!isMaster) {
+      const incId = `inc-${id}`;
+      const inc = el('input', { type: 'checkbox', id: incId, checked: true });
+      inc.addEventListener('change', () => setIncluded(id, inc.checked));
+      ctrl.appendChild(el('span', { class: 'check' }, inc, el('label', { for: incId, text: 'Inclure dans le montage' })));
+      const vId = `view-${id}`;
+      const sel1 = el('select', { id: vId }, el('option', { value: 'wave', text: "Forme d'onde" }), el('option', { value: 'spectro', text: 'Spectrogramme' }));
+      sel1.value = t.view || 'wave';
+      sel1.addEventListener('change', () => setView(id, sel1.value));
+      ctrl.appendChild(el('span', { class: 'inline' }, el('label', { for: vId, text: 'Affichage' }), sel1));
+      if (t.variants && t.variants.filtre && t.variants.brut) {
+        const varId = `var-${id}`;
+        const sel2 = el('select', { id: varId }, el('option', { value: 'filtre', text: 'Filtrée' }), el('option', { value: 'brut', text: 'Brute' }));
+        sel2.value = t.variant;
+        sel2.addEventListener('change', () => setVariant(id, sel2.value));
+        ctrl.appendChild(el('span', { class: 'inline' }, el('label', { for: varId, text: 'Version' }), sel2));
+      }
+      const gId = `gain-${id}`;
+      const gain = el('input', { type: 'range', id: gId, min: -24, max: 12, step: 0.5, value: t.gainDb || 0 });
+      const out = el('output', { for: gId, 'aria-hidden': 'true', text: dbText(t.gainDb || 0) });
+      gain.setAttribute('aria-valuetext', dbSpeech(t.gainDb || 0));
+      gain.addEventListener('input', () => { out.textContent = dbText(+gain.value); gain.setAttribute('aria-valuetext', dbSpeech(+gain.value)); });
+      gain.addEventListener('change', () => setGain(id, +gain.value));
+      ctrl.appendChild(el('span', { class: 'inline gain' }, el('label', { for: gId, text: "Niveau de la piste (export)" }), gain, out));
+    }
+    ctrl.appendChild(el('span', { class: 'btn-group' },
+      el('button', { type: 'button', class: 'small', text: 'Zoom +', 'aria-label': `Zoom avant sur ${laneName(id)}`, on: { click: () => zoom(id, 2) } }),
+      el('button', { type: 'button', class: 'small', text: 'Zoom −', 'aria-label': `Zoom arrière sur ${laneName(id)}`, on: { click: () => zoom(id, 0.5) } }),
+      el('button', { type: 'button', class: 'small', text: 'Tout', 'aria-label': `Tout afficher sur ${laneName(id)}`, on: { click: () => zoomFit(id) } }),
+      el('button', { type: 'button', class: 'small', text: 'Options…', 'aria-label': `Options de ${laneName(id)}`, 'aria-haspopup': 'menu', on: { click: (e) => openContext(id, e.currentTarget) } })));
+    head.appendChild(ctrl);
+    lane.appendChild(head);
+
+    const body = el('div', {
+      class: 'lane-body', tabindex: 0, role: 'application', 'aria-roledescription': 'timeline',
+      'aria-labelledby': titleId, 'aria-describedby': 'post-lanes-help', 'data-lane': id,
+    });
+    body.appendChild(el('canvas', { 'aria-hidden': 'true' }));
+    body.appendChild(el('div', { class: 'playhead', 'aria-hidden': 'true' }));
+    body.appendChild(el('p', { class: 'lane-status', 'aria-hidden': 'true' }));
+    body.addEventListener('keydown', (e) => onKey(e, id));
+    body.addEventListener('focus', () => { focusLane = id; markFocus(); });
+    body.addEventListener('pointerdown', (e) => onPointerDown(e, id, body));
+    body.addEventListener('contextmenu', (e) => { e.preventDefault(); openContext(id, null); });
+    body.addEventListener('wheel', (e) => onWheel(e, id), { passive: false });
+    lane.appendChild(body);
+    const play = el('button', { type: 'button', class: 'small sel-play', hidden: true, text: 'Lire la sélection', on: { click: () => togglePlay() } });
+    lane.appendChild(play);
+    return lane;
+  }
+
+  function dbText(v) { return (v > 0 ? '+' : '') + v.toFixed(1).replace('.', ',') + ' dB'; }
+  function dbSpeech(v) { return v === 0 ? '0 décibel, niveau d\'origine' : `${v > 0 ? 'plus' : 'moins'} ${Math.abs(v).toFixed(1).replace('.', ',')} décibels`; }
+
+  function markFocus() {
+    for (const l of document.querySelectorAll('.lane')) l.classList.toggle('focused', l.dataset.lane === focusLane);
+  }
+
+  function focusBody(id) {
+    const b = document.querySelector(`.lane-body[data-lane="${CSS.escape(id)}"]`);
+    if (b) b.focus();
+  }
+
+  // ---------- Dessin ----------
+  const drawQueue = new Set();
+  let drawPending = false;
+  function scheduleDraw(id) {
+    drawQueue.add(id);
+    if (drawPending) return;
+    drawPending = true;
+    requestAnimationFrame(() => {
+      drawPending = false;
+      const ids = [...drawQueue];
+      drawQueue.clear();
+      for (const k of ids) drawLane(k);
+    });
+  }
+  function renderAll() {
+    if (!project) return;
+    scheduleDraw('master');
+    for (const t of visibleTracks()) scheduleDraw(t.id);
+    updatePlayheads();
+    updateSelectionUi();
+    updateTimes();
+  }
+
+  function colors() {
+    const cs = getComputedStyle(document.documentElement);
+    const g = (n) => cs.getPropertyValue(n).trim();
+    return {
+      bg: g('--lane-bg'), wave: g('--wave'), waveDim: g('--wave-dim'), sel: g('--sel'), silence: g('--silence'),
+      marker: g('--marker'), chapter: g('--chapter'), join: g('--join'), fg: g('--fg'), ghost: g('--ghost'),
+    };
+  }
+
+  // Palette du spectrogramme (du sombre au clair), ou niveaux de gris en contraste élevé.
+  let palette = null;
+  let paletteContrast = null;
+  function getPalette() {
+    if (palette && paletteContrast === prefs.contrast) return palette;
+    paletteContrast = prefs.contrast;
+    palette = new Uint8ClampedArray(256 * 3);
+    const stops = prefs.contrast
+      ? [[0, 0, 0], [255, 255, 255]]
+      : [[12, 7, 40], [84, 22, 120], [180, 54, 100], [240, 120, 50], [252, 230, 140]];
+    for (let i = 0; i < 256; i++) {
+      const x = (i / 255) * (stops.length - 1);
+      const k = Math.min(stops.length - 2, Math.floor(x));
+      const f = x - k;
+      for (let c = 0; c < 3; c++) palette[i * 3 + c] = stops[k][c] + (stops[k + 1][c] - stops[k][c]) * f;
+    }
+    return palette;
+  }
+
+  function laneTracks(id) { return id === 'master' ? visibleTracks() : [trackById(id)].filter(Boolean); }
+
+  // Morceaux d'origine couvrant la colonne de pixels [ta, tb) du montage.
+  function columnSources(segs, ta, tb, ptr) {
+    const out = [];
+    let i = ptr.i;
+    while (i < segs.length && segs[i].tl0 + (segs[i].src1 - segs[i].src0) <= ta) i++;
+    ptr.i = i;
+    for (let k = i; k < segs.length && segs[k].tl0 < tb; k++) {
+      const g = segs[k];
+      const a = Math.max(ta, g.tl0), b = Math.min(tb, g.tl0 + (g.src1 - g.src0));
+      if (b > a) out.push([g.src0 + (a - g.tl0), g.src0 + (b - g.tl0)]);
+    }
+    return out;
+  }
+
+  function drawLane(id) {
+    const body = document.querySelector(`.lane-body[data-lane="${CSS.escape(id)}"]`);
+    if (!body || !project) return;
+    const canvas = body.querySelector('canvas');
+    const dpr = window.devicePixelRatio || 1;
+    const W = body.clientWidth, H = body.clientHeight;
+    if (!W || !H) return;
+    if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
+      canvas.width = Math.round(W * dpr);
+      canvas.height = Math.round(H * dpr);
+    }
+    const g = canvas.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const c = colors();
+    g.fillStyle = c.bg;
+    g.fillRect(0, 0, W, H);
+    const v = clampView(view(id));
+    const t0 = v.start, t1 = v.start + W / v.pps;
+    const cuts = project.cuts;
+    const segs = T.segments(t0, t1, cuts);
+    const list = laneTracks(id);
+    const track = id === 'master' ? null : list[0];
+
+    const showSpec = track && track.view === 'spectro';
+    const pairs = list.map((t) => [t, analyses.get(t.file)]).filter(([, a]) => a && a.meta);
+    const an = pairs.map(([, a]) => a);
+    // Un passage remplacé par un silence est dessiné tel qu'il sera entendu : plat.
+    const silencedAt = (t, src) => t.silences.some((r) => src >= r.s && src < r.e);
+    if (showSpec && an[0]) {
+      const a = an[0];
+      const img = g.createImageData(Math.round(W * dpr), Math.round(H * dpr));
+      const pal = getPalette();
+      const bands = a.meta.bands;
+      const IW = img.width, IH = img.height;
+      const ptr = { i: 0 };
+      const col = new Uint8Array(bands);
+      for (let x = 0; x < IW; x++) {
+        const ta = t0 + x / dpr / v.pps, tb = t0 + (x + 1) / dpr / v.pps;
+        col.fill(0);
+        for (const [s0, s1] of columnSources(segs, ta, tb, ptr)) {
+          const f0 = Math.floor(s0 * a.meta.specPerSec), f1 = Math.max(f0 + 1, Math.ceil(s1 * a.meta.specPerSec));
+          const stride = Math.max(1, Math.floor((f1 - f0) / 24));
+          for (let f = f0; f < f1 && f < a.meta.nSpec; f += stride) {
+            for (let b = 0; b < bands; b++) { const val = a.spec[f * bands + b]; if (val > col[b]) col[b] = val; }
+          }
+        }
+        for (let y = 0; y < IH; y++) {
+          const b = Math.min(bands - 1, Math.floor((1 - y / IH) * bands));
+          const p = (y * IW + x) * 4, q = col[b] * 3;
+          img.data[p] = pal[q]; img.data[p + 1] = pal[q + 1]; img.data[p + 2] = pal[q + 2]; img.data[p + 3] = 255;
+        }
+      }
+      g.putImageData(img, 0, 0);
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    } else if (an.length) {
+      // Forme d'onde (enveloppe min/max ; sur la timeline générale, toutes les pistes incluses).
+      const mid = H / 2;
+      g.fillStyle = id === 'master' ? c.waveDim : c.wave;
+      const ptr = { i: 0 };
+      for (let x = 0; x < W; x++) {
+        const ta = t0 + x / v.pps, tb = t0 + (x + 1) / v.pps;
+        let mn = 0, mx = 0;
+        for (const [s0, s1] of columnSources(segs, ta, tb, ptr)) {
+          for (const [tr, a] of pairs) {
+            if (silencedAt(tr, (s0 + s1) / 2)) continue;
+            const pps = a.meta.peaksPerSec;
+            const b0 = Math.floor(s0 * pps), b1 = Math.min(a.meta.nPeaks, Math.max(b0 + 1, Math.ceil(s1 * pps)));
+            const stride = Math.max(1, Math.floor((b1 - b0) / 400));
+            for (let b = b0; b < b1; b += stride) {
+              const lo = a.peaks[b * 2], hi = a.peaks[b * 2 + 1];
+              if (lo < mn) mn = lo;
+              if (hi > mx) mx = hi;
+            }
+          }
+        }
+        const y0 = mid - (mx / 32767) * mid * 0.95, y1 = mid - (mn / 32767) * mid * 0.95;
+        g.fillRect(x, y0, 1, Math.max(1, y1 - y0));
+      }
+      g.fillStyle = c.join;
+      g.fillRect(0, mid, W, 0.5);
+    }
+
+    // Zones remplacées par un silence.
+    for (const t of list) {
+      for (const r of T.visibleRanges(t.silences, cuts)) {
+        if (r.t1 < t0 || r.t0 > t1) continue;
+        const x0 = (r.t0 - t0) * v.pps, x1 = (r.t1 - t0) * v.pps;
+        g.fillStyle = c.silence;
+        g.fillRect(x0, id === 'master' ? H - 6 : 0, Math.max(1, x1 - x0), id === 'master' ? 6 : H);
+      }
+    }
+    // Sélection faite sur la timeline générale : rappel léger sur chaque piste concernée.
+    if (sel && sel.lane === 'master' && id !== 'master') {
+      const a = Math.min(sel.a, sel.b), b = Math.max(sel.a, sel.b);
+      g.fillStyle = c.ghost;
+      g.fillRect((a - t0) * v.pps, 0, (b - a) * v.pps, H);
+    }
+
+    // Jonctions des coupes.
+    g.fillStyle = c.join;
+    for (const j of T.joins(cuts)) {
+      if (j < t0 || j > t1) continue;
+      const x = (j - t0) * v.pps;
+      g.beginPath(); g.moveTo(x - 5, 0); g.lineTo(x + 5, 0); g.lineTo(x, 8); g.closePath(); g.fill();
+      g.fillRect(x - 0.5, 0, 1, H);
+    }
+    // Marqueurs (montage : pointillés ; chapitres : trait plein et titre).
+    for (const m of visibleMarkers()) {
+      if (m.t < t0 || m.t > t1) continue;
+      const x = (m.t - t0) * v.pps;
+      g.strokeStyle = m.kind === 'chapter' ? c.chapter : c.marker;
+      g.lineWidth = m.kind === 'chapter' ? 2 : 1.5;
+      g.setLineDash(m.kind === 'chapter' ? [] : [4, 3]);
+      g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke();
+      g.setLineDash([]);
+      if (m.kind === 'chapter' && id === 'master' && m.title) {
+        g.font = '600 12px system-ui, sans-serif';
+        const w = g.measureText(m.title).width;
+        g.fillStyle = c.bg;
+        g.fillRect(x + 2, 1, w + 6, 16);
+        g.fillStyle = c.chapter;
+        g.fillText(m.title, x + 5, 13);
+      }
+    }
+    // Sélection.
+    if (sel && sel.lane === id) {
+      const a = Math.min(sel.a, sel.b), b = Math.max(sel.a, sel.b);
+      g.fillStyle = c.sel;
+      g.fillRect((a - t0) * v.pps, 0, Math.max(1, (b - a) * v.pps), H);
+    }
+    renderLaneStatusById(id);
+    placeSelPlay(id);
+  }
+
+  function renderLaneStatus(t) { renderLaneStatusById(t.id); renderLaneStatusById('master'); }
+  function renderLaneStatusById(id) {
+    const body = document.querySelector(`.lane-body[data-lane="${CSS.escape(id)}"]`);
+    if (!body) return;
+    const p = body.querySelector('.lane-status');
+    const list = laneTracks(id);
+    const waiting = list.map((t) => analyses.get(t.file)).filter((a) => !a || !a.meta);
+    if (!waiting.length) { p.textContent = ''; p.hidden = true; return; }
+    p.hidden = false;
+    const err = waiting.find((a) => a && a.error);
+    if (err) { p.textContent = 'Erreur : ' + err.error; return; }
+    const conv = waiting.find((a) => a && a.converting);
+    const pr = Math.round((waiting.reduce((s, a) => s + ((a && a.progress) || 0), 0) / waiting.length) * 100);
+    p.textContent = `${conv ? 'Conversion et analyse' : 'Analyse'} en cours… ${pr} %`;
+  }
+
+  function placeSelPlay(id) {
+    const lane = document.querySelector(`.lane[data-lane="${CSS.escape(id)}"]`);
+    if (!lane) return;
+    const btn = lane.querySelector('.sel-play');
+    if (!sel || sel.lane !== id || Math.abs(sel.b - sel.a) < 1e-3) { btn.hidden = true; return; }
+    const body = lane.querySelector('.lane-body');
+    const v = view(id);
+    const a = Math.min(sel.a, sel.b), b = Math.max(sel.a, sel.b);
+    const x = ((a + b) / 2 - v.start) * v.pps;
+    btn.hidden = false;
+    btn.textContent = playing ? 'Pause' : 'Lire la sélection';
+    btn.style.left = Math.max(0, Math.min(body.clientWidth - 120, body.offsetLeft + x - 60)) + 'px';
+    btn.style.top = (body.offsetTop + body.offsetHeight + 4) + 'px';
+  }
+
+  function updatePlayheads() {
+    for (const body of document.querySelectorAll('.lane-body')) {
+      const v = view(body.dataset.lane);
+      const x = (playhead - v.start) * v.pps;
+      const ph = body.querySelector('.playhead');
+      ph.hidden = x < 0 || x > body.clientWidth;
+      ph.style.transform = `translateX(${x}px)`;
+    }
+    $('post-position').textContent = T.clock(playhead);
+  }
+
+  function updateTimes() { $('post-duration').textContent = T.clock(duration()); }
+
+  function applyDisplayPrefs() {
+    document.documentElement.style.setProperty('--lane-h', (HEIGHTS[prefs.laneHeight] || 110) + 'px');
+    document.body.classList.toggle('post-contrast', !!prefs.contrast);
+    document.body.classList.toggle('post-thick', !!prefs.thickHead);
+  }
+
+  // ---------- Marqueurs ----------
+  function visibleMarkers() {
+    if (!project) return [];
+    const out = [];
+    for (const m of project.markers) {
+      const r = T.toTimeline(m.src, project.cuts);
+      if (!r.inCut) out.push({ ...m, t: r.t });
+    }
+    return out.sort((a, b) => a.t - b.t);
+  }
+
+  function addMarker(kind, title) {
+    const src = T.toSource(playhead, project.cuts);
+    const label = kind === 'chapter' ? `Chapitre « ${title} » à ${T.say(playhead)}` : `Marqueur à ${T.say(playhead)}`;
+    commit(label, (p) => {
+      p.markers.push({ id: 'm' + Date.now().toString(36), src, kind, ...(title ? { title } : {}) });
+    }, { brief: kind === 'chapter' ? 'Chapitre posé.' : 'Marqueur posé.', sound: kind === 'chapter' ? 'chapter' : 'marker' });
+  }
+
+  function nearestMarker(kind) {
+    let best = null;
+    for (const m of visibleMarkers()) {
+      if (kind && m.kind !== kind) continue;
+      if (!best || Math.abs(m.t - playhead) < Math.abs(best.t - playhead)) best = m;
+    }
+    return best;
+  }
+
+  function deleteNearestMarker() {
+    const m = nearestMarker();
+    if (!m) { announce('Aucun marqueur.'); return; }
+    const what = m.kind === 'chapter' ? `chapitre « ${m.title} »` : 'marqueur';
+    commit(`Suppression du ${what} à ${T.say(m.t)}`, (p) => { p.markers = p.markers.filter((x) => x.id !== m.id); }, { brief: 'Marqueur supprimé.' });
+  }
+
+  function gotoMarker(dir) {
+    const list = visibleMarkers();
+    const m = dir > 0 ? list.find((x) => x.t > playhead + 0.01) : [...list].reverse().find((x) => x.t < playhead - 0.01);
+    if (!m) { announce(dir > 0 ? 'Aucun marqueur après.' : 'Aucun marqueur avant.'); beep('error'); return; }
+    setPlayhead(m.t, false);
+    announce(`${m.kind === 'chapter' ? `Chapitre « ${m.title} »` : 'Marqueur'} : ${sayT(m.t)}.`);
+  }
+
+  function selectBetweenMarkers() {
+    const list = visibleMarkers();
+    const before = [...list].reverse().find((x) => x.t <= playhead + 0.01);
+    const after = list.find((x) => x.t > playhead + 0.01);
+    const a = before ? before.t : 0;
+    const b = after ? after.t : duration();
+    if (!before && !after) { announce('Aucun marqueur : posez des marqueurs avec M pour délimiter une zone.'); beep('error'); return; }
+    setSelection(focusLane, a, b, true);
+  }
+
+  async function askChapterTitle(current) {
+    const dlg = $('post-chapter-dialog');
+    const input = $('post-chapter-input');
+    input.value = current || '';
+    dlg.showModal();
+    input.focus();
+    return new Promise((resolve) => {
+      dlg.addEventListener('close', () => {
+        const v = input.value.trim();
+        resolve(dlg.returnValue === 'ok' && v ? v : null);
+        focusBody(focusLane);
+      }, { once: true });
+    });
+  }
+
+  async function chapter() {
+    const n = visibleMarkers().filter((m) => m.kind === 'chapter').length + 1;
+    const title = await askChapterTitle(`Chapitre ${n}`);
+    if (title) addMarker('chapter', title);
+  }
+
+  async function renameChapter() {
+    const m = nearestMarker('chapter');
+    if (!m) { announce('Aucun chapitre.'); return; }
+    const title = await askChapterTitle(m.title);
+    if (title && title !== m.title) commit(`Chapitre renommé « ${title} »`, (p) => { const x = p.markers.find((y) => y.id === m.id); if (x) x.title = title; });
+  }
+
+  // ---------- Tête de lecture et sélection ----------
+  function setPlayhead(t, speak) {
+    playhead = Math.max(0, Math.min(duration(), t));
+    if (prefs.follow || !playing) followPlayhead();
+    updatePlayheads();
+    if (speak) announce(sayT(playhead));
+  }
+
+  function setSelection(lane, a, b, speak) {
+    sel = { lane, a: Math.max(0, Math.min(duration(), a)), b: Math.max(0, Math.min(duration(), b)) };
+    anchor = sel.a;
+    renderAll();
+    if (speak) speakSelection();
+  }
+
+  function selectionRange() {
+    if (!sel) return null;
+    const a = Math.min(sel.a, sel.b), b = Math.max(sel.a, sel.b);
+    return b - a > 1e-3 ? { lane: sel.lane, a, b } : null;
+  }
+
+  function speakSelection() {
+    const r = selectionRange();
+    if (!r) { announce('Aucune sélection.'); return; }
+    announce(`Sélection sur ${laneName(r.lane)} : de ${sayT(r.a)} à ${sayT(r.b)}, durée ${T.say(r.b - r.a, 2)}.`, `Sélection : ${T.say(r.b - r.a, 2)}.`);
+  }
+
+  function updateSelectionUi() {
+    const r = selectionRange();
+    $('post-selection').textContent = r
+      ? `Sélection sur ${laneName(r.lane)} : de ${T.clock(r.a)} à ${T.clock(r.b)} (${T.say(r.b - r.a, 2)}).`
+      : 'Aucune sélection.';
+    for (const id of ['post-cut', 'post-silence', 'post-silence-tone', 'post-unsilence']) $(id).disabled = !r;
+  }
+
+  function snap(t, id) {
+    if (!prefs.snap) return t;
+    const v = view(id);
+    const tol = 8 / v.pps;
+    let best = t, d = tol;
+    for (const c of [0, duration(), ...T.joins(project.cuts), ...visibleMarkers().map((m) => m.t)]) {
+      if (Math.abs(c - t) < d) { d = Math.abs(c - t); best = c; }
+    }
+    return best;
+  }
+
+  // ---------- Actions de montage ----------
+  function needSelection() {
+    const r = selectionRange();
+    if (!r) { announce('Sélectionnez d\'abord une zone (Maj + flèches, souris, ou B entre deux marqueurs).'); beep('error'); }
+    return r;
+  }
+
+  function cutSelection() {
+    const r = needSelection();
+    if (!r) return;
+    commit(`Coupe de ${T.say(r.b - r.a, 2)} à ${T.say(r.a)} sur toutes les pistes`, (p) => { p.cuts = T.addCut(p.cuts, r.a, r.b); }, { brief: 'Coupé.' });
+    sel = null;
+    setPlayhead(r.a, false);
+    renderAll();
+  }
+
+  function silenceSelection(kind) {
+    const r = needSelection();
+    if (!r) return;
+    const targets = r.lane === 'master' ? visibleTracks() : [trackById(r.lane)];
+    if (kind === 'tone') {
+      const missing = targets.filter((t) => { const a = analyses.get(t.file); return !(a && a.meta && a.meta.roomTone); });
+      if (missing.length) { announce(`Pas d'ambiance de la pièce disponible pour ${missing.map((t) => t.name).join(', ')} : silence pur utilisé.`); }
+    }
+    const who = r.lane === 'master' ? 'toutes les pistes incluses' : targets[0].name;
+    const what = kind === 'tone' ? "Ambiance de la pièce" : 'Silence';
+    commit(`${what} de ${T.say(r.b - r.a, 2)} sur ${who}`, (p) => {
+      for (const t of p.tracks) {
+        if (!targets.some((x) => x.id === t.id)) continue;
+        const a = analyses.get(t.file);
+        const k = kind === 'tone' && a && a.meta && a.meta.roomTone ? 'tone' : 'pure';
+        t.silences = T.addRanges(t.silences, r.a, r.b, p.cuts, { kind: k });
+      }
+    }, { brief: kind === 'tone' ? 'Ambiance posée.' : 'Silence posé.' });
+  }
+
+  function unsilenceSelection() {
+    const r = needSelection();
+    if (!r) return;
+    const targets = r.lane === 'master' ? visibleTracks() : [trackById(r.lane)];
+    commit(`Son rétabli sur ${r.lane === 'master' ? 'toutes les pistes incluses' : targets[0].name}`, (p) => {
+      for (const t of p.tracks) if (targets.some((x) => x.id === t.id)) t.silences = T.removeRanges(t.silences, r.a, r.b, p.cuts);
+    }, { brief: 'Son rétabli.' });
+  }
+
+  function setIncluded(id, included) {
+    const t = trackById(id);
+    if (!t || t.included === included) return;
+    stopPlayback();
+    commit(included ? `${t.name} réaffichée et incluse` : `${t.name} exclue et masquée`, (p) => {
+      const x = p.tracks.find((y) => y.id === id);
+      x.included = included;
+    }, { brief: included ? 'Piste réaffichée.' : 'Piste masquée.' });
+    if (!included && sel && sel.lane === id) sel = null;
+    rebuildLanes();
+    if (!included) {
+      announce(`${t.name} est exclue du montage et masquée. Pour la réafficher : bouton « Pistes masquées » ou menu Fichier.`, `${t.name} masquée.`);
+      focusBody('master');
+    } else focusBody(id);
+  }
+
+  function setView(id, value) {
+    const t = trackById(id);
+    if (!t) return;
+    t.view = value;
+    saveSoon();
+    scheduleDraw(id);
+    const select = $(`view-${id}`);
+    if (select && select.value !== value) select.value = value;
+    announce(`${t.name} : ${value === 'spectro' ? 'spectrogramme' : "forme d'onde"}.`);
+  }
+
+  function setVariant(id, value) {
+    const t = trackById(id);
+    if (!t || !t.variants || !t.variants[value] || t.variant === value) return;
+    stopPlayback();
+    commit(`Version ${value === 'brut' ? 'brute' : 'filtrée'} de ${t.name}`, (p) => {
+      const x = p.tracks.find((y) => y.id === id);
+      x.variant = value;
+      x.file = x.variants[value];
+    });
+    ensureAnalyses();
+    rebuildLanes();
+    focusBody(id);
+  }
+
+  function setGain(id, db) {
+    const t = trackById(id);
+    if (!t || t.gainDb === db) return;
+    commit(`Niveau de ${t.name} : ${dbText(db)}`, (p) => { p.tracks.find((y) => y.id === id).gainDb = db; }, { brief: dbText(db) });
+    const input = $(`gain-${id}`);
+    if (input && +input.value !== db) { input.value = db; input.setAttribute('aria-valuetext', dbSpeech(db)); }
+  }
+
+  async function addFiles() {
+    if (!project) return;
+    const res = await studio.post.addFiles();
+    if (!res.ok) { if (!res.canceled) announce('Ajout impossible : ' + res.message, null, true); return; }
+    commit(`Ajout de ${res.tracks.map((t) => t.name).join(', ')}`, (p) => { p.tracks.push(...res.tracks); });
+    ensureAnalyses();
+    rebuildLanes();
+  }
+
+  function showHidden() {
+    const ul = $('post-hidden-list');
+    ul.textContent = '';
+    const list = hiddenTracks();
+    $('post-hidden-empty').hidden = list.length > 0;
+    for (const t of list) {
+      const b = el('button', { type: 'button', class: 'link', text: `Réafficher ${t.name}` });
+      b.addEventListener('click', () => { $('post-hidden-dialog').close(); setIncluded(t.id, true); });
+      ul.appendChild(el('li', {}, b));
+    }
+    $('post-hidden-dialog').showModal();
+  }
+
+  // ---------- Lecture ----------
+  let player = null;
+  let playing = false;
+  let speed = 1;
+  let reverse = false;
+
+  function outputDevice() { return (window.__postOutputId || ''); }
+
+  function ensurePlayer() {
+    if (player) return player;
+    const ctx = new AudioContext({ sampleRate: RATE, latencyHint: 'playback' });
+    const gain = ctx.createGain();
+    gain.gain.value = prefs.listen / 100;
+    gain.connect(ctx.destination);
+    const dev = outputDevice();
+    if (dev && ctx.setSinkId) ctx.setSinkId(dev).catch(() => {});
+    player = { ctx, gain, gen: 0, sources: [] };
+    return player;
+  }
+
+  // Ce qui sera lu : la sélection si elle existe, sinon de la tête de lecture à la fin.
+  // Sur une piste : cette piste seule ; sur la timeline générale : toutes les pistes incluses.
+  function playScope() {
+    const r = selectionRange();
+    const lane = r ? r.lane : focusLane;
+    const list = lane === 'master' ? visibleTracks() : [trackById(lane)].filter(Boolean);
+    let from = playhead, to = duration();
+    if (r) {
+      from = playhead >= r.a && playhead < r.b - 0.05 ? playhead : r.a;
+      to = r.b;
+    }
+    return { lane, list, from, to, bounded: !!r };
+  }
+
+  async function startPlayback(opts = {}) {
+    if (!project) return;
+    const p = ensurePlayer();
+    if (p.ctx.state === 'suspended') await p.ctx.resume();
+    stopPlayback(true);
+    const scope = playScope();
+    reverse = !!opts.reverse;
+    speed = opts.speed || 1;
+    if (!scope.list.length) { announce('Aucune piste incluse à lire.'); return; }
+    if (!reverse && scope.to - scope.from < 0.05) { scope.from = scope.bounded ? Math.min(...[sel.a, sel.b]) : 0; }
+    const gen = ++p.gen;
+    playing = true;
+    const req = scope.list.map((t) => {
+      const a = analyses.get(t.file);
+      return { file: t.file, gainDb: t.gainDb, silences: t.silences, roomTone: a && a.meta ? a.meta.roomTone : null };
+    });
+    const CH = 0.5;
+    const t0ctx = p.ctx.currentTime + 0.15;
+    const startPos = scope.from;
+    const limit = reverse ? (scope.bounded ? Math.min(sel.a, sel.b) : 0) : scope.to;
+    let k = 0;
+    p.state = { t0ctx, startPos, limit, scope };
+    $('post-play').textContent = 'Pause';
+    $('post-play').setAttribute('aria-pressed', 'true');
+    placeSelPlay(scope.lane);
+    const who = scope.lane === 'master' ? 'toutes les pistes incluses' : `${scope.list[0].name} seule`;
+    announce(`Lecture${reverse ? ' arrière' : ''}${speed !== 1 ? ` vitesse ${speed}` : ''} de ${who}, depuis ${sayT(startPos)}.`, 'Lecture.');
+    const pump = async () => {
+      while (playing && p.gen === gen) {
+        const ahead = t0ctx + (k * CH) / speed - p.ctx.currentTime;
+        if (ahead > 1.5) { await new Promise((r) => setTimeout(r, 120)); continue; }
+        const segA = reverse ? startPos - (k + 1) * CH : startPos + k * CH;
+        const segB = segA + CH;
+        const a = Math.max(reverse ? limit : 0, segA), b = Math.min(reverse ? startPos : limit, segB);
+        if (b - a <= 0.001) break;
+        const frames = Math.round((b - a) * RATE);
+        const buf = new Float32Array(await studio.post.render({ tracks: req, cuts: project.cuts, t0: a, frames, rate: RATE }));
+        if (!playing || p.gen !== gen) return;
+        if (reverse) buf.reverse();
+        const ab = p.ctx.createBuffer(1, buf.length, RATE);
+        ab.copyToChannel(buf, 0);
+        const src = p.ctx.createBufferSource();
+        src.buffer = ab;
+        src.playbackRate.value = speed;
+        src.connect(p.gain);
+        const when = t0ctx + (k * CH) / speed;
+        src.start(Math.max(p.ctx.currentTime, when));
+        p.sources.push(src);
+        src.onended = () => { p.sources = p.sources.filter((s) => s !== src); };
+        k++;
+      }
+    };
+    pump().catch((e) => { studio.post.log('lecture : ' + e.message); stopPlayback(); });
+    tick();
+  }
+
+  function tick() {
+    if (!playing || !player || !player.state) return;
+    const { t0ctx, startPos, limit } = player.state;
+    const el2 = Math.max(0, player.ctx.currentTime - t0ctx) * speed;
+    const pos = reverse ? startPos - el2 : startPos + el2;
+    if ((!reverse && pos >= limit - 0.01) || (reverse && pos <= limit + 0.01)) {
+      playhead = Math.max(0, Math.min(duration(), limit));
+      stopPlayback();
+      beep('end');
+      announce(`Fin de la lecture, ${sayT(playhead)}.`, 'Fin.');
+      return;
+    }
+    playhead = pos;
+    if (prefs.follow) followPlayhead();
+    updatePlayheads();
+    requestAnimationFrame(tick);
+  }
+
+  function stopPlayback(quiet) {
+    if (player) {
+      player.gen++;
+      for (const s of player.sources) { try { s.stop(); } catch (e) { /* déjà arrêté */ } }
+      player.sources = [];
+    }
+    const was = playing;
+    playing = false;
+    $('post-play').textContent = 'Lire';
+    $('post-play').setAttribute('aria-pressed', 'false');
+    if (sel) placeSelPlay(sel.lane);
+    if (was && !quiet) updatePlayheads();
+    return was;
+  }
+
+  function togglePlay() {
+    if (playing) {
+      stopPlayback();
+      announce(`Pause, ${sayT(playhead)}.`, 'Pause.');
+    } else startPlayback();
+  }
+
+  // J / K / L : arrière, pause, avant ; appuyer de nouveau accélère (x2, x4).
+  function shuttle(dir) {
+    if (dir === 0) { if (playing) { stopPlayback(); announce(`Pause, ${sayT(playhead)}.`, 'Pause.'); } return; }
+    const rev = dir < 0;
+    const next = playing && reverse === rev ? Math.min(4, speed * 2) : 1;
+    startPlayback({ reverse: rev, speed: next });
+  }
+
+  // ---------- Clavier ----------
+  function stepSize(e) {
+    if (e.altKey) return 0.1;
+    if (e.ctrlKey || e.metaKey) return 10;
+    return parseFloat(prefs.step) || 1;
+  }
+
+  function moveHead(delta, extend) {
+    const before = playhead;
+    if (extend) {
+      if (!sel || sel.lane !== focusLane) { sel = { lane: focusLane, a: playhead, b: playhead }; anchor = playhead; }
+      setPlayhead(playhead + delta, false);
+      sel = { lane: focusLane, a: anchor, b: playhead };
+      renderAll();
+      const r = selectionRange();
+      announce(r ? `Sélection : ${T.say(r.b - r.a, 2)}, jusqu'à ${sayT(playhead)}.` : sayT(playhead), r ? T.say(r.b - r.a, 2) : null);
+    } else {
+      setPlayhead(playhead + delta, false);
+      if (playing) startPlayback({ reverse, speed });
+      if (playhead === before) { beep('error'); announce(delta < 0 ? 'Début.' : 'Fin.'); } else announce(sayT(playhead));
+    }
+  }
+
+  function lanesOrder() { return ['master', ...visibleTracks().map((t) => t.id)]; }
+
+  function onKey(e, id) {
+    focusLane = id;
+    const k = e.key;
+    const handled = () => { e.preventDefault(); e.stopPropagation(); };
+    if ((k === 'F10' && e.shiftKey) || k === 'ContextMenu') { handled(); openContext(id, null); return; }
+    if (e.metaKey && !['ArrowLeft', 'ArrowRight'].includes(k)) return; // raccourcis du menu
+    if (e.ctrlKey && !isMac && !['ArrowLeft', 'ArrowRight'].includes(k)) return;
+    switch (k) {
+      case ' ': case 'Enter': handled(); togglePlay(); return;
+      case 'ArrowLeft': handled(); moveHead(-stepSize(e), e.shiftKey); return;
+      case 'ArrowRight': handled(); moveHead(stepSize(e), e.shiftKey); return;
+      case 'Home': handled(); if (e.shiftKey) { moveHead(-playhead, true); } else { setPlayhead(0); announce('Début, ' + sayT(0)); } return;
+      case 'End': handled(); if (e.shiftKey) { moveHead(duration() - playhead, true); } else { setPlayhead(duration()); announce('Fin, ' + sayT(duration())); } return;
+      case 'ArrowUp': case 'ArrowDown': {
+        handled();
+        const order = lanesOrder();
+        const i = order.indexOf(id) + (k === 'ArrowUp' ? -1 : 1);
+        if (i < 0 || i >= order.length) { beep('error'); announce(k === 'ArrowUp' ? 'Première timeline.' : 'Dernière timeline.'); return; }
+        focusBody(order[i]);
+        return;
+      }
+      case 'PageUp': handled(); gotoMarker(-1); return;
+      case 'PageDown': handled(); gotoMarker(1); return;
+      case 'Escape': if (sel) { handled(); sel = null; renderAll(); announce('Sélection effacée.'); } return;
+      case 'Delete': case 'Backspace':
+        handled();
+        if (id === 'master') cutSelection(); else silenceSelection('pure');
+        return;
+      case '+': case '=': handled(); zoom(e.altKey ? 'all' : id, 2); return;
+      case '-': case '_': handled(); zoom(e.altKey ? 'all' : id, 0.5); return;
+      case '0': handled(); zoomFit(e.altKey ? 'all' : id); return;
+      default: break;
+    }
+    switch (k.toLowerCase()) {
+      case 'm': handled(); if (e.shiftKey) chapter(); else addMarker('edit'); return;
+      case 's': handled(); silenceSelection(e.shiftKey ? 'tone' : 'pure'); return;
+      case 'r': handled(); unsilenceSelection(); return;
+      case 'b': handled(); selectBetweenMarkers(); return;
+      case 'a': handled(); setSelection(id, 0, duration(), true); return;
+      case 'j': handled(); shuttle(-1); return;
+      case 'k': handled(); shuttle(0); return;
+      case 'l': handled(); shuttle(1); return;
+      case 'p': handled(); announce(`Position : ${sayT(playhead)} sur ${T.say(duration())}.${selectionRange() ? ' ' : ''}`); if (selectionRange()) setTimeout(speakSelection, 1200); return;
+      case 'v': handled(); if (id !== 'master') { const t = trackById(id); setView(id, t.view === 'spectro' ? 'wave' : 'spectro'); } return;
+      case 'i': handled(); if (id !== 'master') setIncluded(id, false); return;
+      case 'x': if (e.shiftKey) { handled(); deleteNearestMarker(); } return;
+      default: break;
+    }
+  }
+
+  // ---------- Souris ----------
+  function timeAt(e, id, body) {
+    const v = view(id);
+    const r = body.getBoundingClientRect();
+    return v.start + (e.clientX - r.left) / v.pps;
+  }
+
+  function onPointerDown(e, id, body) {
+    if (e.button !== 0) return;
+    body.focus();
+    focusLane = id;
+    const t = snap(timeAt(e, id, body), id);
+    if (e.shiftKey && sel && sel.lane === id) {
+      sel.b = t;
+      setPlayhead(t, false);
+      renderAll();
+      speakSelection();
+      return;
+    }
+    const startX = e.clientX;
+    anchor = t;
+    sel = { lane: id, a: t, b: t };
+    setPlayhead(t, false);
+    body.setPointerCapture(e.pointerId);
+    const move = (ev) => {
+      sel.b = snap(timeAt(ev, id, body), id);
+      scheduleDraw(id);
+      if (id === 'master') for (const x of visibleTracks()) scheduleDraw(x.id);
+      updateSelectionUi();
+    };
+    const up = (ev) => {
+      body.removeEventListener('pointermove', move);
+      body.removeEventListener('pointerup', up);
+      if (Math.abs(ev.clientX - startX) < 3) { sel = null; renderAll(); announce(sayT(playhead)); } else { renderAll(); speakSelection(); }
+    };
+    body.addEventListener('pointermove', move);
+    body.addEventListener('pointerup', up);
+  }
+
+  function onWheel(e, id) {
+    e.preventDefault();
+    const body = e.currentTarget;
+    if (e.ctrlKey || e.metaKey) {
+      zoom(e.altKey ? 'all' : id, e.deltaY < 0 ? 1.25 : 0.8, timeAt(e, id, body));
+      return;
+    }
+    const v = view(id);
+    userZoomed = true;
+    v.start += (e.deltaX || e.deltaY) / v.pps;
+    clampView(v);
+    scheduleDraw(id);
+    updatePlayheads();
+  }
+
+  // ---------- Menu contextuel ----------
+  async function openContext(id, _anchorEl) {
+    if (!project) return;
+    focusLane = id;
+    const isMaster = id === 'master';
+    const t = isMaster ? null : trackById(id);
+    const r = selectionRange();
+    const near = nearestMarker();
+    const nearCh = nearestMarker('chapter');
+    const u = history.index > 0 ? history.stack[history.index].label : null;
+    const rd = history.index < history.stack.length - 1 ? history.stack[history.index + 1].label : null;
+    const items = [
+      { id: 'play', label: playing ? 'Pause (Espace)' : (r ? 'Lire la sélection (Espace)' : 'Lire depuis la tête de lecture (Espace)') },
+      { id: 'start', label: 'Revenir au début (Début)' },
+      { type: 'separator' },
+      { id: 'select-all', label: 'Sélectionner toute la timeline (A)' },
+      { id: 'select-markers', label: 'Sélectionner entre les marqueurs (B)' },
+      { id: 'clear-sel', label: 'Effacer la sélection (Échap)', enabled: !!sel },
+      { type: 'separator' },
+      { id: 'cut', label: 'Couper la sélection sur toutes les pistes' + (isMaster ? ' (Suppr)' : ''), enabled: !!r },
+      { id: 'silence', label: 'Remplacer la sélection par un silence (S)' + (isMaster ? ' sur toutes les pistes incluses' : ''), enabled: !!r },
+      { id: 'silence-tone', label: "Remplacer par l'ambiance de la pièce (Maj + S)", enabled: !!r },
+      { id: 'unsilence', label: 'Rétablir le son de la sélection (R)', enabled: !!r },
+      { type: 'separator' },
+      { id: 'marker', label: 'Poser un marqueur (M)' },
+      { id: 'chapter', label: 'Poser un chapitre… (Maj + M)' },
+      { id: 'prev-marker', label: 'Marqueur précédent (Page précédente)' },
+      { id: 'next-marker', label: 'Marqueur suivant (Page suivante)' },
+      { id: 'rename-chapter', label: nearCh ? `Renommer le chapitre « ${nearCh.title} »…` : 'Renommer le chapitre…', enabled: !!nearCh },
+      { id: 'delete-marker', label: near ? `Supprimer le marqueur le plus proche (${T.clock(near.t)}) (Maj + X)` : 'Supprimer le marqueur le plus proche', enabled: !!near },
+      { type: 'separator' },
+      { id: 'zoom-in', label: 'Zoom avant (+)' },
+      { id: 'zoom-out', label: 'Zoom arrière (−)' },
+      { id: 'zoom-fit', label: 'Tout afficher (0)' },
+      { id: 'zoom-all-in', label: 'Zoom avant sur toutes les timelines (Alt + +)' },
+      { id: 'zoom-all-out', label: 'Zoom arrière sur toutes les timelines (Alt + −)' },
+    ];
+    if (!isMaster) {
+      items.push(
+        { type: 'separator' },
+        { id: 'view-wave', label: "Afficher la forme d'onde", checked: t.view !== 'spectro' },
+        { id: 'view-spectro', label: 'Afficher le spectrogramme (V pour basculer)', checked: t.view === 'spectro' },
+      );
+      if (t.variants && t.variants.filtre && t.variants.brut) {
+        items.push(
+          { id: 'variant-filtre', label: 'Utiliser la version filtrée', checked: t.variant === 'filtre' },
+          { id: 'variant-brut', label: 'Utiliser la version brute', checked: t.variant === 'brut' },
+        );
+      }
+      items.push(
+        { id: 'gain-up', label: `Niveau d'export +1 dB (actuel ${dbText(t.gainDb || 0)})` },
+        { id: 'gain-down', label: "Niveau d'export −1 dB" },
+        { id: 'gain-reset', label: "Niveau d'export d'origine (0 dB)", enabled: !!t.gainDb },
+        { type: 'separator' },
+        { id: 'exclude', label: `Exclure ${t.name} du montage et la masquer (I)` },
+      );
+    } else {
+      const hidden = hiddenTracks();
+      items.push(
+        { type: 'separator' },
+        { label: `Pistes masquées (${hidden.length})`, enabled: hidden.length > 0, submenu: hidden.map((h) => ({ id: 'show:' + h.id, label: `Réafficher ${h.name}` })) },
+        { id: 'add-files', label: 'Ajouter des fichiers audio au projet…' },
+      );
+    }
+    items.push(
+      { type: 'separator' },
+      { id: 'undo', label: u ? `Annuler : ${u}` : 'Annuler', enabled: !!u },
+      { id: 'redo', label: rd ? `Rétablir : ${rd}` : 'Rétablir', enabled: !!rd },
+      { id: 'position', label: 'Annoncer la position (P)' },
+    );
+    const choice = await studio.post.context(items);
+    focusBody(id);
+    if (choice) runAction(choice, id);
+  }
+
+  function runAction(a, id = focusLane) {
+    const t = trackById(id);
+    if (a.startsWith('show:')) { setIncluded(a.slice(5), true); return; }
+    switch (a) {
+      case 'play': togglePlay(); break;
+      case 'start': setPlayhead(0); announce('Début.'); break;
+      case 'select-all': setSelection(id, 0, duration(), true); break;
+      case 'select-markers': selectBetweenMarkers(); break;
+      case 'clear-sel': sel = null; renderAll(); announce('Sélection effacée.'); break;
+      case 'cut': cutSelection(); break;
+      case 'silence': silenceSelection('pure'); break;
+      case 'silence-tone': silenceSelection('tone'); break;
+      case 'unsilence': unsilenceSelection(); break;
+      case 'marker': addMarker('edit'); break;
+      case 'chapter': chapter(); break;
+      case 'prev-marker': gotoMarker(-1); break;
+      case 'next-marker': gotoMarker(1); break;
+      case 'rename-chapter': renameChapter(); break;
+      case 'delete-marker': deleteNearestMarker(); break;
+      case 'zoom-in': zoom(id, 2); break;
+      case 'zoom-out': zoom(id, 0.5); break;
+      case 'zoom-fit': zoomFit(id); break;
+      case 'zoom-all-in': zoom('all', 2); break;
+      case 'zoom-all-out': zoom('all', 0.5); break;
+      case 'view-wave': setView(id, 'wave'); break;
+      case 'view-spectro': setView(id, 'spectro'); break;
+      case 'variant-filtre': setVariant(id, 'filtre'); break;
+      case 'variant-brut': setVariant(id, 'brut'); break;
+      case 'gain-up': if (t) setGain(id, Math.min(12, (t.gainDb || 0) + 1)); break;
+      case 'gain-down': if (t) setGain(id, Math.max(-24, (t.gainDb || 0) - 1)); break;
+      case 'gain-reset': setGain(id, 0); break;
+      case 'exclude': setIncluded(id, false); break;
+      case 'add-files': addFiles(); break;
+      case 'undo': undo(); break;
+      case 'redo': redo(); break;
+      case 'position': announce(`Position : ${sayT(playhead)} sur ${T.say(duration())}.`); break;
+      default: break;
+    }
+  }
+
+  // ---------- Onglets ----------
+  function showTab(tab) {
+    const post = tab === 'post';
+    active = post;
+    $('production-panel').hidden = post;
+    $('post-panel').hidden = !post;
+    $('tab-production').setAttribute('aria-selected', String(!post));
+    $('tab-post').setAttribute('aria-selected', String(post));
+    $('tab-production').tabIndex = post ? -1 : 0;
+    $('tab-post').tabIndex = post ? 0 : -1;
+    studio.post.tab(post ? 'post' : 'production');
+    if (!post) stopPlayback(true);
+    if (prefs.lastTab !== tab) { prefs.lastTab = tab; savePrefs(); }
+    if (post) {
+      if (!project) refreshStart();
+      else requestAnimationFrame(() => { if (!userZoomed) fitAll(); renderAll(); });
+    }
+  }
+
+  function initTabs() {
+    const tabs = [$('tab-production'), $('tab-post')];
+    tabs[0].addEventListener('click', () => { showTab('production'); });
+    tabs[1].addEventListener('click', () => { showTab('post'); });
+    for (const tb of tabs) {
+      tb.addEventListener('keydown', (e) => {
+        if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
+          e.preventDefault();
+          const other = tb === tabs[0] ? tabs[1] : tabs[0];
+          const target = e.key === 'Home' ? tabs[0] : e.key === 'End' ? tabs[1] : other;
+          target.focus();
+          showTab(target === tabs[1] ? 'post' : 'production');
+        }
+      });
+    }
+  }
+
+  // ---------- Réglages ----------
+  function initPrefs(saved) {
+    prefs = { ...DEFAULT_PREFS, ...(saved || {}) };
+    const bindSelect = (id, key, after) => {
+      const s = $(id);
+      s.value = String(prefs[key]);
+      s.addEventListener('change', () => { prefs[key] = s.value; savePrefs(); if (after) after(); announce('Réglage mémorisé.'); });
+    };
+    const bindCheck = (id, key, after) => {
+      const c = $(id);
+      c.checked = !!prefs[key];
+      c.addEventListener('change', () => { prefs[key] = c.checked; savePrefs(); if (after) after(); });
+    };
+    bindSelect('pref-announce', 'announce');
+    bindSelect('pref-step', 'step');
+    bindSelect('pref-height', 'laneHeight', () => { applyDisplayPrefs(); renderAll(); });
+    bindSelect('pref-view', 'view');
+    bindSelect('pref-variant', 'variant');
+    bindCheck('pref-sounds', 'sounds', () => { if (prefs.sounds) beep('done'); });
+    bindCheck('pref-snap', 'snap');
+    bindCheck('pref-follow', 'follow');
+    bindCheck('pref-contrast', 'contrast', () => { applyDisplayPrefs(); renderAll(); });
+    bindCheck('pref-thick', 'thickHead', applyDisplayPrefs);
+    const listen = $('post-listen');
+    listen.value = prefs.listen;
+    listen.setAttribute('aria-valuetext', prefs.listen + ' %');
+    listen.addEventListener('input', () => {
+      prefs.listen = +listen.value;
+      listen.setAttribute('aria-valuetext', prefs.listen + ' %');
+      if (player) player.gain.gain.value = prefs.listen / 100;
+      savePrefs();
+    });
+    applyDisplayPrefs();
+  }
+
+  // ---------- Diagnostic ----------
+  async function diagnostic() {
+    const lines = [];
+    if (project) {
+      lines.push(`Projet « ${project.name} » (${project.source}), ${projectFile}`);
+      lines.push(`Durée du montage : ${T.say(duration())} ; coupes : ${project.cuts.length} ; marqueurs : ${project.markers.length}`);
+      lines.push(`Historique : ${history.stack.length} état(s), position ${history.index}`);
+      for (const t of project.tracks) {
+        const a = analyses.get(t.file);
+        lines.push(`- ${t.name} : ${t.included ? 'incluse' : 'masquée'}, ${t.variant || 'fichier'}, niveau ${dbText(t.gainDb || 0)}, ${t.silences.length} silence(s), ${a && a.meta ? `${T.say(a.meta.duration)} à ${a.meta.rate} Hz, ${a.meta.channels} canal(aux)` : a && a.error ? 'erreur : ' + a.error : 'analyse en cours'} — ${t.file}`);
+      }
+    } else lines.push('Aucun projet ouvert.');
+    lines.push(`Réglages : ${JSON.stringify(prefs)}`);
+    const text = await studio.post.diagnostic(lines.join('\n'));
+    $('post-report-text').value = text;
+    $('post-report-dialog').showModal();
+    $('post-report-text').focus();
+  }
+
+  // ---------- Commandes des menus ----------
+  async function menu(action) {
+    if (action !== 'diagnostic') showTab('post');
+    switch (action) {
+      case 'open-session': await beforeSwitch(); loadResult(await studio.post.openSession()); break;
+      case 'open-files': await beforeSwitch(); loadResult(await studio.post.openFiles()); break;
+      case 'open-project': await beforeSwitch(); loadResult(await studio.post.openProject()); break;
+      case 'recent': if (project) await closeProject(true); refreshStart(); $('post-start-title').focus(); announce('Séances et projets récents.'); break;
+      case 'add-files': if (project) addFiles(); else announce("Ouvrez d'abord un projet."); break;
+      case 'save': if (project) { const r = await saveNow(); if (r && r.ok) { beep('done'); announce('Projet enregistré.'); } } break;
+      case 'save-version': if (project) await saveVersion(); break;
+      case 'hidden': if (project) showHidden(); break;
+      case 'close': if (project) closeProject(); break;
+      case 'diagnostic': diagnostic(); break;
+      default:
+        if (!project) { announce("Ouvrez d'abord un projet."); return; }
+        runAction(action, focusLane);
+    }
+  }
+
+  async function saveVersion() {
+    await saveNow();
+    const res = await studio.post.saveVersion(project, history);
+    if (res && res.ok) {
+      projectFile = res.file;
+      setStatus(`Version enregistrée : ${res.file}`);
+      beep('done');
+      announce(`Nouvelle version enregistrée. Vous travaillez maintenant sur ${res.file.split(/[\\/]/).pop()} ; la version précédente reste intacte.`, 'Nouvelle version enregistrée.');
+    }
+  }
+
+  const SHORTCUTS = [
+    [`${mod} + 1 / ${mod} + 2`, 'Onglet Production / Post-production'],
+    [`${mod} + O`, 'Ouvrir une séance enregistrée'],
+    [`${mod} + S`, 'Enregistrer le projet'],
+    [`${mod} + Maj + S`, 'Enregistrer une nouvelle version'],
+    [`${mod} + Z / ${isMac ? 'Cmd + Maj + Z' : 'Ctrl + Y'}`, 'Annuler / Rétablir (avec le nom de l\'action)'],
+    ['Espace ou Entrée', 'Lire ou mettre en pause (la sélection si elle existe)'],
+    ['J / K / L', 'Lecture arrière / pause / lecture avant (appuyer de nouveau : plus vite)'],
+    ['Flèches gauche et droite', `Déplacer la tête de lecture (réglable ; Alt : 0,1 s ; ${mod} : 10 s)`],
+    ['Maj + flèches, Maj + Début ou Fin', 'Étendre la sélection'],
+    ['Début / Fin', 'Aller au début / à la fin'],
+    ['Flèches haut et bas', 'Timeline précédente / suivante'],
+    ['A / B / Échap', 'Tout sélectionner / sélectionner entre les marqueurs / effacer la sélection'],
+    ['M / Maj + M', 'Poser un marqueur / un chapitre'],
+    ['Page précédente / suivante', 'Marqueur précédent / suivant'],
+    ['Maj + X', 'Supprimer le marqueur le plus proche'],
+    ['S / Maj + S', 'Remplacer la sélection par un silence / par l\'ambiance de la pièce'],
+    ['R', 'Rétablir le son de la sélection'],
+    ['Suppr', 'Timeline générale : couper sur toutes les pistes ; piste : silence'],
+    ['+ / − / 0 (avec Alt : toutes les timelines)', 'Zoom avant / arrière / tout afficher'],
+    ['V / I', 'Forme d\'onde ou spectrogramme / exclure la piste'],
+    ['P', 'Annoncer la position et la sélection'],
+    ['Touche Menu ou Maj + F10', 'Menu contextuel avec toutes les options'],
+  ];
+
+  // ---------- Initialisation ----------
+  async function init(config) {
+    initPrefs(config.post);
+    window.__postOutputId = config.outputId || '';
+    initTabs();
+    $('post-open-session').addEventListener('click', () => menu('open-session'));
+    $('post-open-files').addEventListener('click', () => menu('open-files'));
+    $('post-open-project').addEventListener('click', () => menu('open-project'));
+    $('post-save').addEventListener('click', () => menu('save'));
+    $('post-save-version').addEventListener('click', () => menu('save-version'));
+    $('post-add-files').addEventListener('click', () => menu('add-files'));
+    $('post-hidden-btn').addEventListener('click', showHidden);
+    $('post-close').addEventListener('click', () => closeProject());
+    $('post-start-btn').addEventListener('click', () => { setPlayhead(0); announce('Début.'); });
+    $('post-back').addEventListener('click', () => moveHead(-5, false));
+    $('post-fwd').addEventListener('click', () => moveHead(5, false));
+    $('post-end-btn').addEventListener('click', () => { setPlayhead(duration()); announce('Fin.'); });
+    $('post-play').addEventListener('click', togglePlay);
+    $('post-zoom-in').addEventListener('click', () => zoom('all', 2));
+    $('post-zoom-out').addEventListener('click', () => zoom('all', 0.5));
+    $('post-zoom-fit').addEventListener('click', () => zoomFit('all'));
+    $('post-cut').addEventListener('click', cutSelection);
+    $('post-silence').addEventListener('click', () => silenceSelection('pure'));
+    $('post-silence-tone').addEventListener('click', () => silenceSelection('tone'));
+    $('post-unsilence').addEventListener('click', unsilenceSelection);
+    $('post-marker').addEventListener('click', () => addMarker('edit'));
+    $('post-chapter').addEventListener('click', chapter);
+    $('post-select-markers').addEventListener('click', selectBetweenMarkers);
+    $('post-select-all').addEventListener('click', () => setSelection(focusLane, 0, duration(), true));
+    $('post-undo').addEventListener('click', undo);
+    $('post-redo').addEventListener('click', redo);
+    $('post-report-copy').addEventListener('click', async () => { await studio.post.copy($('post-report-text').value); announce('Rapport copié.'); });
+    $('post-report-save').addEventListener('click', async () => { const r = await studio.post.saveReport($('post-report-text').value); if (r.ok) announce('Rapport enregistré : ' + r.file); });
+    studio.post.onProgress((trackId, ratio) => {
+      const t = trackById(trackId);
+      if (!t) return;
+      const a = analyses.get(t.file);
+      if (a) { a.progress = a.converting ? 0.5 + ratio / 2 : ratio; renderLaneStatus(t); }
+    });
+    window.addEventListener('resize', () => { if (project && active) { if (!userZoomed) fitAll(); renderAll(); } });
+    window.addEventListener('pagehide', () => { if (project) studio.post.save(project, history); });
+    updateUndoUi();
+    updateSelectionUi();
+    showTab(prefs.lastTab === 'post' ? 'post' : 'production');
+  }
+
+  function setOutput(id) {
+    window.__postOutputId = id || '';
+    if (player && player.ctx.setSinkId) player.ctx.setSinkId(id || '').catch(() => {});
+  }
+
+  return {
+    init, menu, undo, redo, showTab, setOutput, SHORTCUTS,
+    isActive: () => active,
+    // Pour les tests automatiques.
+    _state: () => ({ project, playhead, sel, focusLane, history: { index: history.index, labels: history.stack.map((s) => s.label) }, analyses: [...analyses.entries()].map(([k, a]) => [k, !!(a && a.meta)]) }),
+  };
+})();

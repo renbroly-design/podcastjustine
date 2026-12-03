@@ -10,6 +10,10 @@
 <div id="app">
   <header class="top">
     <h1>À contre clichés Studio</h1>
+    <div class="tabs" role="tablist" aria-label="Espace de travail">
+      <button type="button" role="tab" id="tab-production" aria-selected="true" aria-controls="production-panel">Production</button>
+      <button type="button" role="tab" id="tab-post" aria-selected="false" aria-controls="post-panel" tabindex="-1">Post-production</button>
+    </div>
     <p id="service-state" class="pill">Démarrage…</p>
   </header>
   <div id="update-banner" class="banner" hidden>
@@ -17,6 +21,7 @@
     <button type="button" id="update-btn" class="primary">Installer la mise à jour</button>
   </div>
 
+  <div id="production-panel" role="tabpanel">
   <!-- ================= Assistant d'installation ================= -->
   <main id="setup" hidden aria-labelledby="setup-title">
     <h2 id="setup-title" tabindex="-1">Installation du service</h2>
@@ -196,10 +201,159 @@
     </div>
   </main>
 
+  </div>
+
+  <!-- ================= Post-production ================= -->
+  <div id="post-panel" role="tabpanel" hidden>
+    <main id="post">
+      <section id="post-start" class="card" aria-labelledby="post-start-title">
+        <h2 id="post-start-title" tabindex="-1">Post-production</h2>
+        <p>Ouvrez une séance enregistrée ou des fichiers audio pour les monter. Les fichiers d'origine ne sont jamais modifiés : le montage est gardé dans un projet, à part.</p>
+        <div class="actions">
+          <button type="button" id="post-open-session" class="primary">Ouvrir une séance enregistrée…</button>
+          <button type="button" id="post-open-files">Ouvrir des fichiers audio…</button>
+          <button type="button" id="post-open-project">Ouvrir un projet…</button>
+        </div>
+        <h3>Séances récentes</h3>
+        <p id="post-sessions-empty" class="help">Aucune séance dans le dossier des enregistrements.</p>
+        <ul id="post-sessions" class="linklist"></ul>
+        <h3>Projets récents</h3>
+        <p id="post-recent-empty" class="help">Aucun projet pour le moment.</p>
+        <ul id="post-recent" class="linklist"></ul>
+      </section>
+
+      <div id="post-work" hidden>
+        <section class="card" aria-labelledby="post-project-title">
+          <h2 id="post-project-title" tabindex="-1">Projet : <span id="post-project-name"></span></h2>
+          <p id="post-project-status" class="help"></p>
+          <div class="actions">
+            <button type="button" id="post-save">Enregistrer</button>
+            <button type="button" id="post-save-version">Enregistrer une nouvelle version</button>
+            <button type="button" id="post-add-files">Ajouter des fichiers audio…</button>
+            <button type="button" id="post-hidden-btn">Pistes masquées (0)</button>
+            <button type="button" id="post-close">Fermer le projet</button>
+          </div>
+        </section>
+
+        <section class="card" aria-labelledby="post-transport-title">
+          <h2 id="post-transport-title">Lecture</h2>
+          <div class="transport">
+            <button type="button" id="post-start-btn">Revenir au début</button>
+            <button type="button" id="post-back">Reculer de 5 secondes</button>
+            <button type="button" id="post-play" class="primary" aria-pressed="false">Lire</button>
+            <button type="button" id="post-fwd">Avancer de 5 secondes</button>
+            <button type="button" id="post-end-btn">Aller à la fin</button>
+            <p class="position"><span class="visually-hidden">Position : </span><span id="post-position">00:00:00.0</span> / <span id="post-duration">00:00:00.0</span></p>
+          </div>
+          <div class="row">
+            <div class="field grow">
+              <label for="post-listen">Volume d'écoute (pour le montage seulement, jamais exporté)</label>
+              <input id="post-listen" type="range" min="0" max="100" step="5" value="80" aria-valuetext="80 %">
+            </div>
+            <div class="actions">
+              <button type="button" id="post-zoom-in">Zoom avant (toutes les timelines)</button>
+              <button type="button" id="post-zoom-out">Zoom arrière (toutes les timelines)</button>
+              <button type="button" id="post-zoom-fit">Tout afficher</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="card" aria-labelledby="post-edit-title">
+          <h2 id="post-edit-title">Montage</h2>
+          <p id="post-selection" class="help">Aucune sélection.</p>
+          <div class="actions">
+            <button type="button" id="post-cut">Couper la sélection sur toutes les pistes</button>
+            <button type="button" id="post-silence">Remplacer par un silence</button>
+            <button type="button" id="post-silence-tone">Remplacer par l'ambiance de la pièce</button>
+            <button type="button" id="post-unsilence">Rétablir le son</button>
+          </div>
+          <div class="actions">
+            <button type="button" id="post-marker">Poser un marqueur</button>
+            <button type="button" id="post-chapter">Poser un chapitre…</button>
+            <button type="button" id="post-select-markers">Sélectionner entre les marqueurs</button>
+            <button type="button" id="post-select-all">Tout sélectionner</button>
+            <button type="button" id="post-undo">Annuler</button>
+            <button type="button" id="post-redo">Rétablir</button>
+          </div>
+        </section>
+
+        <section class="card" aria-labelledby="post-lanes-title">
+          <h2 id="post-lanes-title">Timelines</h2>
+          <p id="post-lanes-help" class="help">Dans une timeline : Espace pour lire ou mettre en pause, flèches gauche et droite pour se déplacer (Alt : 0,1 s ; Ctrl ou Cmd : 10 s), Maj + flèches pour sélectionner, flèches haut et bas pour changer de timeline, M pour un marqueur, Maj + M pour un chapitre, S pour un silence, Suppr pour couper (timeline générale), touche Menu ou Maj + F10 pour toutes les options.</p>
+          <div id="post-lanes" class="lanes"></div>
+        </section>
+
+        <details class="card" id="post-settings">
+          <summary>Réglages de la post-production</summary>
+          <p class="help">Chaque réglage est mémorisé et repris la prochaine fois.</p>
+          <div class="settings-grid">
+            <div class="field">
+              <label for="pref-announce">Annonces du lecteur d'écran</label>
+              <select id="pref-announce"><option value="detailed">Détaillées</option><option value="brief">Brèves</option></select>
+            </div>
+            <div class="field">
+              <label for="pref-step">Déplacement avec les flèches</label>
+              <select id="pref-step"><option value="0.5">0,5 seconde</option><option value="1">1 seconde</option><option value="2">2 secondes</option><option value="5">5 secondes</option></select>
+            </div>
+            <div class="field">
+              <label for="pref-height">Hauteur des timelines</label>
+              <select id="pref-height"><option value="small">Petite</option><option value="medium">Moyenne</option><option value="large">Grande</option></select>
+            </div>
+            <div class="field">
+              <label for="pref-view">Affichage des nouvelles pistes</label>
+              <select id="pref-view"><option value="wave">Forme d'onde</option><option value="spectro">Spectrogramme</option></select>
+            </div>
+            <div class="field">
+              <label for="pref-variant">Version des pistes d'une séance à l'ouverture</label>
+              <select id="pref-variant"><option value="filtre">Filtrée</option><option value="brut">Brute</option></select>
+            </div>
+            <div class="field check"><input id="pref-sounds" type="checkbox"><label for="pref-sounds">Sons d'interface (marqueur posé, fin de lecture, action faite)</label></div>
+            <div class="field check"><input id="pref-snap" type="checkbox"><label for="pref-snap">Magnétisme : la sélection s'accroche aux marqueurs et aux coupes</label></div>
+            <div class="field check"><input id="pref-follow" type="checkbox"><label for="pref-follow">Suivre la tête de lecture pendant la lecture</label></div>
+            <div class="field check"><input id="pref-contrast" type="checkbox"><label for="pref-contrast">Contraste élevé dans les timelines</label></div>
+            <div class="field check"><input id="pref-thick" type="checkbox"><label for="pref-thick">Tête de lecture épaisse</label></div>
+          </div>
+        </details>
+      </div>
+    </main>
+  </div>
+
+  <dialog id="post-chapter-dialog" aria-labelledby="post-chapter-title">
+    <form id="post-chapter-form" method="dialog">
+      <h2 id="post-chapter-title">Chapitre</h2>
+      <div class="field">
+        <label for="post-chapter-input">Titre du chapitre</label>
+        <input id="post-chapter-input" type="text" maxlength="120" autocomplete="off">
+      </div>
+      <div class="actions">
+        <button type="submit" value="ok" class="primary">Valider</button>
+        <button type="submit" value="cancel" formnovalidate>Annuler</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="post-hidden-dialog" aria-labelledby="post-hidden-title">
+    <h2 id="post-hidden-title">Pistes masquées</h2>
+    <p id="post-hidden-empty" class="help">Aucune piste masquée.</p>
+    <ul id="post-hidden-list" class="linklist"></ul>
+    <form method="dialog"><button class="primary">Fermer</button></form>
+  </dialog>
+
+  <dialog id="post-report-dialog" aria-labelledby="post-report-title" class="wide">
+    <h2 id="post-report-title">Rapport de diagnostic de la post-production</h2>
+    <label for="post-report-text">Contenu du rapport</label>
+    <textarea id="post-report-text" rows="16" readonly></textarea>
+    <div class="actions">
+      <button type="button" id="post-report-copy" class="primary">Copier le rapport</button>
+      <button type="button" id="post-report-save">Enregistrer le rapport…</button>
+      <form method="dialog"><button>Fermer</button></form>
+    </div>
+  </dialog>
+
   <dialog id="shortcuts-dialog" aria-labelledby="shortcuts-title">
     <h2 id="shortcuts-title">Raccourcis clavier</h2>
     <p>Toutes ces actions existent aussi sous forme de boutons et dans les menus.</p>
-    <ul id="shortcuts-list"></ul>
+    <div id="shortcuts-list"></div>
     <form method="dialog"><button class="primary">Fermer</button></form>
   </dialog>
 
@@ -212,6 +366,8 @@
 <script src="../../shared/ducker.js"></script>
 <script src="../../shared/leveler.js"></script>
 <script src="../../shared/chat-ui.js"></script>
+<script src="../../shared/timeline.js"></script>
+<script src="post.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
