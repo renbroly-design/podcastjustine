@@ -67,7 +67,21 @@ class LoudnessMeter {
 
   // Sonie intégrée en LUFS (-Infinity si la piste est muette).
   integrated() {
-    const s = this.segments;
+    return integratedFromSegments(this.segments);
+  }
+}
+
+// Sonie de plusieurs canaux (stéréo) : les énergies des canaux s'additionnent (BS.1770).
+function combinedIntegrated(meters) {
+  if (meters.length === 1) return meters[0].integrated();
+  const n = Math.min(...meters.map((m) => m.segments.length));
+  const seg = new Array(n).fill(0);
+  for (const m of meters) for (let i = 0; i < n; i++) seg[i] += m.segments[i];
+  return integratedFromSegments(seg);
+}
+
+function integratedFromSegments(s) {
+  {
     const blocks = [];
     for (let i = 0; i + 3 < s.length; i++) blocks.push((s[i] + s[i + 1] + s[i + 2] + s[i + 3]) / 4);
     const lufs = (z) => -0.691 + 10 * Math.log10(z);
@@ -144,4 +158,70 @@ function applyGainLimiter(path, { dataOffset, total, sampleRate }, gain, onProgr
   return { peak: peakOut };
 }
 
-module.exports = { LoudnessMeter, normalizationGain, applyGainLimiter, kWeighting, TARGET_LUFS, CEILING };
+// Limiteur à anticipation en flux continu (plusieurs canaux liés) : même principe que
+// applyGainLimiter, pour l'export (le son sort avec un retard de `look` images).
+class StreamLimiter {
+  constructor(channels, sampleRate, ceiling = CEILING, gain = 1) {
+    this.ch = channels;
+    this.ceiling = ceiling;
+    this.gain = gain;
+    this.L = Math.max(1, Math.round(sampleRate * 0.005));
+    this.release = 1 - Math.exp(-1 / (0.1 * sampleRate));
+    const L = this.L;
+    this.delay = new Float32Array(L * channels); // dernières images reçues
+    this.dqIdx = new Float64Array(L + 1);
+    this.dqVal = new Float32Array(L + 1);
+    this.head = 0; this.tail = 0; this.size = 0;
+    this.ring = new Float32Array(L).fill(1);
+    this.ringPos = 0;
+    this.ringSum = L;
+    this.h = 1;
+    this.n = 0; // images reçues
+    this.peak = 0;
+  }
+
+  // Entrée et sortie entrelacées ; renvoie les images prêtes (retardées de L - 1).
+  process(input) {
+    const ch = this.ch, L = this.L, cap = L + 1;
+    const frames = input.length / ch;
+    const out = new Float32Array(frames * ch);
+    let o = 0;
+    for (let i = 0; i < frames; i++) {
+      let a = 0;
+      for (let c = 0; c < ch; c++) { const v = Math.abs(input[i * ch + c] * this.gain); if (v > a) a = v; }
+      const need = a > this.ceiling ? this.ceiling / a : 1;
+      const n = this.n++;
+      // File monotone (minimum glissant sur les L images à venir).
+      while (this.size && this.dqVal[(this.tail - 1 + cap) % cap] >= need) { this.tail = (this.tail - 1 + cap) % cap; this.size--; }
+      this.dqIdx[this.tail] = n; this.dqVal[this.tail] = need; this.tail = (this.tail + 1) % cap; this.size++;
+      const slot = n % L;
+      // Image qui sort : celle reçue il y a L - 1 images.
+      const m = n - L + 1;
+      if (m >= 0) {
+        while (this.size && this.dqIdx[this.head] < m) { this.head = (this.head + 1) % cap; this.size--; }
+        const sNeed = this.dqVal[this.head];
+        this.h = sNeed < this.h ? sNeed : this.h + (sNeed - this.h) * this.release;
+        this.ringSum += this.h - this.ring[this.ringPos];
+        this.ring[this.ringPos] = this.h;
+        this.ringPos = (this.ringPos + 1) % L;
+        const g = this.gain * Math.min(1, this.ringSum / L);
+        const ms = m % L;
+        for (let c = 0; c < ch; c++) {
+          let v = this.delay[ms * ch + c] * g;
+          if (v > this.ceiling) v = this.ceiling; else if (v < -this.ceiling) v = -this.ceiling;
+          if (Math.abs(v) > this.peak) this.peak = Math.abs(v);
+          out[o++] = v;
+        }
+      }
+      for (let c = 0; c < ch; c++) this.delay[slot * ch + c] = input[i * ch + c];
+    }
+    return o === out.length ? out : out.subarray(0, o);
+  }
+
+  // Fin du flux : rend les dernières images.
+  flush() {
+    return this.process(new Float32Array((this.L - 1) * this.ch));
+  }
+}
+
+module.exports = { LoudnessMeter, normalizationGain, applyGainLimiter, kWeighting, combinedIntegrated, StreamLimiter, TARGET_LUFS, CEILING };

@@ -53,6 +53,15 @@ jobs:
       - run: npm ci
         env:
           PUPPETEER_SKIP_DOWNLOAD: '1'
+      # FFmpeg (export audio, et vidéo plus tard) : le binaire doit correspondre aux Mac à puce Apple,
+      # alors que la machine de fabrication est un Mac Intel.
+      - name: FFmpeg pour Mac à puce Apple
+        if: matrix.name == 'Mac'
+        run: |
+          rm -f node_modules/ffmpeg-static/ffmpeg
+          npm_config_arch=arm64 node node_modules/ffmpeg-static/install.js
+          file node_modules/ffmpeg-static/ffmpeg
+          file node_modules/ffmpeg-static/ffmpeg | grep -q arm64
       - name: Numéro de version
         shell: bash
         run: |

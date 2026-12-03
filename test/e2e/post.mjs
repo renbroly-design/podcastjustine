@@ -213,6 +213,40 @@ try {
   await sleep(800);
   check(fs.existsSync(join(session, 'Post-production', 'projet - version 2.json')), 'Nouvelle version du projet enregistrée');
 
+  // Export : fenêtre accessible, choix mémorisés, fichiers créés et vérifiés.
+  await page.evaluate(() => PostUI.menu('export'));
+  await wait(() => document.querySelector('#post-export-dialog').open);
+  const dlgViolations = await page.evaluate(async () => {
+    const r = await window.axe.run(document.querySelector('#post-export-dialog'), { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'best-practice'], rules: { region: { enabled: false } } });
+    return r.violations.map((v) => `${v.id} (${v.nodes.length}) : ${v.help} → ${v.nodes[0].target}`);
+  });
+  check(dlgViolations.length === 0, `Accessibilité de la fenêtre d'export${dlgViolations.length ? ' → ' + dlgViolations.join(' | ') : ''}`);
+  await page.$eval('#exp-what-both', (r) => r.click());
+  await page.$eval('#exp-channels', (s) => { s.value = 'placement'; s.dispatchEvent(new Event('change')); });
+  check(!(await page.$eval('#exp-placement', (f) => f.hidden)) && (await page.$$('#exp-placement-list input')).length === 2, 'Placement des voix proposé pour 2 pistes');
+  check((await page.$eval('#exp-preset', (s) => s.value)) === 'podcast-stereo', 'Préréglage reconnu : « Podcast stéréo »');
+  const summary = await page.$eval('#exp-summary', (p) => p.textContent);
+  check(/3 fichiers MP3/.test(summary), `Résumé : « ${summary} »`);
+  check((await page.$eval('#exp-title-input', (i) => i.value)) === 'À contre clichés du 3 décembre 2026', 'Titre proposé : « À contre clichés du 3 décembre 2026 »');
+  if (process.env.SHOT) {
+    await page.setViewport({ width: 1280, height: 1000 });
+    await sleep(300);
+    await page.screenshot({ path: process.env.SHOT.replace('.png', '-export.png') });
+  }
+  await page.$eval('#exp-episode', (i) => { i.value = '12'; });
+  await page.$eval('#exp-go', (b) => b.click());
+  await wait(() => document.querySelector('#post-exports li'));
+  await page.waitForFunction(() => /Terminé|Erreur/.test(document.querySelector('#post-exports .exp-status').textContent), { timeout: 120000, polling: 300 });
+  const expStatus = await page.$eval('#post-exports li', (li) => li.textContent);
+  check(/Terminé et vérifié/.test(expStatus), `Export terminé : ${expStatus.slice(0, 300)}`);
+  const exportDir = join(session, 'Post-production', 'Exports');
+  const made = fs.existsSync(exportDir) ? fs.readdirSync(exportDir) : [];
+  check(made.filter((f) => f.endsWith('.mp3')).length === 3, `Fichiers créés : ${made.join(', ')}`);
+  check(made.some((f) => /chapitres YouTube/.test(f)), 'Liste des chapitres YouTube créée');
+  check(/Export terminé/.test(await announced()), "Fin de l'export annoncée");
+  const cfg2 = JSON.parse(fs.readFileSync(join(userData, 'reglages.json'), 'utf8'));
+  check(cfg2.post.export && cfg2.post.export.channels === 'placement' && cfg2.post.export.what === 'both', 'Choix d\'export mémorisés');
+
   // Rapport de diagnostic.
   await page.evaluate(() => PostUI.menu('diagnostic'));
   await wait(() => document.querySelector('#post-report-dialog').open && /Théo/.test(document.querySelector('#post-report-text').value));

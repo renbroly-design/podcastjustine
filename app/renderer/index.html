@@ -227,6 +227,7 @@
           <h2 id="post-project-title" tabindex="-1">Projet : <span id="post-project-name"></span></h2>
           <p id="post-project-status" class="help"></p>
           <div class="actions">
+            <button type="button" id="post-export" class="primary">Exporter…</button>
             <button type="button" id="post-save">Enregistrer</button>
             <button type="button" id="post-save-version">Enregistrer une nouvelle version</button>
             <button type="button" id="post-add-files">Ajouter des fichiers audio…</button>
@@ -283,6 +284,12 @@
           <div id="post-lanes" class="lanes"></div>
         </section>
 
+        <section class="card" aria-labelledby="post-exports-title">
+          <h2 id="post-exports-title">Exports</h2>
+          <p id="post-exports-empty" class="help">Aucun export pour le moment. Vous pouvez continuer à travailler pendant un export.</p>
+          <ul id="post-exports" class="exports"></ul>
+        </section>
+
         <details class="card" id="post-settings">
           <summary>Réglages de la post-production</summary>
           <p class="help">Chaque réglage est mémorisé et repris la prochaine fois.</p>
@@ -327,6 +334,135 @@
       </div>
       <div class="actions">
         <button type="submit" value="ok" class="primary">Valider</button>
+        <button type="submit" value="cancel" formnovalidate>Annuler</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="post-export-dialog" aria-labelledby="exp-title" class="wide">
+    <form id="exp-form" method="dialog">
+      <h2 id="exp-title">Exporter</h2>
+      <p class="help">Tous vos choix sont mémorisés pour le prochain export.</p>
+
+      <fieldset>
+        <legend>Que voulez-vous créer ?</legend>
+        <div class="field check"><input type="radio" name="exp-what" id="exp-what-mix" value="mix"><label for="exp-what-mix">Une seule piste fusionnée (le podcast)</label></div>
+        <div class="field check"><input type="radio" name="exp-what" id="exp-what-tracks" value="tracks"><label for="exp-what-tracks">Chaque piste séparément</label></div>
+        <div class="field check"><input type="radio" name="exp-what" id="exp-what-both" value="both"><label for="exp-what-both">Les deux</label></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Pistes à utiliser</legend>
+        <div id="exp-tracks"></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Partie du montage</legend>
+        <div class="field check"><input type="radio" name="exp-range" id="exp-range-all" value="all"><label for="exp-range-all" id="exp-range-all-label">Tout le montage</label></div>
+        <div class="field check"><input type="radio" name="exp-range" id="exp-range-sel" value="selection"><label for="exp-range-sel" id="exp-range-sel-label">Seulement la sélection</label></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Format et qualité</legend>
+        <div class="settings-grid">
+          <div class="field"><label for="exp-preset">Préréglage</label>
+            <select id="exp-preset">
+              <option value="podcast">Podcast : MP3 320 kb/s, mono, −16 LUFS</option>
+              <option value="podcast-stereo">Podcast stéréo : MP3 320 kb/s, voix placées, −16 LUFS</option>
+              <option value="headphones">Podcast au casque : MP3 320 kb/s, binaural 3D, −16 LUFS</option>
+              <option value="youtube">YouTube, Spotify : AAC 256 kb/s, stéréo, −14 LUFS</option>
+              <option value="archive">Archive : WAV 24 bits, sans changer le volume</option>
+              <option value="custom">Personnalisé</option>
+            </select>
+          </div>
+          <div class="field"><label for="exp-format">Format</label>
+            <select id="exp-format">
+              <option value="mp3">MP3 (plateformes de podcast)</option>
+              <option value="m4a">AAC, fichier M4A (Apple, YouTube)</option>
+              <option value="wav">WAV (sans perte, pour le montage)</option>
+              <option value="flac">FLAC (sans perte, compressé)</option>
+              <option value="opus">Opus (très léger)</option>
+            </select>
+          </div>
+          <div class="field"><label for="exp-quality">Qualité</label><select id="exp-quality"></select></div>
+          <div class="field"><label for="exp-rate">Fréquence d'échantillonnage</label>
+            <select id="exp-rate"><option value="48000">48 kHz (vidéo, enregistrement d'origine)</option><option value="44100">44,1 kHz (CD, plateformes de podcast)</option></select>
+          </div>
+          <div class="field"><label for="exp-channels">Son</label>
+            <select id="exp-channels">
+              <option value="mono">Mono (une seule voie)</option>
+              <option value="stereo">Stéréo (même son à gauche et à droite)</option>
+              <option value="placement">Stéréo avec placement des voix</option>
+              <option value="binaural">Binaural 3D (écoute au casque)</option>
+            </select>
+          </div>
+          <div class="field"><label for="exp-loudness">Volume final</label>
+            <select id="exp-loudness">
+              <option value="-16">−16 LUFS (norme des podcasts)</option>
+              <option value="-14">−14 LUFS (YouTube, Spotify)</option>
+              <option value="-19">−19 LUFS (podcast mono, plus doux)</option>
+              <option value="none">Ne pas changer le volume</option>
+            </select>
+          </div>
+          <div class="field"><label for="exp-fadein">Fondu au début</label>
+            <select id="exp-fadein"><option value="0">Aucun</option><option value="0.5">0,5 seconde</option><option value="1">1 seconde</option><option value="2">2 secondes</option><option value="3">3 secondes</option></select>
+          </div>
+          <div class="field"><label for="exp-fadeout">Fondu à la fin</label>
+            <select id="exp-fadeout"><option value="0">Aucun</option><option value="0.5">0,5 seconde</option><option value="1">1 seconde</option><option value="2">2 secondes</option><option value="3">3 secondes</option><option value="5">5 secondes</option></select>
+          </div>
+        </div>
+        <p class="help">Un limiteur empêche toujours toute saturation (crêtes à −1 dB au plus).</p>
+      </fieldset>
+
+      <fieldset id="exp-placement" hidden>
+        <legend>Placement des voix</legend>
+        <p id="exp-placement-help" class="help"></p>
+        <div id="exp-placement-list"></div>
+        <div class="actions"><button type="button" id="exp-spread">Répartir automatiquement</button></div>
+      </fieldset>
+
+      <fieldset id="exp-meta">
+        <legend>Informations du fichier</legend>
+        <div class="settings-grid">
+          <div class="field"><label for="exp-title-input">Titre de l'épisode</label><input id="exp-title-input" type="text" maxlength="200"></div>
+          <div class="field"><label for="exp-episode">Numéro d'épisode</label><input id="exp-episode" type="text" maxlength="20" inputmode="numeric"></div>
+          <div class="field"><label for="exp-artist">Auteur</label><input id="exp-artist" type="text" maxlength="200"></div>
+          <div class="field"><label for="exp-album">Nom du podcast</label><input id="exp-album" type="text" maxlength="200"></div>
+          <div class="field"><label for="exp-year">Année</label><input id="exp-year" type="text" maxlength="4" inputmode="numeric"></div>
+        </div>
+        <div class="field"><label for="exp-description">Description</label><textarea id="exp-description" rows="3" maxlength="4000"></textarea></div>
+        <div class="field">
+          <p class="label-like">Image de couverture</p>
+          <p id="exp-cover-name" class="help">Aucune image.</p>
+          <div class="actions">
+            <button type="button" id="exp-cover-pick">Choisir une image…</button>
+            <button type="button" id="exp-cover-clear">Retirer l'image</button>
+          </div>
+          <p id="exp-cover-help" class="help"></p>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Chapitres</legend>
+        <div class="field check"><input id="exp-chapters" type="checkbox"><label for="exp-chapters" id="exp-chapters-label">Inclure les chapitres dans le fichier</label></div>
+        <div class="field check"><input id="exp-youtube" type="checkbox"><label for="exp-youtube">Créer aussi la liste des chapitres pour la description YouTube (fichier texte)</label></div>
+        <ul id="exp-chapter-warnings" class="warnings"></ul>
+      </fieldset>
+
+      <fieldset>
+        <legend>Dossier d'export</legend>
+        <label for="exp-dir">Les fichiers seront créés dans</label>
+        <input id="exp-dir" type="text" readonly>
+        <div class="actions">
+          <button type="button" id="exp-dir-pick">Choisir un autre dossier…</button>
+          <button type="button" id="exp-dir-reset">Dossier « Exports » du projet</button>
+        </div>
+      </fieldset>
+
+      <p id="exp-summary" class="summary" aria-live="polite"></p>
+      <p id="exp-error" class="error" role="alert" hidden></p>
+      <div class="actions">
+        <button type="submit" value="ok" class="primary" id="exp-go">Exporter</button>
         <button type="submit" value="cancel" formnovalidate>Annuler</button>
       </div>
     </form>
