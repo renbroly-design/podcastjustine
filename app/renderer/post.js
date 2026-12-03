@@ -2,7 +2,7 @@
 // annuler / rétablir, menus contextuels, réglages mémorisés. Tout est utilisable au clavier
 // et au lecteur d'écran (VoiceOver, NVDA) ; chaque action existe en bouton, en menu et en
 // menu contextuel.
-/* global studio, Timeline */
+/* global studio, Timeline, AutoSync */
 /* exported PostUI */
 
 const PostUI = (() => {
@@ -87,13 +87,30 @@ const PostUI = (() => {
   const trackById = (id) => tracks().find((t) => t.id === id);
   const laneName = (id) => (id === 'master' ? 'timeline générale' : (trackById(id) || {}).name || '');
 
+  const gaps = () => (project && project.gaps ? project.gaps : []);
+  const fileDur = (t) => { const a = analyses.get(t.file); return a && a.meta ? a.meta.duration : 0; };
+
+  // Fin du projet (temps des fichiers, insertions comprises).
   function sourceDuration() {
     let d = 0;
     for (const t of tracks()) {
       const a = analyses.get(t.file);
-      if (a && a.meta) d = Math.max(d, a.meta.duration);
+      if (a && a.meta) d = Math.max(d, T.trackEnd(t, gaps(), a.meta.duration));
     }
+    for (const g of gaps()) d = Math.max(d, g.e);
     return d;
+  }
+
+  // Description d'une piste pour le moteur de rendu (écoute et export).
+  function trackReq(t) {
+    const a = analyses.get(t.file);
+    return {
+      id: t.id, name: t.name, file: t.file, gainDb: t.gainDb || 0, silences: t.silences || [],
+      roomTone: a && a.meta ? a.meta.roomTone : null,
+      variant: t.variant, variants: t.variants, denoise: t.denoise || [],
+      anchor: T.isAnchored(t) ? t.anchor : undefined, offset: t.offset || 0,
+      fadeIn: t.fadeIn || 0, fadeOut: t.fadeOut || 0, duck: t.duck, fx: t.fx,
+    };
   }
   function duration() { return project ? T.duration(sourceDuration(), project.cuts) : 0; }
 
@@ -397,7 +414,8 @@ const PostUI = (() => {
     const titleId = `lane-title-${id}`;
     const lane = el('div', { class: 'lane' + (isMaster ? ' master' : ''), 'data-lane': id });
     const head = el('div', { class: 'lane-head' });
-    head.appendChild(el('h3', { id: titleId, text: isMaster ? 'Timeline générale (toutes les pistes incluses)' : t.kind === 'video' ? `${t.name} (vidéo et son)` : t.name }));
+    const ck = !isMaster && clipKind(t);
+    head.appendChild(el('h3', { id: titleId, text: isMaster ? 'Timeline générale (toutes les pistes incluses)' : `${t.name}${t.kind === 'video' ? ' (vidéo et son)' : ''}${ck ? ` — ${ck}` : ''}` }));
     if (!isMaster && t.kind === 'video') lane.classList.add('video');
     const ctrl = el('div', { class: 'lane-controls' });
     if (!isMaster) {
@@ -433,6 +451,7 @@ const PostUI = (() => {
       gain.addEventListener('change', () => setGain(id, +gain.value));
       ctrl.appendChild(el('span', { class: 'inline gain' }, el('label', { for: gId, text: "Niveau de la piste (export)" }), gain, out));
     }
+    if (!isMaster) ctrl.appendChild(el('button', { type: 'button', class: 'small', text: 'Traitements…', 'aria-label': `Traitements de ${t.name}${t.fx ? ' (' + fxText(t.fx) + ')' : ''}`, on: { click: () => openFx(id) } }));
     ctrl.appendChild(el('span', { class: 'btn-group' },
       el('button', { type: 'button', class: 'small', text: 'Zoom +', 'aria-label': `Zoom avant sur ${laneName(id)}`, on: { click: () => zoom(id, 2) } }),
       el('button', { type: 'button', class: 'small', text: 'Zoom −', 'aria-label': `Zoom arrière sur ${laneName(id)}`, on: { click: () => zoom(id, 0.5) } }),
@@ -583,8 +602,9 @@ const PostUI = (() => {
       for (let x = 0; x < IW; x++) {
         const ta = t0 + x / dpr / v.pps, tb = t0 + (x + 1) / dpr / v.pps;
         col.fill(0);
-        for (const [s0, s1] of columnSources(segs, ta, tb, ptr)) {
-          const f0 = Math.floor(s0 * a.meta.specPerSec), f1 = Math.max(f0 + 1, Math.ceil(s1 * a.meta.specPerSec));
+        for (const [s0, s1] of columnSources(segs, ta, tb, ptr)) for (const pc of T.trackPieces(track, s0, s1, gaps(), a.meta.duration)) {
+          const fa = pc.f0, fb = pc.f0 + (pc.s1 - pc.s0);
+          const f0 = Math.floor(fa * a.meta.specPerSec), f1 = Math.max(f0 + 1, Math.ceil(fb * a.meta.specPerSec));
           const stride = Math.max(1, Math.floor((f1 - f0) / 24));
           for (let f = f0; f < f1 && f < a.meta.nSpec; f += stride) {
             for (let b = 0; b < bands; b++) { const val = a.spec[f * bands + b]; if (val > col[b]) col[b] = val; }
@@ -608,10 +628,11 @@ const PostUI = (() => {
         const ta = t0 + x / v.pps, tb = t0 + (x + 1) / v.pps;
         let mn = 0, mx = 0;
         for (const [s0, s1] of columnSources(segs, ta, tb, ptr)) {
-          for (const [tr, a] of pairs) {
-            if (silencedAt(tr, (s0 + s1) / 2)) continue;
+          for (const [tr, a] of pairs) for (const pc of T.trackPieces(tr, s0, s1, gaps(), a.meta.duration)) {
+            if (silencedAt(tr, (pc.s0 + pc.s1) / 2)) continue;
             const pps = a.meta.peaksPerSec;
-            const b0 = Math.floor(s0 * pps), b1 = Math.min(a.meta.nPeaks, Math.max(b0 + 1, Math.ceil(s1 * pps)));
+            const fa = pc.f0, fb = pc.f0 + (pc.s1 - pc.s0);
+            const b0 = Math.floor(fa * pps), b1 = Math.min(a.meta.nPeaks, Math.max(b0 + 1, Math.ceil(fb * pps)));
             const stride = Math.max(1, Math.floor((b1 - b0) / 400));
             for (let b = b0; b < b1; b += stride) {
               const lo = a.peaks[b * 2], hi = a.peaks[b * 2 + 1];
@@ -712,9 +733,13 @@ const PostUI = (() => {
   function syncPreview(force) {
     const vid = $('post-preview');
     if (!previewId || !vid.src || !project) return;
-    const src = T.toSource(playhead, project.cuts);
+    const t = trackById(previewId);
+    const m = videoMedia.get(previewId);
+    const ft = t && m ? T.fileTime(t, T.toSource(playhead, project.cuts), gaps(), m.duration) : null;
+    vid.style.opacity = ft === null ? '0' : '1';
+    const src = ft === null ? 0 : ft;
     const now = performance.now();
-    if (playing && !reverse) {
+    if (playing && !reverse && ft !== null) {
       if (Math.abs(vid.playbackRate - speed) > 0.01) vid.playbackRate = speed;
       if (vid.paused) vid.play().catch(() => {});
       if (Math.abs(vid.currentTime - src) > 0.3 && now - previewSeekAt > 400) { previewSeekAt = now; vid.currentTime = src; }
@@ -738,7 +763,9 @@ const PostUI = (() => {
     for (let x = 0; x < W; x += tw) {
       const tl = t0 + (x + tw / 2) / v.pps;
       const src = T.toSource(tl, project.cuts);
-      const k = Math.max(0, Math.min(m.thumbs - 1, Math.round(src / m.thumbInterval)));
+      const ft = T.fileTime(track, src, gaps(), m.duration);
+      if (ft === null) continue;
+      const k = Math.max(0, Math.min(m.thumbs - 1, Math.round(ft / m.thumbInterval)));
       const bmp = cache.get(k);
       if (bmp && bmp !== 'loading') g.drawImage(bmp, x, 0, tw, H);
       else if (!bmp) { cache.set(k, 'loading'); missing.push(k); }
@@ -1044,9 +1071,9 @@ const PostUI = (() => {
     if (input && +input.value !== db) { input.value = db; input.setAttribute('aria-valuetext', dbSpeech(db)); }
   }
 
-  async function addFiles() {
+  async function addFiles(files) {
     if (!project) return;
-    const res = await studio.post.addFiles();
+    const res = await studio.post.addFiles(Array.isArray(files) ? files : undefined);
     if (!res.ok) { if (!res.canceled) announce('Ajout impossible : ' + res.message, null, true); return; }
     commit(`Ajout de ${res.tracks.map((t) => t.name).join(', ')}`, (p) => { p.tracks.push(...res.tracks); });
     ensureAnalyses();
@@ -1069,6 +1096,7 @@ const PostUI = (() => {
   // ---------- Lecture ----------
   let player = null;
   let playing = false;
+  let compareBefore = false; // écoute « avant » : son d'origine, sans traitements ni silences
   let speed = 1;
   let reverse = false;
 
@@ -1112,10 +1140,7 @@ const PostUI = (() => {
     if (!reverse && scope.to - scope.from < 0.05) { scope.from = scope.bounded ? Math.min(...[sel.a, sel.b]) : 0; }
     const gen = ++p.gen;
     playing = true;
-    const req = scope.list.map((t) => {
-      const a = analyses.get(t.file);
-      return { file: t.file, gainDb: t.gainDb, silences: t.silences, roomTone: a && a.meta ? a.meta.roomTone : null };
-    });
+    const req = scope.list.map(trackReq);
     const CH = 0.5;
     const t0ctx = p.ctx.currentTime + 0.15;
     const startPos = scope.from;
@@ -1136,7 +1161,7 @@ const PostUI = (() => {
         const a = Math.max(reverse ? limit : 0, segA), b = Math.min(reverse ? startPos : limit, segB);
         if (b - a <= 0.001) break;
         const frames = Math.round((b - a) * RATE);
-        const buf = new Float32Array(await studio.post.render({ tracks: req, cuts: project.cuts, t0: a, frames, rate: RATE }));
+        const buf = new Float32Array(await studio.post.render({ tracks: req, cuts: project.cuts, gaps: gaps(), t0: a, frames, rate: RATE, bypass: compareBefore, key: reverse ? 'arriere' : 'lecture' }));
         if (!playing || p.gen !== gen) return;
         if (reverse) buf.reverse();
         const ab = p.ctx.createBuffer(1, buf.length, RATE);
@@ -1274,6 +1299,7 @@ const PostUI = (() => {
       case 'l': handled(); shuttle(1); return;
       case 'p': handled(); announce(`Position : ${sayT(playhead)} sur ${T.say(duration())}.${selectionRange() ? ' ' : ''}`); if (selectionRange()) setTimeout(speakSelection, 1200); return;
       case 'v': handled(); if (id !== 'master') { const t = trackById(id); setView(id, t.view === 'spectro' ? 'wave' : 'spectro'); } return;
+      case 'c': handled(); toggleCompare(); return;
       case 'i': handled(); if (id !== 'master') setIncluded(id, false); return;
       case 'x': if (e.shiftKey) { handled(); deleteNearestMarker(); } return;
       default: break;
@@ -1357,6 +1383,7 @@ const PostUI = (() => {
       { id: 'silence', label: 'Remplacer la sélection par un silence (S)' + (isMaster ? ' sur toutes les pistes incluses' : ''), enabled: !!r },
       { id: 'silence-tone', label: "Remplacer par l'ambiance de la pièce (Maj + S)", enabled: !!r },
       { id: 'unsilence', label: 'Rétablir le son de la sélection (R)', enabled: !!r },
+      { id: 'denoise-zone', label: 'Intensité du filtre anti-bruit sur la sélection…', enabled: !!r },
       { id: 'export-selection', label: 'Exporter la sélection…', enabled: !!r },
       { type: 'separator' },
       { id: 'marker', label: 'Poser un marqueur (M)' },
@@ -1389,6 +1416,14 @@ const PostUI = (() => {
         { id: 'gain-down', label: "Niveau d'export −1 dB" },
         { id: 'gain-reset', label: "Niveau d'export d'origine (0 dB)", enabled: !!t.gainDb },
         { type: 'separator' },
+        { id: 'fx', label: `Traitements de la piste… (actuellement : ${fxText(t.fx)})` },
+        { id: 'sync', label: 'Synchroniser ou décaler…' },
+        ...(T.isAnchored(t) ? [
+          { id: 'clip-settings', label: "Réglages de l'insertion (fondus, baisse, fond vidéo)…" },
+          { id: 'clip-duck', label: "Baisser ce son quand quelqu'un parle", checked: !!(t.duck && t.duck.on) },
+          ...(clipKind(t) === 'superposé' ? [{ id: 'clip-move', label: 'Déplacer le début à la tête de lecture' }] : []),
+          { id: 'clip-remove', label: `Supprimer « ${t.name} » du montage${clipKind(t) === 'inséré' ? ' (la suite revient en place)' : ''}` },
+        ] : []),
         ...(t.kind === 'video' ? [
           { id: 'preview', label: "Voir cette vidéo dans l'aperçu" },
           { id: 'mix-audio', label: 'Son de la vidéo dans la timeline générale', checked: !!t.mixAudio },
@@ -1401,7 +1436,10 @@ const PostUI = (() => {
       items.push(
         { type: 'separator' },
         { label: `Pistes masquées (${hidden.length})`, enabled: hidden.length > 0, submenu: hidden.map((h) => ({ id: 'show:' + h.id, label: `Réafficher ${h.name}` })) },
-        { id: 'add-files', label: 'Ajouter des fichiers audio au projet…' },
+        { id: 'add-files', label: 'Ajouter des fichiers audio ou vidéo au projet…' },
+        { id: 'insert', label: `Insérer un fichier… (${mod} + I)` },
+        { id: 'library', label: 'Bibliothèque de génériques…' },
+        { id: 'voiceover', label: 'Enregistrer une voix off…' },
         { id: 'export', label: `Exporter le son… (${mod} + E)` },
         { id: 'export-video', label: `Exporter une vidéo… (${mod} + Alt + E)` },
       );
@@ -1410,6 +1448,7 @@ const PostUI = (() => {
       { type: 'separator' },
       { id: 'undo', label: u ? `Annuler : ${u}` : 'Annuler', enabled: !!u },
       { id: 'redo', label: rd ? `Rétablir : ${rd}` : 'Rétablir', enabled: !!rd },
+      { id: 'compare', label: 'Écouter sans les traitements (avant) (C)', checked: compareBefore },
       { id: 'position', label: 'Annoncer la position (P)' },
     );
     const choice = await studio.post.context(items);
@@ -1454,6 +1493,17 @@ const PostUI = (() => {
       case 'export-selection': openExport({ selection: true }); break;
       case 'export-track': { const tr = trackById(id); if (tr && tr.kind === 'video') openVideoExport({ track: id }); else openExport({ track: id }); break; }
       case 'export-video': openVideoExport(); break;
+      case 'insert': openInsert(); break;
+      case 'library': openLibrary(); break;
+      case 'voiceover': openVoiceOver(); break;
+      case 'compare': toggleCompare(); break;
+      case 'denoise-zone': openDenoise(); break;
+      case 'fx': openFx(id); break;
+      case 'sync': openSync(id); break;
+      case 'clip-settings': openInsert({ edit: id }); break;
+      case 'clip-remove': removeInsertion(id); break;
+      case 'clip-move': moveClipToHead(id); break;
+      case 'clip-duck': { const tr = trackById(id); if (tr) commit(tr.duck && tr.duck.on ? `« ${tr.name} » ne baisse plus quand on parle` : `« ${tr.name} » baisse quand quelqu'un parle`, (p) => { const x = p.tracks.find((y) => y.id === id); x.duck = x.duck && x.duck.on ? undefined : { on: true, db: -12 }; }); break; }
       case 'preview': setPreviewSource(id, true); break;
       case 'mix-audio': { const tr = trackById(id); if (tr) setMixAudio(id, !tr.mixAudio); break; }
       case 'undo': undo(); break;
@@ -1799,12 +1849,8 @@ const PostUI = (() => {
       label: `${base} (${outputs.length} fichier${outputs.length > 1 ? 's' : ''}, ${$('exp-format').selectedOptions[0].textContent.split(' (')[0]})`,
       baseName: base,
       dir: exportDir || undefined,
-      tracks: ids.map((id) => {
-        const t = trackById(id);
-        const a = analyses.get(t.file);
-        return { id, name: t.name, file: t.file, gainDb: t.gainDb || 0, silences: t.silences, roomTone: a && a.meta ? a.meta.roomTone : null };
-      }),
-      cuts: project.cuts, t0, t1, settings, placements, meta,
+      tracks: ids.map((id) => trackReq(trackById(id))),
+      cuts: project.cuts, gaps: gaps(), t0, t1, settings, placements, meta,
       chapters: $('exp-chapters').checked && settings.format !== 'wav' ? chapters : [],
       youtubeChapters: chapters,
       youtubeList: $('exp-youtube').checked && chapters.length > 0,
@@ -1988,6 +2034,19 @@ const PostUI = (() => {
     }
   }
 
+  // Ce que montre l'image pendant chaque passage inséré : la vidéo insérée, ou le fond choisi.
+  function gapFills() {
+    return gaps().map((g) => {
+      const c = g.clipId ? trackById(g.clipId) : null;
+      if (c && c.kind === 'video') {
+        const m = videoMedia.get(c.id);
+        return { s: g.s, kind: 'video', rel: c.video, anchor: c.anchor, duration: m ? m.duration : fileDur(c), fadeIn: c.fadeIn || 0, fadeOut: c.fadeOut || 0 };
+      }
+      const f = (c && c.videoFill) || { kind: 'color', color: '#000000' };
+      return { s: g.s, kind: f.kind === 'image' && f.image ? 'image' : 'color', path: f.image, color: f.color || '#000000' };
+    });
+  }
+
   async function startVideoExport() {
     const t = trackById($('vx-source').value);
     const m = videoMedia.get(t.id);
@@ -2014,18 +2073,17 @@ const PostUI = (() => {
       label: `${base} — vidéo « ${t.name} » (${$('vx-format').selectedOptions[0].textContent.split(' (')[0]})`,
       baseName: base,
       dir: vxDir || undefined,
-      tracks: ids.map((id) => {
-        const x = trackById(id);
-        const a = analyses.get(x.file);
-        return { id, name: x.name, file: x.file, gainDb: x.gainDb || 0, silences: x.silences, roomTone: a && a.meta ? a.meta.roomTone : null };
-      }),
-      cuts: project.cuts, t0, t1, settings, placements,
+      tracks: ids.map((id) => trackReq(trackById(id))),
+      cuts: project.cuts, gaps: gaps(), t0, t1, settings, placements,
       meta: { title, artist: exportPrefs().artist, album: exportPrefs().album, description: (project.exportMeta || {}).description || '', year: (project.exportMeta || {}).year || '' },
       chapters: $('vx-chapters').checked && container !== 'webm' ? chapters : [],
       youtubeChapters: chapters,
       youtubeList: $('vx-youtube').checked && chapters.length > 0,
       outputs: [{ kind: 'video', label: t.name, trackIds: [], fileBase: `${base} - ${t.name}` }],
-      video: { videoRel: t.video, trackId: t.id, mixIds, sound, container, codec, resolution: $('vx-res').value, quality: $('vx-quality').value, hw: $('vx-hw').checked, fps: m.fps, height: m.h },
+      video: {
+        videoRel: t.video, trackId: t.id, mixIds, sound, container, codec, resolution: $('vx-res').value, quality: $('vx-quality').value,
+        hw: $('vx-hw').checked, fps: m.fps, width: m.w, height: m.h, duration: m.duration, offset: t.offset || 0, gapFills: gapFills(),
+      },
     };
     const res = await studio.post.exportStart(req);
     if (!res.ok) { announce('Export impossible : ' + res.message, null, true); return; }
@@ -2041,6 +2099,533 @@ const PostUI = (() => {
     $('vx-dir-reset').addEventListener('click', async () => { vxDir = await studio.post.exportDefaultDir(); $('vx-dir').value = vxDir; announce('Dossier « Exports » du projet.'); });
     const dlg = $('post-video-dialog');
     dlg.addEventListener('close', () => { if (dlg.returnValue === 'ok') startVideoExport(); focusBody(focusLane); });
+  }
+
+
+  // ======================= Étape 4 : insertion, génériques, voix off, synchronisation, traitements =======================
+  const newTrackId = () => 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const DEFAULT_INSERT = { pos: 'head', mode: 'insert', fadeIn: '0', fadeOut: '0', xfade: '0', duck: false, duckDb: '-12', fill: 'black', color: '#8a2c0f', image: '' };
+  const insertPrefs = () => ({ ...DEFAULT_INSERT, ...(prefs.insert || {}) });
+  const ins = { prepared: null, libItem: null, image: '', editId: null, lib: [] };
+
+  function clipKind(t) {
+    if (!T.isAnchored(t)) return null;
+    return gaps().some((g) => g.clipId === t.id) ? 'inséré' : 'superposé';
+  }
+
+  function readInsertForm() {
+    const v = (n) => (document.querySelector(`input[name="${n}"]:checked`) || {}).value;
+    return {
+      pos: v('ins-pos'), mode: v('ins-mode'), fadeIn: $('ins-fadein').value, fadeOut: $('ins-fadeout').value, xfade: $('ins-xfade').value,
+      duck: $('ins-duck').checked, duckDb: $('ins-duck-db').value, fill: $('ins-fill').value, color: $('ins-color').value, image: ins.image,
+    };
+  }
+
+  function writeInsertForm(st) {
+    for (const rb of document.querySelectorAll('input[name="ins-pos"]')) rb.checked = rb.value === st.pos;
+    for (const rb of document.querySelectorAll('input[name="ins-mode"]')) rb.checked = rb.value === st.mode;
+    $('ins-fadein').value = String(st.fadeIn); $('ins-fadeout').value = String(st.fadeOut); $('ins-xfade').value = String(st.xfade);
+    $('ins-duck').checked = !!st.duck; $('ins-duck-db').value = String(st.duckDb);
+    $('ins-fill').value = st.fill; $('ins-color').value = st.color || '#8a2c0f';
+    ins.image = st.image || '';
+    $('ins-image-name').textContent = ins.image ? `Image : ${ins.image.split(/[\\/]/).pop()}` : 'Aucune image.';
+  }
+
+  function updateInsertUi() {
+    const st = readInsertForm();
+    const isVideo = ins.prepared ? ins.prepared.isVideo : ins.libItem ? ins.libItem.isVideo : (ins.editId && trackById(ins.editId) || {}).kind === 'video';
+    $('ins-color-wrap').hidden = st.fill !== 'color';
+    $('ins-image-wrap').hidden = st.fill !== 'image';
+    $('ins-fill-set').hidden = !!isVideo;
+    $('ins-xfade').disabled = st.mode !== 'insert' || !!ins.editId;
+    $('ins-duck-db').disabled = !st.duck;
+    $('ins-lib-name').disabled = !$('ins-save-lib').checked;
+    const what = ins.prepared ? `« ${ins.prepared.track.name} » (${T.say(ins.prepared.duration)}, ${ins.prepared.isVideo ? 'vidéo' : 'son'})`
+      : ins.libItem ? `le générique « ${ins.libItem.name} » (${T.say(ins.libItem.duration || 0)})` : null;
+    $('ins-file-name').textContent = ins.editId ? `Réglages de « ${trackById(ins.editId).name} »` : what ? `Fichier : ${what}` : 'Aucun fichier choisi.';
+    $('ins-go').disabled = !ins.editId && !what;
+    $('ins-summary').textContent = ins.editId ? '' : what
+      ? `${st.mode === 'insert' ? 'Insertion' : 'Superposition'} ${{ start: 'au début', head: `à ${T.say(playhead)}`, end: 'à la fin' }[st.pos]}${st.mode === 'insert' ? ' : la suite du montage sera décalée' : ''}.`
+      : '';
+  }
+
+  async function openInsert(opts = {}) {
+    if (!project) { announce("Ouvrez d'abord un projet."); return; }
+    ins.prepared = null; ins.libItem = null; ins.editId = opts.edit || null;
+    ins.lib = await studio.post.libList();
+    const sel = $('ins-lib');
+    sel.textContent = '';
+    sel.appendChild(el('option', { value: '', text: ins.lib.length ? '— Aucun —' : '— La bibliothèque est vide —' }));
+    for (const g of ins.lib) sel.appendChild(el('option', { value: g.id, text: `${g.name} (${T.say(g.duration || 0)}, ${g.isVideo ? 'vidéo' : 'son'})` }));
+    let st = insertPrefs();
+    if (opts.libId) {
+      ins.libItem = ins.lib.find((g) => g.id === opts.libId) || null;
+      sel.value = opts.libId;
+      if (ins.libItem) st = { ...st, ...ins.libItem.settings };
+    }
+    if (ins.editId) {
+      const t = trackById(ins.editId);
+      const f = t.videoFill || {};
+      st = { ...st, fadeIn: String(t.fadeIn || 0), fadeOut: String(t.fadeOut || 0), duck: !!(t.duck && t.duck.on), duckDb: String((t.duck && t.duck.db) || -12), fill: f.kind || 'black', color: f.color || '#8a2c0f', image: f.image || '' };
+    }
+    if (opts.pos) st.pos = opts.pos;
+    writeInsertForm(st);
+    $('ins-pos-head-label').textContent = `À la tête de lecture (${T.say(playhead)})`;
+    for (const id of ['ins-source-set', 'ins-where', 'ins-how', 'ins-lib-set']) $(id).hidden = !!ins.editId;
+    $('ins-title').textContent = ins.editId ? "Réglages de l'insertion" : 'Insérer un fichier';
+    $('ins-go').textContent = ins.editId ? 'Appliquer' : 'Insérer';
+    $('ins-save-lib').checked = false;
+    $('ins-lib-name').value = '';
+    updateInsertUi();
+    $('ins-dialog').showModal();
+    (ins.editId ? $('ins-fadein') : $('ins-pick')).focus();
+  }
+
+  // Insère (ou superpose) un fichier déjà préparé. st.at : position imposée (temps du projet).
+  function doInsert(prep, st) {
+    const D = prep.duration;
+    const end = sourceDuration();
+    const X = st.at !== undefined ? st.at : st.pos === 'start' ? 0 : st.pos === 'end' ? end : T.toSource(playhead, project.cuts);
+    const name = prep.track.name;
+    const where = st.at !== undefined ? `à ${T.say(playhead)}` : { start: 'au début', head: `à ${T.say(playhead)}`, end: 'à la fin' }[st.pos];
+    const label = st.mode === 'insert' ? `Insertion de « ${name} » ${where} (la suite est décalée)` : `Superposition de « ${name} » ${where}`;
+    const id = prep.track.id || newTrackId();
+    commit(label, (p) => {
+      const tr = {
+        ...prep.track, id, clip: true, included: true, fadeIn: +st.fadeIn || 0, fadeOut: +st.fadeOut || 0,
+        duck: st.duck ? { on: true, db: +st.duckDb } : undefined,
+        videoFill: { kind: st.fill || 'black', color: st.color, image: st.image },
+      };
+      if (tr.kind === 'video') tr.mixAudio = true;
+      if (st.mode === 'insert') {
+        const xf = +st.xfade || 0;
+        const cs = st.pos === 'start' || X <= 0 ? 0 : Math.min(xf, D / 3);
+        const ce = st.pos === 'end' && st.at === undefined ? 0 : Math.min(xf, D / 3);
+        const len = Math.max(0.01, D - cs - ce);
+        T.shiftProject(p, X, len);
+        p.gaps = [...(p.gaps || []), { id: 'g' + id, s: X, e: X + len, fadeOut: cs, fadeIn: ce, clipId: id }].sort((a, b) => a.s - b.s);
+        tr.anchor = X - cs;
+        tr.fadeIn = Math.max(tr.fadeIn, cs);
+        tr.fadeOut = Math.max(tr.fadeOut, ce);
+      } else {
+        tr.anchor = st.pos === 'end' && st.at === undefined ? Math.max(0, end - D) : X;
+      }
+      p.tracks.push(tr);
+    }, { brief: st.mode === 'insert' ? 'Inséré.' : 'Superposé.' });
+    ensureAnalyses();
+    rebuildLanes();
+  }
+
+  async function confirmInsert() {
+    const st = readInsertForm();
+    if (ins.editId) {
+      const t = trackById(ins.editId);
+      commit(`Réglages de « ${t.name} »`, (p) => {
+        const x = p.tracks.find((y) => y.id === t.id);
+        x.fadeIn = +st.fadeIn; x.fadeOut = +st.fadeOut;
+        // Le fondu enchaîné d'une insertion reste au moins aussi long que son chevauchement.
+        const g = (p.gaps || []).find((y) => y.clipId === t.id);
+        if (g) { x.fadeIn = Math.max(x.fadeIn, g.fadeOut || 0); x.fadeOut = Math.max(x.fadeOut, g.fadeIn || 0); }
+        x.duck = st.duck ? { on: true, db: +st.duckDb } : undefined;
+        x.videoFill = { kind: st.fill, color: st.color, image: st.image };
+      });
+      rebuildLanes();
+      return;
+    }
+    prefs.insert = { ...st };
+    savePrefs();
+    let prep = ins.prepared;
+    if (!prep && ins.libItem) {
+      prep = await studio.post.insertPrepare(ins.libItem.file);
+      if (!prep.ok) { announce('Insertion impossible : ' + prep.message, null, true); return; }
+      prep.track.name = ins.libItem.name;
+    }
+    if (!prep) return;
+    if ($('ins-save-lib').checked && ins.prepared) {
+      const name = $('ins-lib-name').value.trim() || prep.track.name;
+      const res = await studio.post.libAdd(name, { mode: st.mode, fadeIn: st.fadeIn, fadeOut: st.fadeOut, xfade: st.xfade, duck: st.duck, duckDb: st.duckDb, fill: st.fill, color: st.color, image: st.image }, prep.source);
+      if (res.ok) announce(`« ${name} » ajouté à la bibliothèque de génériques.`);
+    }
+    doInsert(prep, st);
+  }
+
+  function removeInsertion(id) {
+    const t = trackById(id);
+    if (!t) return;
+    stopPlayback(true);
+    commit(`Suppression de « ${t.name} »`, (p) => {
+      const g = (p.gaps || []).find((x) => x.clipId === id);
+      p.tracks = p.tracks.filter((x) => x.id !== id);
+      if (g) {
+        const L = g.e - g.s;
+        p.gaps = p.gaps.filter((x) => x !== g);
+        // Ce qui était dans le passage inséré disparaît avec lui.
+        p.cuts = (p.cuts || []).map((c) => ({ s: c.s < g.s ? c.s : Math.max(c.s, g.e), e: c.e > g.e ? c.e : Math.min(c.e, g.s) })).filter((c) => c.e > c.s + 1e-6);
+        p.markers = (p.markers || []).map((m) => (m.src > g.s && m.src < g.e ? { ...m, src: g.s } : m));
+        T.shiftProject(p, g.e, -L);
+      }
+    });
+    if (sel && sel.lane === id) sel = null;
+    rebuildLanes();
+    focusBody('master');
+  }
+
+  function moveClipToHead(id) {
+    const t = trackById(id);
+    if (!t || clipKind(t) !== 'superposé') return;
+    const X = T.toSource(playhead, project.cuts);
+    commit(`« ${t.name} » déplacé à ${T.say(playhead)}`, (p) => { p.tracks.find((x) => x.id === id).anchor = X; });
+  }
+
+  // ---------- Bibliothèque de génériques ----------
+  async function openLibrary() {
+    renderLibrary(await studio.post.libList());
+    $('lib-dialog').showModal();
+    announce('Bibliothèque de génériques.');
+  }
+
+  function renderLibrary(list) {
+    const ul = $('lib-list');
+    ul.textContent = '';
+    $('lib-empty').hidden = list.length > 0;
+    for (const g of list) {
+      const s0 = { ...DEFAULT_INSERT, ...(g.settings || {}) };
+      const desc = `${T.say(g.duration || 0)}, ${g.isVideo ? 'vidéo' : 'son'}, ${s0.mode === 'insert' ? 'inséré (décale la suite)' : 'superposé'}${+s0.xfade ? `, fondu enchaîné ${s0.xfade.replace('.', ',')} s` : ''}${s0.duck ? ', baisse quand on parle' : ''}`;
+      const quick = (pos, text) => el('button', { type: 'button', text, 'aria-label': `${text} : ${g.name}`, on: { click: () => quickInsert(g, pos) } });
+      ul.appendChild(el('li', {},
+        el('h3', { text: g.name }),
+        el('p', { class: 'help', text: desc }),
+        el('div', { class: 'actions' },
+          quick('start', 'Insérer au début'), quick('head', 'Insérer à la tête de lecture'), quick('end', 'Insérer à la fin'),
+          el('button', { type: 'button', text: 'Autres réglages…', 'aria-label': `Insérer ${g.name} avec d'autres réglages`, on: { click: () => { $('lib-dialog').close(); openInsert({ libId: g.id }); } } }),
+          el('button', { type: 'button', text: 'Retirer', 'aria-label': `Retirer ${g.name} de la bibliothèque`, on: { click: async () => { renderLibrary(await studio.post.libRemove(g.id)); announce(`« ${g.name} » retiré de la bibliothèque.`); } } }))));
+    }
+  }
+
+  async function quickInsert(g, pos) {
+    if (!project) { announce("Ouvrez d'abord un projet."); return; }
+    $('lib-dialog').close();
+    const prep = await studio.post.insertPrepare(g.file);
+    if (!prep.ok) { announce('Insertion impossible : ' + prep.message, null, true); return; }
+    prep.track.name = g.name;
+    doInsert(prep, { ...DEFAULT_INSERT, ...(g.settings || {}), pos });
+  }
+
+  async function addToLibrary() {
+    const name = $('lib-new-name').value.trim();
+    const res = await studio.post.libAdd(name, { mode: 'insert', fadeIn: '0', fadeOut: '1', xfade: '1' });
+    if (!res.ok) { if (!res.canceled) announce('Ajout impossible : ' + res.message, null, true); return; }
+    $('lib-new-name').value = '';
+    renderLibrary(res.list);
+    announce(`« ${res.item.name} » ajouté à la bibliothèque. Réglages par défaut : inséré, fondu enchaîné d'une seconde ; modifiables avec « Autres réglages ».`);
+  }
+
+  // ---------- Voix off ----------
+  let vo = null;
+  const DEFAULT_VOICE = { mode: 'overlay', listen: false, filter: true };
+
+  async function openVoiceOver() {
+    if (!project) { announce("Ouvrez d'abord un projet."); return; }
+    const vp = { ...DEFAULT_VOICE, ...(prefs.voice || {}) };
+    for (const rb of document.querySelectorAll('input[name="vo-mode"]')) rb.checked = rb.value === vp.mode;
+    $('vo-listen').checked = !!vp.listen;
+    $('vo-filter').checked = !!vp.filter;
+    $('vo-at').textContent = T.say(playhead);
+    $('vo-status').textContent = '00:00:00';
+    const micSel = $('vo-mic');
+    micSel.textContent = '';
+    try {
+      const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput');
+      devs.forEach((d, i) => micSel.appendChild(el('option', { value: d.deviceId, text: d.label || `Micro ${i + 1}` })));
+      const want = vp.mic || window.__postMicId;
+      if (want && devs.some((d) => d.deviceId === want)) micSel.value = want;
+    } catch (e) { /* liste indisponible : micro par défaut */ }
+    $('vo-start').disabled = false;
+    $('vo-stop').disabled = true;
+    $('vo-dialog').showModal();
+    $('vo-start').focus();
+  }
+
+  async function startVoice() {
+    const mode = document.querySelector('input[name="vo-mode"]:checked').value;
+    prefs.voice = { mode, listen: $('vo-listen').checked, filter: $('vo-filter').checked, mic: $('vo-mic').value };
+    savePrefs();
+    const n = tracks().filter((t) => /^Voix off/.test(t.name)).length + 1;
+    const stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, '-');
+    const rel = `voix-off/Voix off ${n} - ${stamp}_brut.wav`;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: $('vo-mic').value ? { exact: $('vo-mic').value } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+      const ctx = new AudioContext({ sampleRate: RATE });
+      await ctx.audioWorklet.addModule('capture-worklet.js');
+      const src = ctx.createMediaStreamSource(stream);
+      const node = new AudioWorkletNode(ctx, 'capture');
+      const mute = ctx.createGain();
+      mute.gain.value = 0;
+      src.connect(node); node.connect(mute); mute.connect(ctx.destination);
+      const writer = await studio.post.wavOpen(rel, RATE);
+      const rec = { ctx, stream, node, writer, rel, n, mode, start: -1, frames: 0, X: T.toSource(playhead, project.cuts), headAt: playhead, writes: [], closed: false };
+      vo = rec;
+      node.port.onmessage = (e) => {
+        if (rec.closed) return;
+        const { frame, data } = e.data;
+        if (rec.start < 0) rec.start = frame;
+        rec.writes.push(studio.post.wavWrite(writer, data, frame - rec.start));
+        rec.frames = Math.max(rec.frames, frame - rec.start + data.length);
+      };
+      rec.timer = setInterval(() => { $('vo-status').textContent = T.clock(rec.frames / RATE).slice(0, 8); }, 250);
+      $('vo-start').disabled = true;
+      $('vo-stop').disabled = false;
+      $('vo-stop').focus();
+      beep('marker');
+      if ($('vo-listen').checked) { focusLane = 'master'; startPlayback(); }
+      announce('Enregistrement de la voix off en cours. Bouton « Arrêter et placer la voix off » pour terminer.', 'Enregistrement.');
+      studio.post.log('voix off : enregistrement démarré');
+    } catch (e) {
+      announce('Impossible d\'utiliser le micro : ' + e.message, null, true);
+    }
+  }
+
+  async function stopVoice(place) {
+    if (!vo) return;
+    const v = vo;
+    vo = null;
+    clearInterval(v.timer);
+    try { v.node.port.postMessage('flush'); } catch (e) { /* déjà arrêté */ }
+    await new Promise((r) => setTimeout(r, 200));
+    v.closed = true;
+    for (const tr of v.stream.getTracks()) tr.stop();
+    try { await v.ctx.close(); } catch (e) { /* déjà fermé */ }
+    stopPlayback(true);
+    await Promise.all(v.writes);
+    await studio.post.wavClose(v.writer);
+    $('vo-start').disabled = false;
+    $('vo-stop').disabled = true;
+    const D = v.frames / RATE;
+    if (!place || D < 0.2) { announce(place ? 'Voix off trop courte : rien n\'a été placé.' : 'Enregistrement abandonné.'); return; }
+    if ($('vo-dialog').open) $('vo-dialog').close();
+    const track = { id: newTrackId(), kind: 'audio', name: `Voix off ${v.n}`, file: v.rel, view: prefs.view || 'wave', gainDb: 0, silences: [], included: true };
+    if (prefs.voice && prefs.voice.filter) {
+      announce(`Voix off de ${T.say(D)} enregistrée. Création de la version filtrée…`);
+      const res = await studio.post.denoiseVoice(v.rel);
+      if (res.ok) { track.variants = { brut: v.rel, filtre: res.filtre }; track.variant = 'filtre'; track.file = res.filtre; }
+    }
+    doInsert({ track, duration: D }, { ...DEFAULT_INSERT, mode: v.mode, at: v.X });
+    studio.post.log(`voix off placée : ${T.say(D)}`);
+  }
+
+  // ---------- Synchronisation et décalage ----------
+  function envelope(a, rate) {
+    const per = a.meta.peaksPerSec / rate;
+    const n = Math.floor(a.meta.nPeaks / per);
+    const out = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      let m = 0;
+      const b0 = Math.floor(i * per), b1 = Math.floor((i + 1) * per);
+      for (let b = b0; b < b1; b++) m = Math.max(m, -a.peaks[b * 2], a.peaks[b * 2 + 1]);
+      out[i] = m / 32767;
+    }
+    return out;
+  }
+
+  function referenceEnvelope(list, rate, total) {
+    const ref = new Float32Array(Math.ceil(total * rate) + 1);
+    for (const r of list) {
+      const a = analyses.get(r.file);
+      if (!a || !a.meta) continue;
+      const env = envelope(a, rate);
+      for (const pc of T.trackPieces(r, 0, total, gaps(), a.meta.duration)) {
+        const i0 = Math.round(pc.s0 * rate), f0 = Math.round(pc.f0 * rate), n = Math.round((pc.s1 - pc.s0) * rate);
+        for (let i = 0; i < n && i0 + i < ref.length && f0 + i < env.length; i++) ref[i0 + i] += env[f0 + i];
+      }
+    }
+    return ref;
+  }
+
+  function openSync(id) {
+    const t = trackById(id);
+    if (!t) { announce('Allez d\'abord sur la timeline de la piste à synchroniser (flèches haut et bas).'); return; }
+    syncTarget = id;
+    const sel2 = $('sync-ref');
+    sel2.textContent = '';
+    sel2.appendChild(el('option', { value: 'master', text: 'Toutes les autres pistes de la timeline générale' }));
+    for (const x of visibleTracks()) if (x.id !== id) sel2.appendChild(el('option', { value: x.id, text: x.name }));
+    $('sync-title').textContent = `Synchroniser « ${t.name} »`;
+    const anchored = T.isAnchored(t);
+    $('sync-help').textContent = `L'app compare le son de « ${t.name} » avec la référence choisie et le cale au bon endroit (précision d'environ 5 millièmes de seconde). Utile pour un enregistrement fait à part (téléphone d'un invité) ou une vidéo légèrement décalée de son son.`;
+    $('sync-manual').labels[0].textContent = anchored ? 'Ou position du début, en secondes dans le projet' : 'Ou décalage en secondes (positif : plus tard ; négatif : plus tôt)';
+    $('sync-manual').value = anchored ? t.anchor.toFixed(3) : (t.offset || 0).toFixed(3);
+    $('sync-dialog').showModal();
+    sel2.focus();
+  }
+  let syncTarget = null;
+
+  async function runSync(id, refId) {
+    const t = trackById(id);
+    const a = analyses.get(t.file);
+    if (!a || !a.meta) { announce('Attendez la fin de l\'analyse de la piste.'); return; }
+    announce(`Synchronisation de ${t.name} en cours…`);
+    await new Promise((r) => setTimeout(r, 50));
+    const refs = refId === 'master' ? masterTracks().filter((x) => x.id !== id) : [trackById(refId)];
+    const total = Math.max(sourceDuration(), 1);
+    const coarse = 50;
+    const res = AutoSync.findOffset(referenceEnvelope(refs, coarse, total), envelope(a, coarse), coarse);
+    // Affinage à 200 points par seconde autour du résultat.
+    const fine = 200;
+    const ref = referenceEnvelope(refs, fine, total);
+    const sig = envelope(a, fine);
+    let best = -Infinity, bestLag = res.lag;
+    for (let d = -12; d <= 12; d++) {
+      const lag = res.lag + d / fine;
+      const k0 = Math.round(lag * fine);
+      let acc = 0;
+      for (let i = 0; i < sig.length; i += 2) { const j = i + k0; if (j >= 0 && j < ref.length) acc += Math.log10(sig[i] + 1e-4) * Math.log10(ref[j] + 1e-4); }
+      if (acc > best) { best = acc; bestLag = lag; }
+    }
+    const sure = res.confidence >= 1.3;
+    const anchored = T.isAnchored(t);
+    const label = `Synchronisation automatique de « ${t.name} »${anchored ? ` : début à ${T.say(bestLag, 2)}` : ` : décalage de ${bestLag >= 0 ? '+' : ''}${bestLag.toFixed(3).replace('.', ',')} s`}`;
+    commit(label, (p) => {
+      const x = p.tracks.find((y) => y.id === id);
+      if (anchored) x.anchor = Math.max(0, bestLag);
+      else x.offset = bestLag - T.gapsBefore(bestLag, p.gaps || []);
+    }, { brief: 'Synchronisé.' });
+    if (!sure) setTimeout(() => announce('Attention : résultat incertain (les deux sons se ressemblent peu). Écoutez pour vérifier ; « Annuler » revient en arrière.', null, true), 1500);
+  }
+
+  function applyManualShift(id, value) {
+    const t = trackById(id);
+    if (!t || !Number.isFinite(value)) return;
+    const anchored = T.isAnchored(t);
+    commit(anchored ? `« ${t.name} » placé à ${T.say(value, 2)}` : `Décalage de « ${t.name} » : ${value >= 0 ? '+' : ''}${value.toFixed(3).replace('.', ',')} s`, (p) => {
+      const x = p.tracks.find((y) => y.id === id);
+      if (anchored) x.anchor = Math.max(0, value); else x.offset = value;
+    });
+  }
+
+  // ---------- Traitements ----------
+  let fxTarget = null;
+  function fxText(fx) {
+    if (!fx) return 'aucun';
+    const parts = [];
+    if (fx.preset && fx.preset !== 'none') parts.push({ warm: 'voix plus chaude', clear: 'voix plus claire', radio: 'voix radio' }[fx.preset]);
+    if (fx.deess) parts.push('sifflantes réduites');
+    if (fx.hum && fx.hum !== 'off') parts.push(`ronflement ${fx.hum} Hz supprimé`);
+    if (fx.declick) parts.push('clics supprimés');
+    return parts.length ? parts.join(', ') : 'aucun';
+  }
+
+  function openFx(id) {
+    const t = trackById(id);
+    if (!t) { announce('Allez d\'abord sur la timeline d\'une piste (flèches haut et bas).'); return; }
+    fxTarget = id;
+    const fx = t.fx || prefs.fxLast || {};
+    $('fx-title').textContent = `Traitements de « ${t.name} »`;
+    $('fx-preset').value = fx.preset || 'none';
+    $('fx-deess').checked = !!fx.deess;
+    $('fx-hum').value = fx.hum || 'off';
+    $('fx-declick').checked = !!fx.declick;
+    $('fx-all').checked = false;
+    $('fx-dialog').showModal();
+    $('fx-preset').focus();
+  }
+
+  function applyFx() {
+    const t = trackById(fxTarget);
+    if (!t) return;
+    const fx = { preset: $('fx-preset').value, deess: $('fx-deess').checked, hum: $('fx-hum').value, declick: $('fx-declick').checked };
+    prefs.fxLast = fx;
+    savePrefs();
+    const all = $('fx-all').checked;
+    const isVoice = (x) => x.kind === 'audio' && (!x.clip || !!x.variants);
+    commit(`Traitements de ${all ? 'toutes les voix' : `« ${t.name} »`} : ${fxText(fx)}`, (p) => {
+      for (const x of p.tracks) if (x.id === t.id || (all && isVoice(x))) x.fx = fx;
+    });
+  }
+
+  // ---------- Intensité du filtre anti-bruit ----------
+  function denoiseTargets(r) {
+    return (r.lane === 'master' ? visibleTracks() : [trackById(r.lane)]).filter((t) => t && t.variants && t.variants.filtre && t.variants.brut);
+  }
+
+  function openDenoise() {
+    const r = needSelection();
+    if (!r) return;
+    const targets = denoiseTargets(r);
+    if (!targets.length) { announce('Le réglage du filtre demande une piste qui a une version brute et une version filtrée (pistes de séance, voix off).', null, true); return; }
+    const src = T.toSource(r.a, project.cuts);
+    const t0 = targets[0];
+    const z = (t0.denoise || []).find((x) => src >= x.s && src < x.e);
+    const cur = Math.round((z ? z.amount : t0.variant === 'brut' ? 0 : 1) * 100);
+    $('dn-amount').value = cur;
+    $('dn-out').textContent = cur + ' %';
+    $('dn-amount').setAttribute('aria-valuetext', cur + ' %');
+    $('dn-help').textContent = `Sur la sélection de ${T.say(r.b - r.a)}, pour ${targets.map((t) => t.name).join(', ')} : 0 % = son brut, 100 % = filtre complet. Le reste de la piste ne change pas.`;
+    $('dn-dialog').showModal();
+    $('dn-amount').focus();
+  }
+
+  function applyDenoise(reset) {
+    const r = selectionRange();
+    if (!r) return;
+    const targets = denoiseTargets(r);
+    const amount = +$('dn-amount').value;
+    commit(reset ? 'Filtre anti-bruit d\'origine sur la sélection' : `Filtre anti-bruit à ${amount} % sur la sélection`, (p) => {
+      for (const t of p.tracks) {
+        if (!targets.some((x) => x.id === t.id)) continue;
+        t.denoise = T.removeRanges(t.denoise || [], r.a, r.b, p.cuts);
+        if (!reset) t.denoise = T.addRanges(t.denoise, r.a, r.b, p.cuts, { kind: 'a' + amount, amount: amount / 100 });
+      }
+    });
+  }
+
+  // ---------- Écoute avant / après ----------
+  function toggleCompare() {
+    compareBefore = !compareBefore;
+    $('post-compare').setAttribute('aria-pressed', String(compareBefore));
+    $('post-compare').textContent = compareBefore ? 'Écoute : avant (son d\'origine) — revenir à l\'après' : 'Écouter sans les traitements (avant)';
+    announce(compareBefore ? 'Écoute « avant » : son d\'origine, sans traitements, silences ni filtre réglé.' : 'Écoute « après » : avec tous les traitements.', compareBefore ? 'Avant.' : 'Après.');
+    if (playing) startPlayback({ reverse, speed });
+  }
+
+  function initStep4() {
+    $('post-insert').addEventListener('click', () => openInsert());
+    $('post-library').addEventListener('click', openLibrary);
+    $('post-voiceover').addEventListener('click', openVoiceOver);
+    $('post-denoise-zone').addEventListener('click', openDenoise);
+    $('post-compare').addEventListener('click', toggleCompare);
+    $('ins-pick').addEventListener('click', async () => {
+      const res = await studio.post.insertPrepare();
+      if (!res.ok) { if (!res.canceled) announce('Fichier impossible à utiliser : ' + res.message, null, true); return; }
+      ins.prepared = res; ins.libItem = null; $('ins-lib').value = '';
+      $('ins-lib-name').value = res.track.name;
+      updateInsertUi();
+      announce(`Fichier choisi : ${res.track.name}, ${T.say(res.duration)}.`);
+    });
+    $('ins-lib').addEventListener('change', () => {
+      ins.libItem = ins.lib.find((g) => g.id === $('ins-lib').value) || null;
+      if (ins.libItem) { ins.prepared = null; writeInsertForm({ ...readInsertForm(), ...ins.libItem.settings }); }
+      updateInsertUi();
+    });
+    $('ins-image-pick').addEventListener('click', async () => {
+      const f = await studio.post.pickCover();
+      if (f) { ins.image = f; $('ins-image-name').textContent = `Image : ${f.split(/[\\/]/).pop()}`; announce('Image choisie.'); }
+    });
+    for (const elx of document.querySelectorAll('#ins-form input, #ins-form select')) elx.addEventListener('change', updateInsertUi);
+    $('ins-dialog').addEventListener('close', () => { if ($('ins-dialog').returnValue === 'ok') confirmInsert(); else focusBody(focusLane); });
+    $('lib-add').addEventListener('click', addToLibrary);
+    $('vo-start').addEventListener('click', startVoice);
+    $('vo-stop').addEventListener('click', () => stopVoice(true));
+    $('vo-cancel').addEventListener('click', () => { if (vo) stopVoice(false); $('vo-dialog').close(); });
+    $('vo-dialog').addEventListener('close', () => { if (vo) stopVoice(false); focusBody(focusLane); });
+    $('fx-dialog').addEventListener('close', () => { if ($('fx-dialog').returnValue === 'ok') applyFx(); focusBody(focusLane); });
+    $('dn-amount').addEventListener('input', () => { const v = $('dn-amount').value; $('dn-out').textContent = v + ' %'; $('dn-amount').setAttribute('aria-valuetext', v + ' %'); });
+    $('dn-dialog').addEventListener('close', () => { const rv = $('dn-dialog').returnValue; if (rv === 'ok' || rv === 'reset') applyDenoise(rv === 'reset'); focusBody(focusLane); });
+    $('sync-dialog').addEventListener('close', () => {
+      const rv = $('sync-dialog').returnValue;
+      if (rv === 'auto') runSync(syncTarget, $('sync-ref').value);
+      else if (rv === 'manual') applyManualShift(syncTarget, parseFloat(String($('sync-manual').value).replace(',', '.')));
+      focusBody(focusLane);
+    });
   }
 
   // ---------- Commandes des menus ----------
@@ -2101,6 +2686,9 @@ const PostUI = (() => {
     ['+ / − / 0 (avec Alt : toutes les timelines)', 'Zoom avant / arrière / tout afficher'],
     ['V / I', 'Forme d\'onde ou spectrogramme / exclure la piste'],
     ['P', 'Annoncer la position et la sélection'],
+    ['C', 'Écouter sans les traitements (avant) / avec (après)'],
+    [`${mod} + I`, 'Insérer un fichier (générique, jingle, musique…)'],
+    [`${mod} + Alt + R`, 'Enregistrer une voix off'],
     ['Touche Menu ou Maj + F10', 'Menu contextuel avec toutes les options'],
   ];
 
@@ -2108,6 +2696,7 @@ const PostUI = (() => {
   async function init(config) {
     initPrefs(config.post);
     window.__postOutputId = config.outputId || '';
+    window.__postMicId = config.micId || '';
     initTabs();
     $('post-open-session').addEventListener('click', () => menu('open-session'));
     $('post-open-files').addEventListener('click', () => menu('open-files'));
@@ -2117,6 +2706,7 @@ const PostUI = (() => {
     $('post-export-video').addEventListener('click', () => menu('export-video'));
     initExport();
     initVideoExport();
+    initStep4();
     $('post-save-version').addEventListener('click', () => menu('save-version'));
     $('post-add-files').addEventListener('click', () => menu('add-files'));
     $('post-hidden-btn').addEventListener('click', showHidden);
@@ -2164,6 +2754,7 @@ const PostUI = (() => {
     init, menu, undo, redo, showTab, setOutput, SHORTCUTS,
     isActive: () => active,
     // Pour les tests automatiques.
+    _test: { addFiles, run: (a, id) => runAction(a, id) },
     _state: () => ({ project, playhead, sel, focusLane, history: { index: history.index, labels: history.stack.map((s) => s.label) }, analyses: [...analyses.entries()].map(([k, a]) => [k, !!(a && a.meta)]) }),
   };
 })();

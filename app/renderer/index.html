@@ -287,6 +287,13 @@
             <button type="button" id="post-undo">Annuler</button>
             <button type="button" id="post-redo">Rétablir</button>
           </div>
+          <div class="actions">
+            <button type="button" id="post-insert">Insérer un fichier…</button>
+            <button type="button" id="post-library">Bibliothèque de génériques…</button>
+            <button type="button" id="post-voiceover">Enregistrer une voix off…</button>
+            <button type="button" id="post-denoise-zone">Intensité du filtre anti-bruit…</button>
+            <button type="button" id="post-compare" aria-pressed="false">Écouter sans les traitements (avant)</button>
+          </div>
         </section>
 
         <section class="card" aria-labelledby="post-lanes-title">
@@ -568,6 +575,131 @@
     </form>
   </dialog>
 
+  <dialog id="ins-dialog" aria-labelledby="ins-title" class="wide">
+    <form id="ins-form" method="dialog">
+      <h2 id="ins-title">Insérer un fichier</h2>
+      <fieldset id="ins-source-set">
+        <legend>Fichier</legend>
+        <p id="ins-file-name" class="summary">Aucun fichier choisi.</p>
+        <div class="actions"><button type="button" id="ins-pick">Choisir un fichier audio ou vidéo…</button></div>
+        <div class="field"><label for="ins-lib">Ou un générique de la bibliothèque</label><select id="ins-lib"></select></div>
+      </fieldset>
+      <fieldset id="ins-where">
+        <legend>Où</legend>
+        <div class="field check"><input type="radio" name="ins-pos" id="ins-pos-start" value="start"><label for="ins-pos-start">Au début</label></div>
+        <div class="field check"><input type="radio" name="ins-pos" id="ins-pos-head" value="head"><label for="ins-pos-head" id="ins-pos-head-label">À la tête de lecture</label></div>
+        <div class="field check"><input type="radio" name="ins-pos" id="ins-pos-end" value="end"><label for="ins-pos-end">À la fin</label></div>
+      </fieldset>
+      <fieldset id="ins-how">
+        <legend>Comment</legend>
+        <div class="field check"><input type="radio" name="ins-mode" id="ins-mode-insert" value="insert"><label for="ins-mode-insert">Insérer : tout ce qui suit est décalé, sur toutes les pistes (générique, jingle…)</label></div>
+        <div class="field check"><input type="radio" name="ins-mode" id="ins-mode-overlay" value="overlay"><label for="ins-mode-overlay">Superposer : ajouté par-dessus, sans rien décaler (musique de fond…)</label></div>
+      </fieldset>
+      <fieldset>
+        <legend>Fondus et volume</legend>
+        <div class="settings-grid">
+          <div class="field"><label for="ins-fadein">Fondu d'entrée</label><select id="ins-fadein"><option value="0">Aucun</option><option value="0.5">0,5 seconde</option><option value="1">1 seconde</option><option value="2">2 secondes</option><option value="3">3 secondes</option></select></div>
+          <div class="field"><label for="ins-fadeout">Fondu de sortie</label><select id="ins-fadeout"><option value="0">Aucun</option><option value="0.5">0,5 seconde</option><option value="1">1 seconde</option><option value="2">2 secondes</option><option value="3">3 secondes</option><option value="5">5 secondes</option></select></div>
+          <div class="field"><label for="ins-xfade">Fondu enchaîné avec le montage (mode Insérer)</label><select id="ins-xfade"><option value="0">Aucun</option><option value="0.5">0,5 seconde</option><option value="1">1 seconde</option><option value="2">2 secondes</option><option value="3">3 secondes</option></select></div>
+        </div>
+        <div class="field check"><input id="ins-duck" type="checkbox"><label for="ins-duck">Baisser ce son quand quelqu'un parle (musique de fond)</label></div>
+        <div class="field"><label for="ins-duck-db">Baisse</label><select id="ins-duck-db"><option value="-6">Légère (−6 dB)</option><option value="-12">Moyenne (−12 dB)</option><option value="-18">Forte (−18 dB)</option><option value="-24">Très forte (−24 dB)</option></select></div>
+      </fieldset>
+      <fieldset id="ins-fill-set">
+        <legend>Image dans une vidéo exportée, pendant ce son</legend>
+        <div class="field"><label for="ins-fill">Fond</label><select id="ins-fill"><option value="black">Noir</option><option value="color">Une couleur</option><option value="image">Une image (logo, couverture…)</option></select></div>
+        <div class="field" id="ins-color-wrap"><label for="ins-color">Couleur</label><input id="ins-color" type="color" value="#8a2c0f"></div>
+        <div class="field" id="ins-image-wrap"><p id="ins-image-name" class="help">Aucune image.</p><div class="actions"><button type="button" id="ins-image-pick">Choisir une image…</button></div></div>
+      </fieldset>
+      <fieldset id="ins-lib-set">
+        <legend>Bibliothèque</legend>
+        <div class="field check"><input id="ins-save-lib" type="checkbox"><label for="ins-save-lib">Ajouter ce fichier à la bibliothèque de génériques, avec ces réglages</label></div>
+        <div class="field"><label for="ins-lib-name">Nom dans la bibliothèque</label><input id="ins-lib-name" type="text" maxlength="80"></div>
+      </fieldset>
+      <p id="ins-summary" class="summary" aria-live="polite"></p>
+      <div class="actions">
+        <button type="submit" value="ok" class="primary" id="ins-go">Insérer</button>
+        <button type="submit" value="cancel" formnovalidate>Annuler</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="lib-dialog" aria-labelledby="lib-title" class="wide">
+    <h2 id="lib-title">Bibliothèque de génériques</h2>
+    <p class="help">Vos génériques et jingles, gardés dans l'app pour tous les épisodes, chacun avec ses réglages (insérer ou superposer, fondus…).</p>
+    <p id="lib-empty" class="help">La bibliothèque est vide.</p>
+    <ul id="lib-list" class="exports"></ul>
+    <div class="field"><label for="lib-new-name">Nom du nouveau générique</label><input id="lib-new-name" type="text" maxlength="80" placeholder="Générique de début"></div>
+    <div class="actions">
+      <button type="button" id="lib-add">Ajouter un générique…</button>
+      <form method="dialog"><button class="primary">Fermer</button></form>
+    </div>
+  </dialog>
+
+  <dialog id="vo-dialog" aria-labelledby="vo-title" class="wide">
+    <h2 id="vo-title">Enregistrer une voix off</h2>
+    <p class="help">La voix off est placée à la tête de lecture (<span id="vo-at"></span>).</p>
+    <div class="field"><label for="vo-mic">Micro</label><select id="vo-mic"></select></div>
+    <div class="field check"><input type="radio" name="vo-mode" id="vo-mode-overlay" value="overlay"><label for="vo-mode-overlay">Superposer (sans rien décaler)</label></div>
+    <div class="field check"><input type="radio" name="vo-mode" id="vo-mode-insert" value="insert"><label for="vo-mode-insert">Insérer (le montage est décalé de la durée de la voix off)</label></div>
+    <div class="field check"><input id="vo-listen" type="checkbox"><label for="vo-listen">Écouter le montage pendant l'enregistrement (avec un casque)</label></div>
+    <div class="field check"><input id="vo-filter" type="checkbox"><label for="vo-filter">Créer aussi une version filtrée (anti-bruit, volume), utilisée par défaut</label></div>
+    <p id="vo-status" class="timer" aria-live="off">00:00:00</p>
+    <div class="actions">
+      <button type="button" id="vo-start" class="record">Commencer l'enregistrement</button>
+      <button type="button" id="vo-stop" disabled>Arrêter et placer la voix off</button>
+      <button type="button" id="vo-cancel">Fermer</button>
+    </div>
+  </dialog>
+
+  <dialog id="fx-dialog" aria-labelledby="fx-title">
+    <form id="fx-form" method="dialog">
+      <h2 id="fx-title">Traitements de la piste</h2>
+      <p class="help">Tous facultatifs. Ils s'appliquent à l'écoute et à l'export ; « Écouter sans les traitements » permet de comparer.</p>
+      <div class="field"><label for="fx-preset">Voix</label>
+        <select id="fx-preset"><option value="none">Sans changement</option><option value="warm">Voix plus chaude</option><option value="clear">Voix plus claire</option><option value="radio">Voix « radio » (plus présente, compressée)</option></select>
+      </div>
+      <div class="field check"><input id="fx-deess" type="checkbox"><label for="fx-deess">Réduire les sifflantes (« s » trop forts)</label></div>
+      <div class="field"><label for="fx-hum">Ronflement électrique</label><select id="fx-hum"><option value="off">Ne pas traiter</option><option value="50">Supprimer (50 Hz, France et Europe)</option><option value="60">Supprimer (60 Hz, Amérique du Nord)</option></select></div>
+      <div class="field check"><input id="fx-declick" type="checkbox"><label for="fx-declick">Supprimer les clics</label></div>
+      <div class="field check"><input id="fx-all" type="checkbox"><label for="fx-all">Appliquer aussi à toutes les autres pistes de voix</label></div>
+      <div class="actions">
+        <button type="submit" value="ok" class="primary">Appliquer</button>
+        <button type="submit" value="cancel" formnovalidate>Annuler</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dn-dialog" aria-labelledby="dn-title">
+    <form id="dn-form" method="dialog">
+      <h2 id="dn-title">Intensité du filtre anti-bruit</h2>
+      <p id="dn-help" class="help"></p>
+      <label for="dn-amount">Intensité sur la sélection</label>
+      <input id="dn-amount" type="range" min="0" max="100" step="10" value="50" aria-valuetext="50 %">
+      <output id="dn-out" for="dn-amount" aria-hidden="true">50 %</output>
+      <div class="actions">
+        <button type="submit" value="ok" class="primary">Appliquer</button>
+        <button type="submit" value="reset">Revenir au réglage d'origine</button>
+        <button type="submit" value="cancel" formnovalidate>Annuler</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="sync-dialog" aria-labelledby="sync-title">
+    <form id="sync-form" method="dialog">
+      <h2 id="sync-title">Synchroniser</h2>
+      <p id="sync-help" class="help"></p>
+      <div class="field"><label for="sync-ref">Caler sur</label><select id="sync-ref"></select></div>
+      <h3>Ou décaler à la main</h3>
+      <div class="field"><label for="sync-manual">Décalage en secondes (positif : plus tard ; négatif : plus tôt)</label><input id="sync-manual" type="number" step="0.01"></div>
+      <div class="actions">
+        <button type="submit" value="auto" class="primary">Synchroniser automatiquement</button>
+        <button type="submit" value="manual">Appliquer le décalage</button>
+        <button type="submit" value="cancel" formnovalidate>Annuler</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="post-hidden-dialog" aria-labelledby="post-hidden-title">
     <h2 id="post-hidden-title">Pistes masquées</h2>
     <p id="post-hidden-empty" class="help">Aucune piste masquée.</p>
@@ -603,6 +735,7 @@
 <script src="../../shared/leveler.js"></script>
 <script src="../../shared/chat-ui.js"></script>
 <script src="../../shared/timeline.js"></script>
+<script src="../../shared/sync.js"></script>
 <script src="post.js"></script>
 <script src="app.js"></script>
 </body>

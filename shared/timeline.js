@@ -139,6 +139,82 @@ const Timeline = (() => {
     return out;
   }
 
+  // ---------- Insertions et pistes ancrées ----------
+  // Une insertion ajoute un passage [s, e) au temps du projet (même axe que les coupes) :
+  // toutes les pistes d'enregistrement y sont muettes et tout ce qui suit est décalé d'autant.
+  // Une piste « ancrée » (fichier inséré, superposé, voix off) commence à `anchor` (temps du
+  // projet) ; une piste d'enregistrement peut être recalée de `offset` secondes.
+
+  function gapsBefore(s, gaps) {
+    let d = 0;
+    for (const g of gaps || []) {
+      if (g.e <= s + EPS) d += g.e - g.s;
+      else break;
+    }
+    return d;
+  }
+
+  function inGap(s, gaps) {
+    return (gaps || []).find((g) => s >= g.s - EPS && s < g.e - EPS) || null;
+  }
+
+  const isAnchored = (track) => track.anchor !== undefined && track.anchor !== null;
+
+  // Morceaux du fichier d'une piste qui couvrent [s0, s1) du temps du projet :
+  // [{ s0, s1, f0 }] où f0 est le temps dans le fichier au début du morceau. Ailleurs : silence.
+  function trackPieces(track, s0, s1, gaps, fileDur) {
+    const out = [];
+    const push = (a, b, f0) => {
+      let x0 = a, y0 = f0;
+      if (y0 < 0) { x0 -= y0; y0 = 0; }
+      const x1 = Math.min(b, x0 + (fileDur - y0));
+      if (x1 - x0 > EPS) out.push({ s0: x0, s1: x1, f0: y0 });
+    };
+    if (isAnchored(track)) {
+      const a = Math.max(s0, track.anchor), b = Math.min(s1, track.anchor + fileDur);
+      if (b - a > EPS) out.push({ s0: a, s1: b, f0: a - track.anchor });
+      return out;
+    }
+    const off = track.offset || 0;
+    let s = s0;
+    for (const g of gaps || []) {
+      if (g.e <= s + EPS) continue;
+      if (g.s >= s1 - EPS) break;
+      if (g.s > s + EPS) push(s, g.s, s - gapsBefore(s, gaps) - off);
+      s = Math.max(s, g.e);
+    }
+    if (s < s1 - EPS) push(s, s1, s - gapsBefore(s, gaps) - off);
+    return out;
+  }
+
+  // Fin de la piste dans le temps du projet.
+  function trackEnd(track, gaps, fileDur) {
+    if (isAnchored(track)) return track.anchor + fileDur;
+    let s = fileDur + (track.offset || 0);
+    for (const g of gaps || []) if (g.s <= s + EPS) s += g.e - g.s;
+    return s;
+  }
+
+  // Temps dans le fichier d'une piste à l'instant s du projet (null si la piste est muette).
+  function fileTime(track, s, gaps, fileDur) {
+    const p = trackPieces(track, s, s + 1e-6, gaps, fileDur + 1e-6)[0];
+    return p ? p.f0 : null;
+  }
+
+  // Décale de d secondes tout ce qui est à partir de x (insertion « qui décale la suite »).
+  function shiftProject(project, x, d) {
+    const sh = (v) => (v >= x - EPS ? v + d : v);
+    const shiftRange = (r) => (r.s >= x - EPS ? { ...r, s: r.s + d, e: r.e + d } : r.e > x + EPS ? { ...r, e: r.e + d } : r);
+    project.cuts = (project.cuts || []).map((c) => (c.s >= x - EPS ? { ...c, s: c.s + d, e: c.e + d } : c));
+    project.gaps = (project.gaps || []).map((g) => (g.s >= x - EPS ? { ...g, s: g.s + d, e: g.e + d } : g));
+    project.markers = (project.markers || []).map((m) => ({ ...m, src: sh(m.src) }));
+    for (const t of project.tracks) {
+      t.silences = (t.silences || []).map(shiftRange);
+      if (t.denoise) t.denoise = t.denoise.map(shiftRange);
+      if (isAnchored(t) && t.anchor >= x - EPS) t.anchor += d;
+    }
+  }
+
   // Écriture lisible d'une durée : « 1 h 02 min 03,4 s », « 4 min 05,2 s », « 3,25 s ».
   function say(sec, decimals = 1) {
     const neg = sec < 0;
@@ -163,7 +239,10 @@ const Timeline = (() => {
     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${r}`;
   }
 
-  return { normalize, duration, toSource, toTimeline, segments, joins, addCut, addRanges, removeRanges, visibleRanges, say, clock };
+  return {
+    normalize, duration, toSource, toTimeline, segments, joins, addCut, addRanges, removeRanges, visibleRanges, say, clock,
+    gapsBefore, inGap, isAnchored, trackPieces, trackEnd, fileTime, shiftProject,
+  };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = { Timeline };

@@ -177,7 +177,7 @@ button.link { border: 0; padding: .2rem 0; min-height: 0; text-align: left; text
 .lane-body .playhead { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; margin-left: -1px; background: var(--fg); pointer-events: none; }
 body.post-thick .lane-body .playhead { width: 5px; margin-left: -2.5px; background: var(--focus); }
 .lane-status { position: absolute; left: .6rem; top: .4rem; margin: 0; font-weight: 700; background: var(--card); padding: .1rem .5rem; border-radius: .3rem; }
-.sel-play { position: absolute; width: 120px; }
+.sel-play { position: absolute; white-space: nowrap; }
 .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: .3rem 1.2rem; margin-top: .8rem; }
 details.card > summary { font-weight: 700; font-size: 1.1rem; cursor: pointer; }
 dialog.wide { max-width: 52rem; width: 90vw; }

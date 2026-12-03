@@ -13,6 +13,7 @@ import puppeteer from 'puppeteer-core';
 const require = createRequire(import.meta.url);
 const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const { WavWriter, readWavInfo, BYTES } = require(join(root, 'app/lib/wav.js'));
+const T_isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, label) => { console.log(`${ok ? 'OK  ' : 'ÉCHEC'} ${label}`); if (!ok) failures++; };
@@ -61,7 +62,7 @@ fs.writeFileSync(join(userData, 'reglages.json'), JSON.stringify({ recordingsDir
 
 const electronBin = process.env.APP_BIN || join(root, 'node_modules/electron/dist/electron');
 const appArgs = process.env.APP_BIN ? [] : ['.'];
-const app = spawn(electronBin, [...appArgs, '--no-sandbox', '--remote-debugging-port=9334', '--autoplay-policy=no-user-gesture-required'], {
+const app = spawn(electronBin, [...appArgs, '--no-sandbox', '--remote-debugging-port=9334', '--autoplay-policy=no-user-gesture-required', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'], {
   cwd: root,
   env: { ...process.env, XDG_CONFIG_HOME: join(tmp, 'config') },
   stdio: 'ignore',
@@ -302,6 +303,125 @@ try {
   check(/Terminé et vérifié/.test(vStatus), `Export vidéo : ${vStatus.slice(0, 260)}`);
   const vFiles = fs.readdirSync(join(session, 'Post-production', 'Exports')).filter((f) => f.endsWith('.mp4'));
   check(vFiles.length === 1, `Vidéo MP4 créée : ${vFiles.join(', ')}`);
+
+  // ===== Étape 4 =====
+  const st4 = () => page.evaluate(() => PostUI._state().project);
+  const libDir = join(tmp, 'sources');
+  fs.mkdirSync(libDir, { recursive: true });
+  const tone = (file, sec, f) => { const x = new Float32Array(Math.round(48000 * sec)); for (let i = 0; i < x.length; i++) x[i] = 0.2 * Math.sin(2 * Math.PI * f * i / 48000); const w = new WavWriter(file, 48000); w.write(0, x); w.close(); return file; };
+  const genFile = tone(join(libDir, 'Générique.wav'), 3, 523);
+  const musFile = tone(join(libDir, 'Musique.wav'), 4, 330);
+  // Bibliothèque : deux génériques (fichiers choisis directement, sans la fenêtre du système).
+  await page.evaluate(async (g, m) => {
+    await studio.post.libAdd('Générique de début', { mode: 'insert', fadeIn: '0', fadeOut: '0', xfade: '0' }, g);
+    await studio.post.libAdd('Musique de fond', { mode: 'overlay', duck: true, duckDb: '-12' }, m);
+  }, genFile, musFile);
+  const before4 = await st4();
+  const dur4 = await page.evaluate(() => document.querySelector('#post-duration').textContent);
+  await page.evaluate(() => PostUI._test.run('library', 'master'));
+  await wait(() => document.querySelector('#lib-dialog').open && document.querySelectorAll('#lib-list li').length === 2);
+  const libViol = await page.evaluate(async () => {
+    const r = await window.axe.run(document.querySelector('#lib-dialog'), { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'best-practice'], rules: { region: { enabled: false } } });
+    return r.violations.map((v) => `${v.id} : ${v.help} → ${v.nodes[0].target}`);
+  });
+  check(libViol.length === 0, `Accessibilité de la bibliothèque${libViol.length ? ' → ' + libViol.join(' | ') : ''}`);
+  await page.$eval('#lib-list li button', (b) => b.click()); // « Insérer au début » du premier
+  await page.waitForFunction((n) => PostUI._state().project.tracks.length === n + 1, { timeout: 30000, polling: 300 }, before4.tracks.length);
+  let p4 = await st4();
+  const gen = p4.tracks.find((t) => t.name === 'Générique de début');
+  check(p4.gaps && p4.gaps.length === 1 && Math.abs(p4.gaps[0].e - p4.gaps[0].s - 3) < 0.05 && gen && gen.anchor === 0, `Générique inséré au début : passage de 3 s, tout le reste décalé (${JSON.stringify(p4.gaps)})`);
+  check(Math.abs(p4.markers[0].src - before4.markers[0].src - 3) < 1e-6, 'Les marqueurs ont suivi le décalage');
+  await page.waitForFunction((d) => document.querySelector('#post-duration').textContent !== d, { timeout: 30000, polling: 300 }, dur4);
+  // Superposition de la musique avec baisse pendant la parole, par la fenêtre d'insertion.
+  await page.evaluate(() => PostUI._test.run('insert', 'master'));
+  await wait(() => document.querySelector('#ins-dialog').open);
+  const insViol = await page.evaluate(async () => {
+    const r = await window.axe.run(document.querySelector('#ins-dialog'), { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'best-practice'], rules: { region: { enabled: false } } });
+    return r.violations.map((v) => `${v.id} : ${v.help} → ${v.nodes[0].target}`);
+  });
+  check(insViol.length === 0, `Accessibilité de la fenêtre d'insertion${insViol.length ? ' → ' + insViol.join(' | ') : ''}`);
+  await page.$eval('#ins-lib', (s) => { s.value = s.options[2].value; s.dispatchEvent(new Event('change')); });
+  check((await page.$eval('#ins-mode-overlay', (i) => i.checked)) && (await page.$eval('#ins-duck', (i) => i.checked)), 'Réglages du générique repris (superposer, baisser quand on parle)');
+  await page.$eval('#ins-pos-start', (i) => i.click());
+  await page.$eval('#ins-go', (b) => b.click());
+  await page.waitForFunction(() => PostUI._state().project.tracks.some((t) => t.name === 'Musique de fond'), { timeout: 30000, polling: 300 });
+  p4 = await st4();
+  const mus = p4.tracks.find((t) => t.name === 'Musique de fond');
+  check(mus.anchor === 0 && mus.duck && mus.duck.on && p4.gaps.length === 1, 'Musique superposée au début, sans décalage, baisse pendant la parole');
+  // Traitements d'une piste.
+  await page.$eval('.lane[data-lane] .lane-controls button', (b) => b.click());
+  await page.$$eval('.lane', (ls) => ls);
+  const fxBtn = await page.evaluateHandle(() => [...document.querySelectorAll('.lane-controls button')].find((b) => /Traitements de Justine/.test(b.getAttribute('aria-label'))));
+  if (await page.evaluate(() => document.querySelector('#fx-dialog').open)) await page.$eval('#fx-form button[value="cancel"]', (b) => b.click());
+  await fxBtn.evaluate((b) => b.click());
+  await wait(() => document.querySelector('#fx-dialog').open);
+  await page.$eval('#fx-preset', (s) => { s.value = 'radio'; });
+  await page.$eval('#fx-hum', (s) => { s.value = '50'; });
+  await page.$eval('#fx-form button[value="ok"]', (b) => b.click());
+  await sleep(300);
+  p4 = await st4();
+  check(JSON.stringify(p4.tracks.find((t) => t.name === 'Justine').fx) === JSON.stringify({ preset: 'radio', deess: false, hum: '50', declick: false }), 'Traitements appliqués à Justine (voix radio, ronflement 50 Hz)');
+  // Écoute avant / après.
+  await focusLane('master');
+  await key('c');
+  check(await page.$eval('#post-compare', (b) => b.getAttribute('aria-pressed')) === 'true', 'C : écoute « avant » activée');
+  await key('c');
+  // Intensité du filtre par zone (sélection sur la timeline de Justine).
+  const justId = p4.tracks.find((t) => t.name === 'Justine').id;
+  await focusLane(justId);
+  await key('Home');
+  await key('ArrowRight', ['Shift']);
+  await page.evaluate(() => PostUI._test.run('denoise-zone'));
+  await wait(() => document.querySelector('#dn-dialog').open);
+  await page.$eval('#dn-amount', (i) => { i.value = 30; i.dispatchEvent(new Event('input')); });
+  await page.$eval('#dn-form button[value="ok"]', (b) => b.click());
+  await sleep(300);
+  p4 = await st4();
+  const dz = p4.tracks.find((t) => t.name === 'Justine').denoise || [];
+  check(dz.length === 1 && Math.abs(dz[0].amount - 0.3) < 1e-6, `Filtre anti-bruit à 30 % sur la sélection (${JSON.stringify(dz)})`);
+  // Synchronisation automatique d'un enregistrement fait à part (Justine, commencé 1,5 s après).
+  {
+    const fd = fs.openSync(join(session, '2026-12-03_AContreCliches_Justine_filtre.wav'), 'r');
+    const info = readWavInfo(fd); const buf = Buffer.alloc(info.dataBytes); fs.readSync(fd, buf, 0, info.dataBytes, info.dataOffset); fs.closeSync(fd);
+    const all = new Float32Array(info.dataBytes / BYTES); for (let i = 0; i < all.length; i++) all[i] = buf.readIntLE(i * BYTES, BYTES) / 8388607;
+    const w = new WavWriter(join(libDir, 'Telephone Justine.wav'), 48000); w.write(0, all.subarray(72000)); w.close();
+  }
+  await page.evaluate((f) => PostUI._test.addFiles([f]), join(libDir, 'Telephone Justine.wav'));
+  await page.waitForFunction(() => PostUI._state().project.tracks.some((t) => t.name === 'Telephone Justine'), { timeout: 30000, polling: 300 });
+  await page.waitForFunction(() => PostUI._state().analyses.every(([, ok]) => ok), { timeout: 60000, polling: 300 });
+  const telId = (await st4()).tracks.find((t) => t.name === 'Telephone Justine').id;
+  await page.evaluate((id) => PostUI._test.run('sync', id), telId);
+  await wait(() => document.querySelector('#sync-dialog').open);
+  await page.$eval('#sync-ref', (s) => { s.value = [...s.options].find((o) => o.textContent === 'Justine').value; });
+  await page.$eval('#sync-form button[value="auto"]', (b) => b.click());
+  await page.waitForFunction((id) => PostUI._state().project.tracks.find((t) => t.id === id).offset, { timeout: 30000, polling: 300 }, telId);
+  const off = (await st4()).tracks.find((t) => t.id === telId).offset;
+  check(Math.abs(off - 1.5) < 0.02, `Synchronisation automatique : décalage trouvé ${off.toFixed(3)} s (attendu 1,5 s)`);
+  // Voix off (micro factice de test).
+  await page.evaluate(() => PostUI._test.run('voiceover'));
+  await wait(() => document.querySelector('#vo-dialog').open);
+  await page.$eval('#vo-mode-overlay', (i) => i.click());
+  await page.$eval('#vo-start', (b) => b.click());
+  await page.waitForFunction(() => !document.querySelector('#vo-stop').disabled, { timeout: 15000, polling: 200 });
+  await sleep(2500);
+  await page.$eval('#vo-stop', (b) => b.click());
+  await page.waitForFunction(() => PostUI._state().project.tracks.some((t) => /^Voix off/.test(t.name)), { timeout: 90000, polling: 500 });
+  p4 = await st4();
+  const voice = p4.tracks.find((t) => /^Voix off/.test(t.name));
+  check(voice && voice.variants && voice.variant === 'filtre' && T_isNum(voice.anchor), `Voix off enregistrée, placée, version filtrée créée (${voice && voice.file})`);
+  // Supprimer le générique inséré : la suite revient en place.
+  await page.evaluate((id) => PostUI._test.run('clip-remove', id), gen.id);
+  await sleep(300);
+  p4 = await st4();
+  check(p4.gaps.length === 0 && Math.abs(p4.markers[0].src - before4.markers[0].src) < 1e-6, 'Générique supprimé : passage retiré, tout revient en place');
+  await page.$eval('#post-undo', (b) => b.click());
+  check((await st4()).gaps.length === 1, 'Annuler : le générique revient');
+  if (process.env.SHOT) {
+    await page.setViewport({ width: 1280, height: 1400 });
+    await page.evaluate(() => document.querySelector('#post-lanes-title').scrollIntoView());
+    await sleep(800);
+    await page.screenshot({ path: process.env.SHOT.replace('.png', '-step4.png') });
+  }
 
   // Rapport de diagnostic.
   await page.evaluate(() => PostUI.menu('diagnostic'));
