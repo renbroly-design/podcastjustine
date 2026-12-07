@@ -2,7 +2,7 @@
 // annuler / rétablir, menus contextuels, réglages mémorisés. Tout est utilisable au clavier
 // et au lecteur d'écran (VoiceOver, NVDA) ; chaque action existe en bouton, en menu et en
 // menu contextuel.
-/* global studio, Timeline, AutoSync, Layout, icon, Changes */
+/* global studio, Timeline, AutoSync, Layout, icon, Changes, Keys */
 /* exported PostUI */
 
 const PostUI = (() => {
@@ -427,7 +427,8 @@ const PostUI = (() => {
     const ver = t.variants && t.variants.filtre && t.variants.brut ? ` — version ${t.variant === 'brut' ? 'brute' : 'filtrée'}` : '';
     return `${t.name}${ver}${t.kind === 'video' ? ' (vidéo et son)' : ''}${t.ad ? ' (audiodescription)' : ''}${ck ? ` — ${ck}` : ''}`;
   }
-  const ibtn = (ico, label, onClick, extra = {}) => {
+  const ibtn = (ico, label0, onClick, extra = {}) => {
+    const label = Keys.adapt(label0);
     const b = el('button', { type: 'button', class: 'ib small', 'data-icon': ico, 'aria-label': label, 'data-tip': label, ...extra, on: { click: onClick } }, el('span', { class: 'lbl', text: label.replace(/\s*\([^)]*\)\s*$/, '').replace(/ (de|sur) .*$/, '') }));
     b.insertAdjacentHTML('afterbegin', icon(ico));
     return b;
@@ -1469,11 +1470,13 @@ const PostUI = (() => {
   ];
   // Touches de déplacement et de lecture, fixes.
   const FIXED_KEYS = [
-    ['Espace ou Entrée', 'Lire / pause'], ['Flèches gauche et droite', 'Déplacer la tête de lecture (Alt : 0,1 s ; Ctrl ou Cmd : 10 s)'],
-    ['Maj + flèches', 'Sélectionner'], ['Flèches haut et bas', 'Timeline précédente ou suivante'], ['Début / Fin', 'Début / fin du montage'],
-    ['Page précédente / suivante', 'Marqueur précédent / suivant'], ['Échap', 'Effacer la sélection'],
-    ['Suppr', 'Timeline générale : couper ; piste : silence'], ['+ / − / 0', 'Zoom avant / arrière / tout afficher (Alt : toutes)'],
-    ['Touche Menu ou Maj + F10', 'Menu contextuel'],
+    ['Espace ou Entrée', 'Lire / pause'], ['Flèches gauche et droite', 'Déplacer la tête de lecture (réglable : 0,5, 1, 2 ou 5 s ; Alt : 0,1 s ; Ctrl ou Cmd : 10 s)'],
+    ['Maj + flèches', 'Sélectionner'], ['Flèches haut et bas', 'Timeline précédente ou suivante'], ['Alt + flèches haut et bas', 'Hauteur de la timeline'],
+    [isMac ? 'Début / Fin (Fn + flèche gauche / droite)' : 'Début / Fin', 'Début / fin du montage'],
+    [isMac ? 'Page précédente / suivante (Fn + flèche haut / bas)' : 'Page précédente / suivante', 'Marqueur précédent / suivant'],
+    ['[ / ]', 'Modification précédente / suivante'], ['Échap', 'Effacer la sélection'],
+    [isMac ? 'Suppr ou Retour arrière' : 'Suppr', 'Timeline générale : couper ; piste : silence'], ['+ / − / 0', 'Zoom avant / arrière / tout afficher (Alt : toutes)'],
+    ['Touche Menu ou Maj + F10', 'Menu contextuel'], ['F6 / Maj + F6', 'Panneau suivant / précédent'],
   ];
   const FIXED_COMBOS = new Set([' ', 'Enter', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown', 'Escape', 'Delete', 'Backspace', '+', '=', '-', '_', '0', 'ContextMenu', 'Tab']);
   const effKey = (x) => (prefs.keys && Object.prototype.hasOwnProperty.call(prefs.keys, x.id) ? prefs.keys[x.id] : x.key);
@@ -1638,7 +1641,7 @@ const PostUI = (() => {
       { id: 'compare', label: 'Écouter sans les traitements (avant) (C)', checked: compareBefore },
       { id: 'position', label: 'Annoncer la position (P)' },
     );
-    const choice = await studio.post.context(items);
+    const choice = await postContext(items);
     focusBody(id);
     if (choice) runAction(choice, id);
   }
@@ -2001,10 +2004,16 @@ const PostUI = (() => {
     });
   }
 
+  // Menus contextuels : noms des touches du système (Cmd et Option sur Mac).
+  const adaptItems = (items) => items.map((it) => ({ ...it, ...(it.label ? { label: Keys.adapt(it.label) } : {}), ...(it.submenu ? { submenu: adaptItems(it.submenu) } : {}) }));
+  function postContext(items) { return studio.post.context(adaptItems(items)); }
+
   // ---------- Boutons à icônes, info-bulles ----------
   // Chaque bouton a un nom complet (avec son raccourci) lu par VoiceOver / NVDA, et une
   // info-bulle visible au survol de la souris comme au passage du clavier.
   function decorate(root) {
+    for (const b of root.querySelectorAll('[aria-label]')) { const a = b.getAttribute('aria-label'); const x = Keys.adapt(a); if (x !== a) b.setAttribute('aria-label', x); }
+    for (const b of root.querySelectorAll('[data-tip]')) b.dataset.tip = Keys.adapt(b.dataset.tip);
     for (const elx of root.querySelectorAll('[data-icon]')) {
       if (elx.querySelector(':scope > svg.ico')) continue;
       elx.insertAdjacentHTML('afterbegin', icon(elx.dataset.icon));
@@ -2012,6 +2021,7 @@ const PostUI = (() => {
   }
   function setIb(btn, label, ico) {
     if (!btn) return;
+    label = Keys.adapt(label);
     btn.setAttribute('aria-label', label);
     btn.dataset.tip = label;
     const l = btn.querySelector('.lbl');
@@ -2113,7 +2123,7 @@ const PostUI = (() => {
     focusPanel(list[(i + dir + list.length) % list.length]);
   }
   async function panelMenu(id) {
-    const choice = await studio.post.context(Layout.menuItems(id));
+    const choice = await postContext(Layout.menuItems(id));
     if (choice === 'hide' && id === 'transport') setTransport(false);
     else Layout.runMenu(id, choice);
   }

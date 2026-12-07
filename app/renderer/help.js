@@ -1,6 +1,6 @@
 // Aide : manuel intégré (hors ligne), recherche de fonction, aide contextuelle (F1),
 // raccourcis personnalisables et nouveautés affichées une seule fois.
-/* global MANUAL, studio, PostUI */
+/* global MANUAL, studio, PostUI, Keys */
 /* exported Help */
 
 const Help = (() => {
@@ -91,10 +91,10 @@ const Help = (() => {
 
   // ---------- Rechercher une fonction ----------
   let commands = [];
-  const showAcc = (a) => (a ? a.replace('CmdOrCtrl', isMac ? 'Cmd' : 'Ctrl').replace(/Shift/g, 'Maj').replace(/\+/g, ' + ') : '');
+  const showAcc = (a) => Keys.accel(a, isMac);
   async function loadCommands() {
-    const menu = (await studio.commands()).map((c) => ({ ...c, keys: showAcc(c.accelerator), kind: 'menu' }));
-    const timeline = PostUI.keymap().map((k) => ({ action: 'key:' + k.id, label: k.label, menu: 'Post-production › Timeline', keys: k.key.replace(/\+/g, ' + '), kind: 'key', key: k.key, defaultKey: k.defaultKey, id: k.id }));
+    const menu = (await studio.commands()).map((c) => ({ ...c, label: Keys.adapt(c.label, isMac), keys: showAcc(c.accelerator), kind: 'menu' }));
+    const timeline = PostUI.keymap().map((k) => ({ action: 'key:' + k.id, label: Keys.adapt(k.label, isMac), menu: 'Post-production › Timeline', keys: Keys.adapt(k.key.replace(/\+/g, ' + '), isMac), kind: 'key', key: k.key, defaultKey: k.defaultKey, id: k.id }));
     commands = menu.concat(timeline);
     return commands;
   }
@@ -210,7 +210,7 @@ const Help = (() => {
     for (const [title, list] of groups) {
       const h = document.createElement('h3'); h.textContent = title;
       const ul = document.createElement('ul');
-      for (const [k, label] of list) { const li = document.createElement('li'); const kb = document.createElement('kbd'); kb.textContent = k; li.append(kb, ' : ' + label); ul.appendChild(li); }
+      for (const [k, label] of list) { const li = document.createElement('li'); const kb = document.createElement('kbd'); kb.textContent = Keys.adapt(k, isMac); li.append(kb, ' : ' + Keys.adapt(label, isMac)); ul.appendChild(li); }
       box.append(h, ul);
     }
   }
@@ -225,6 +225,7 @@ const Help = (() => {
     <li>Timelines : hauteur propre à chacune (Alt + flèches), « Ajuster toutes les timelines à la fenêtre », mode compact, règle graduée, version brute ou filtrée dans le nom.</li>
     <li>« Ajouter une séance ou des fichiers à la suite » (après un arrêt) : chaque fichier va sur la timeline de la bonne personne, d'après son prénom.</li>
     <li>Coupes et insertions visibles sur toutes les timelines, [ et ] pour aller de l'une à l'autre, « Liste des modifications » pour en retirer une seule.</li>
+    <li>Raccourcis, info-bulles et manuel adaptés à votre ordinateur : Cmd et Option sur Mac (avec Fn + flèches pour Début, Fin et Page précédente / suivante), Ctrl et Alt sur Windows.</li>
     <li>Un générique inséré depuis la timeline générale va sur les timelines choisies : image et son sur les vidéos, son seul sur les pistes audio.</li></ul>
     <p>Grosse mise à jour : l'onglet <strong>Post-production</strong> permet de monter, d'habiller et de publier vos podcasts dans l'app, au clavier, avec VoiceOver ou NVDA. Les fichiers d'origine ne sont jamais modifiés et tout s'annule.</p>
     <h3>Montage et son</h3>
@@ -245,7 +246,7 @@ const Help = (() => {
     <ul><li>Manuel intégré, F1 sur n'importe quel élément, « Rechercher une fonction » (${isMac ? 'Cmd' : 'Ctrl'} + Maj + F), raccourcis personnalisables (menu Aide).</li></ul>
     <p>Ces nouveautés restent disponibles dans Aide › Nouveautés de cette version.</p>`;
   function openNotes() {
-    $('notes-content').innerHTML = NOTES_HTML;
+    $('notes-content').innerHTML = Keys.adapt(NOTES_HTML, isMac);
     $('notes-dialog').showModal();
     $('notes-title').focus();
   }

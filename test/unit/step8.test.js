@@ -118,3 +118,21 @@ test('Icônes : toutes celles utilisées existent, boutons nommés', () => {
   for (const m of html.matchAll(/<button[^>]*class="ib[^"]*"[^>]*>/g)) assert.match(m[0], /aria-label="[^"]+"/, m[0]);
   assert.ok(fs.existsSync(path.join(root, 'app/renderer/LICENSE-lucide.txt')));
 });
+
+test('Raccourcis : noms des touches selon le système (manuel et listes)', async () => {
+  const Keys = require(path.join(root, 'shared/keys.js'));
+  assert.strictEqual(Keys.adapt('Cmd/Ctrl + Alt + E', true), 'Cmd + Option + E');
+  assert.strictEqual(Keys.adapt('Cmd/Ctrl + Alt + E', false), 'Ctrl + Alt + E');
+  assert.strictEqual(Keys.adapt('Revenir au début (Début)', true), 'Revenir au début (Fn + flèche gauche)');
+  assert.strictEqual(Keys.adapt('Touche Menu ou Maj + F10', true), 'Ctrl-clic ou VO + Maj + M (VoiceOver)');
+  assert.strictEqual(Keys.accel('CmdOrCtrl+Shift+Alt+K', true), 'Cmd + Maj + Option + K');
+  assert.strictEqual(Keys.accel('CmdOrCtrl+Shift+Alt+K', false), 'Ctrl + Maj + Alt + K');
+  const md = fs.readFileSync(path.join(root, 'docs/manuel.md'), 'utf8');
+  const { text } = await import(path.join(root, 'scripts/build-manual.mjs'));
+  const win = text(md, false), mac = text(md, true);
+  assert.ok(!/\bCmd\b|\bOption \+|Fn \+/.test(win), 'aucune touche Mac dans le manuel Windows');
+  assert.ok(!/\bAlt\b|Ctrl \+ Y|\bCtrl \+/.test(mac), 'aucune touche Windows dans le manuel Mac');
+  assert.match(mac, /Cmd \+ Maj \+ Z : Rétablir/);
+  assert.match(win, /Ctrl \+ Y : Rétablir/);
+  assert.match(mac, /Fn \+ flèche gauche/);
+});

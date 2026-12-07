@@ -5,15 +5,16 @@
 
 - Les fichiers d'origine ne sont jamais modifiés : le montage est gardé dans un projet.
 - Tout est facultatif : chaque traitement est une option, et vos derniers choix sont repris.
-- Chaque fonction est dans un menu de la barre de menus et dans le menu contextuel (clic droit, touche Menu, ou Maj + F10).
-- Pour trouver une fonction par son nom : Aide › Rechercher une fonction (Ctrl + Maj + F, ou Cmd + Maj + F sur Mac).
+- Chaque fonction est dans un menu de la barre de menus et dans le menu contextuel (clic droit, touche Menu ou Maj + F10).
+- Pour trouver une fonction par son nom : Aide › Rechercher une fonction (Cmd/Ctrl + Maj + F).
 - Sur n'importe quel élément ou fenêtre, F1 ouvre ce manuel à la bonne page.
 
 ## Aide et raccourcis {#aide}
 - **Rechercher une fonction** (Ctrl/Cmd + Maj + F) : tapez quelques lettres (par exemple « sous-titres », « flou », « couper ») ; la liste ne garde que les fonctions correspondantes, avec leur raccourci. Entrée lance la fonction choisie.
 - **F1** : aide sur l'élément ou la fenêtre où vous êtes.
-- **Manuel** (Aide › Manuel d'utilisation) : sommaire, titres pour naviguer (touche H avec NVDA, VO + Cmd + H avec VoiceOver) et recherche dans tout le manuel.
-- **Raccourcis clavier** : Aide › Liste des raccourcis clavier. Pour les changer : Aide › Personnaliser les raccourcis. Choisissez la fonction, « Modifier », puis appuyez sur la nouvelle combinaison (Échap pour annuler). Si elle est déjà prise, l'autre fonction perd la sienne (c'est annoncé). « Remettre celui d'origine » et « Tout remettre d'origine » sont disponibles. Les touches de déplacement dans les timelines (flèches, Début, Fin, Espace, Page précédente et suivante) ne changent pas.
+[Windows] - **Manuel** (Aide › Manuel d'utilisation) : sommaire, titres pour naviguer (touche H avec NVDA) et recherche dans tout le manuel.
+[Mac] - **Manuel** (Aide › Manuel d'utilisation) : sommaire, titres pour naviguer (VO + Cmd + H avec VoiceOver) et recherche dans tout le manuel.
+- **Raccourcis clavier** : Aide › Liste des raccourcis clavier (adaptée à votre ordinateur, Mac ou Windows, comme ce manuel). Pour les changer : Aide › Personnaliser les raccourcis. Choisissez la fonction, « Modifier », puis appuyez sur la nouvelle combinaison (Échap pour annuler). Si elle est déjà prise, l'autre fonction perd la sienne (c'est annoncé). « Remettre celui d'origine » et « Tout remettre d'origine » sont disponibles. Les touches de déplacement dans les timelines (flèches, Début, Fin, Espace, Page précédente et suivante) ne changent pas.
 - **Nouveautés** : affichées une seule fois après une grosse mise à jour ; relisibles par Aide › Nouveautés.
 
 # Production
@@ -51,7 +52,7 @@ La mise en relation avec les invités passe par un petit service gratuit chez Cl
 ## Accéder à la post-production {#post-acces}
 
 - Onglets « Production » et « Post-production » en haut de la fenêtre.
-- Ou menu Affichage, ou Cmd + 2 sur Mac / Ctrl + 2 sur Windows (Cmd/Ctrl + 1 pour revenir).
+- Ou menu Affichage, ou Cmd/Ctrl + 2 (Cmd/Ctrl + 1 pour revenir).
 
 ## Ouvrir un montage {#post-ouvrir}
 
@@ -95,15 +96,17 @@ Pour continuer le montage sur un autre ordinateur (Mac ou Windows) : Fichier ›
 
 ## Clavier dans une timeline {#post-clavier}
 Raccourcis d'origine ; ceux des lettres et des menus peuvent être changés (Aide › Personnaliser les raccourcis).
+[Windows] Version Windows de ce manuel : les raccourcis utilisent Ctrl et Alt.
+[Mac] Version Mac de ce manuel : les raccourcis utilisent Cmd et Option. Sur un clavier de Mac sans touches Début, Fin, Page précédente, Page suivante et Suppr : Début = Fn + flèche gauche, Fin = Fn + flèche droite, Page précédente = Fn + flèche haut, Page suivante = Fn + flèche bas, Suppr = Retour arrière (ou Fn + Retour arrière). Menu contextuel : Ctrl-clic, ou VO + Maj + M avec VoiceOver.
 
 - **Espace ou Entrée** : Lire / pause (la sélection si elle existe, sinon depuis la tête)
 - **J / K / L** : Lecture arrière / pause / lecture avant (appuyer encore : plus vite)
-- **Flèches gauche, droite** : Déplacer la tête de lecture (1 s par défaut, réglable ; avec Alt : 0,1 s ; avec Ctrl, ou Cmd sur Mac : 10 s)
+- **Flèches gauche, droite** : Déplacer la tête de lecture (1 s par défaut, réglable à 0,5, 1, 2 ou 5 s ; avec Alt : 0,1 s ; avec Cmd/Ctrl : 10 s)
 - **Maj + flèches** : Sélectionner
 - **Début / Fin** : Début / fin du montage (avec Maj : sélectionner jusque-là)
 - **A / B / Échap** : Tout sélectionner / entre deux marqueurs / effacer la sélection
 - **M / Maj + M** : Marqueur de montage / chapitre (avec un titre)
-Page précédente/suivante . Marqueur précédent / suivant
+- **Page précédente / suivante** : Marqueur précédent / suivant
 - **Maj + X** : Supprimer le marqueur le plus proche
 - **[ / ]** : Modification précédente / suivante (coupe, insertion…), annoncée
 - **Alt + flèche bas / haut** : Agrandir / réduire la hauteur de cette timeline
@@ -113,9 +116,10 @@ Page précédente/suivante . Marqueur précédent / suivant
 - **Suppr** : Timeline générale : COUPER sur toutes les pistes ; piste : silence
 - **+ / − / 0** : Zoom avant / arrière / tout afficher (avec Alt : toutes les timelines)
 - **V / I / P** : Forme d'onde ou spectrogramme / exclure la piste / annoncer la position
-- **Touche Menu, Maj + F10** : Menu contextuel avec toutes les options (aussi clic droit)
+- **Touche Menu ou Maj + F10** : Menu contextuel avec toutes les options (aussi clic droit)
 - **Cmd/Ctrl + Z** : Annuler (le nom de l'action est dans le menu Édition)
-Cmd + Maj + Z / Ctrl + Y . Rétablir
+[Mac] - **Cmd + Maj + Z** : Rétablir
+[Windows] - **Ctrl + Y** : Rétablir
 - **Cmd/Ctrl + S** : Enregistrer ; Cmd/Ctrl + Maj + S : nouvelle version
 - **C** : Écouter sans les traitements (avant) / avec (après)
 - **Cmd/Ctrl + I** : Insérer un fichier (générique, jingle, musique)
@@ -193,8 +197,7 @@ changez pas le volume.
 ## Menu Vidéo : effets, multicaméra, habillage, formats {#video}
 
 Tout est facultatif et réversible (Annuler) ; les vidéos d'origine ne sont jamais modifiées.
-Chaque fonction est dans le menu Vidéo de la barre de menus ET dans le clic droit (ou touche
-Menu, ou Maj + F10) › sous-menu « Vidéo ». Vos derniers choix sont repris à chaque fois.
+Chaque fonction est dans le menu Vidéo de la barre de menus ET dans le clic droit (ou touche Menu ou Maj + F10) › sous-menu « Vidéo ». Vos derniers choix sont repris à chaque fois.
 
 - Aperçu de l'image (Ctrl/Cmd + Alt + P) : 5 secondes à partir de la tête de lecture, avec tous les effets, sans le son. Bouton « Aperçu » aussi dans chaque fenêtre.
 - Effets de la vidéo (Ctrl/Cmd + Alt + F), pour la vidéo choisie :
@@ -218,7 +221,7 @@ Aussi au clic droit › sous-menu « Texte et repérage ». Choix mémorisés.
 
 - Transcrire (Ctrl/Cmd + Alt + W) : Whisper écrit ce qui est dit, piste par piste (on sait donc qui parle). Tout se passe sur l'ordinateur : gratuit, sans compte, rien n'est envoyé.
   - Modèle : « Rapide » (190 Mo), « Recommandé » (550 Mo) ou « Le plus précis » (1,6 Go). Il se télécharge UNE fois (bouton « Télécharger ce modèle », progression annoncée), puis reste sur l'ordinateur. Bouton pour le supprimer si besoin de place.
-  - Vitesse : sur le Mac M2 de Justine, la carte graphique travaille (bien plus rapide que la durée du son). Sur Windows, c'est le processeur : à peu près la durée du son avec le modèle recommandé.
+  - Vitesse : sur le Mac M2 de Justine, la carte graphique travaille (bien plus rapide que la durée du son). Sur Windows, la carte graphique la plus puissante est utilisée (Vulkan), sinon le processeur (à peu près la durée du son avec le modèle recommandé).
   - Langue (français par défaut, ou détection automatique), pistes à transcrire, option « Écrire aussi les hésitations » (pour les repérer ensuite).
   - On peut fermer la fenêtre et continuer : l'avancement (25, 50, 75 %) et la fin sont annoncés. Les phrases que Whisper invente parfois dans les silences (« Sous-titrage… ») sont repérées et exclues des sous-titres.
 - Texte de l'épisode et sous-titres (Ctrl/Cmd + Alt + L) : liste des passages dans l'ordre du montage (heure, personne, texte). Taper un mot dans « Rechercher » ne garde que les passages qui le contiennent ; Entrée va à ce moment ; « Écouter ce passage » ; « Corriger » puis « Enregistrer la correction » ; « Exclure des sous-titres ». Les coupes et passages insérés sont pris en compte. Exports : sous-titres .srt (YouTube) ou WebVTT, texte de l'épisode (.txt, une prise de parole par paragraphe avec l'heure). Les « euh » n'y figurent pas.
