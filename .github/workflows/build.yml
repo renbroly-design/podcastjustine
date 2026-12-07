@@ -130,6 +130,9 @@ jobs:
           name: AContreCliches-Studio-${{ matrix.name }}
           path: ${{ matrix.pattern }}
           if-no-files-found: error
+          # Copie de travail seulement (les installateurs sont dans les versions publiées) :
+          # gardée 1 jour pour ne pas remplir le stockage GitHub.
+          retention-days: 1
 
   # Publie même si une seule des deux fabrications a réussi (ex. machines Mac indisponibles).
   release:
