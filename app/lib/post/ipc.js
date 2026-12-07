@@ -320,6 +320,102 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
     return libList();
   });
 
+  // ---------- Publication sur YouTube ----------
+  const YT = require('../youtube').create({
+    store: {
+      get: () => ({ clientId: config.get('ytClientId', ''), clientSecret: config.get('ytClientSecret', ''), refreshToken: config.get('ytRefresh', ''), channel: config.get('ytChannel', '') }),
+      set: (patch) => {
+        const m = { clientId: 'ytClientId', clientSecret: 'ytClientSecret', refreshToken: 'ytRefresh', channel: 'ytChannel' };
+        config.set(Object.fromEntries(Object.entries(patch).map(([k, v]) => [m[k], v])));
+      },
+    },
+    fetch: (...a) => require('electron').net.fetch(...a),
+    openExternal: (u) => require('electron').shell.openExternal(u),
+    log: plog,
+  });
+  let ytJob = null;
+  ipcMain.handle('post:ytStatus', () => ({ ...YT.status(), clientId: config.get('ytClientId', '') }));
+  ipcMain.handle('post:ytSetup', (_e, clientId, clientSecret) => {
+    const id = String(clientId || '').trim(), sec = String(clientSecret || '').trim();
+    if (!/\.apps\.googleusercontent\.com$/.test(id)) return { ok: false, message: "L'identifiant client doit se terminer par « .apps.googleusercontent.com »." };
+    if (!sec && !config.get('ytClientSecret', '')) return { ok: false, message: 'Le code secret du client est vide.' };
+    config.set({ ytClientId: id, ...(sec ? { ytClientSecret: sec } : {}) });
+    plog('youtube : projet Google Cloud renseigné');
+    return { ok: true, ...YT.status() };
+  });
+  ipcMain.handle('post:ytConnect', async () => {
+    try { const r = await YT.connect(); return { ok: true, ...r, ...YT.status() }; } catch (err) { return fail(err, 'connexion à YouTube'); }
+  });
+  ipcMain.handle('post:ytDisconnect', () => { YT.disconnect(); plog('youtube : déconnecté'); return YT.status(); });
+  ipcMain.handle('post:ytPickVideo', async () => {
+    const r = await dialog.showOpenDialog(win(), { title: 'Vidéo à publier sur YouTube', defaultPath: current ? path.join(path.dirname(current), 'Exports') : undefined, properties: ['openFile'], filters: [{ name: 'Vidéos', extensions: ['mp4', 'mov', 'mkv', 'webm', 'm4v'] }] });
+    return r.canceled ? null : r.filePaths[0];
+  });
+  ipcMain.handle('post:ytPickImage', async () => {
+    const r = await dialog.showOpenDialog(win(), { title: 'Miniature (JPG ou PNG, 1280 × 720, moins de 2 Mo)', defaultPath: current ? path.join(path.dirname(current), 'Exports') : undefined, properties: ['openFile'], filters: [{ name: 'Images', extensions: ['jpg', 'jpeg', 'png'] }] });
+    return r.canceled ? null : r.filePaths[0];
+  });
+  ipcMain.handle('post:ytUpload', async (e, opts) => {
+    if (ytJob) return { ok: false, message: 'Un envoi est déjà en cours.' };
+    ytJob = { canceled: false };
+    try {
+      if (!opts.file || !fs.existsSync(opts.file)) throw new Error('Vidéo introuvable.');
+      const r = await YT.upload(opts, (ratio) => { if (!e.sender.isDestroyed()) e.sender.send('post:progress', 'youtube', ratio, ''); }, ytJob);
+      return { ok: true, ...r };
+    } catch (err) { return fail(err, 'publication sur YouTube'); } finally { ytJob = null; }
+  });
+  ipcMain.handle('post:ytCancel', () => { if (ytJob) ytJob.canceled = true; return true; });
+  ipcMain.handle('post:openUrl', (_e, url) => { if (/^https:\/\/(youtu\.be|www\.youtube\.com|studio\.youtube\.com|console\.cloud\.google\.com)\//.test(url)) require('electron').shell.openExternal(url); return true; });
+
+  // ---------- Modèles d'épisode ----------
+  // Un modèle garde l'habillage habituel (génériques de début et de fin, logo, transitions,
+  // fondus, réglages d'export). Ses fichiers sont copiés dans le dossier de l'app.
+  const tplDir = path.join(app.getPath('userData'), 'modeles-episode');
+  const tplList = () => (config.get('episodeTemplates', []) || []).filter((t) => t && t.id);
+  ipcMain.handle('post:tplList', () => ({ list: tplList(), auto: config.get('episodeTemplateAuto', '') || '' }));
+  ipcMain.handle('post:tplSave', (_e, tpl) => {
+    try {
+      if (!current) return { ok: false, message: 'Aucun projet ouvert.' };
+      const id = tpl.id || 't' + Date.now().toString(36);
+      const dir = path.join(tplDir, id);
+      fs.mkdirSync(dir, { recursive: true });
+      const keep = (rel) => {
+        if (!rel) return rel;
+        const src = P.trackPath(current, rel);
+        if (!fs.existsSync(src)) return null;
+        let dest = path.join(dir, path.basename(src));
+        for (let i = 2; fs.existsSync(dest) && fs.statSync(dest).size !== fs.statSync(src).size; i++) dest = path.join(dir, `${i}-${path.basename(src)}`);
+        if (!fs.existsSync(dest)) fs.copyFileSync(src, dest);
+        return dest;
+      };
+      const item = {
+        ...tpl, id,
+        clips: (tpl.clips || []).map((c) => ({ ...c, file: keep(c.file) })).filter((c) => c.file),
+        dress: tpl.dress ? { ...tpl.dress, logo: tpl.dress.logo ? { ...tpl.dress.logo, image: keep(tpl.dress.logo.image) } : undefined } : undefined,
+      };
+      config.set({ episodeTemplates: [...tplList().filter((t) => t.id !== id), item] });
+      plog(`modèle d'épisode enregistré : ${item.name} (${item.clips.length} fichier(s))`);
+      return { ok: true, item, list: tplList() };
+    } catch (err) { return fail(err, "modèle d'épisode"); }
+  });
+  ipcMain.handle('post:tplRemove', (_e, id) => {
+    config.set({ episodeTemplates: tplList().filter((t) => t.id !== id) });
+    if (config.get('episodeTemplateAuto', '') === id) config.set({ episodeTemplateAuto: '' });
+    try { fs.rmSync(path.join(tplDir, id), { recursive: true, force: true }); } catch (e) { /* déjà supprimé */ }
+    return { list: tplList(), auto: config.get('episodeTemplateAuto', '') || '' };
+  });
+  ipcMain.handle('post:tplAuto', (_e, id) => { config.set({ episodeTemplateAuto: id || '' }); return id || ''; });
+  // Image d'un modèle copiée dans le projet ouvert (comme une image choisie à la main).
+  ipcMain.handle('post:tplImage', (_e, abs) => {
+    if (!current || !abs || !fs.existsSync(abs)) return null;
+    const dir = path.join(path.dirname(current), 'images');
+    fs.mkdirSync(dir, { recursive: true });
+    let dest = path.join(dir, path.basename(abs));
+    for (let i = 2; fs.existsSync(dest) && fs.statSync(dest).size !== fs.statSync(abs).size; i++) dest = path.join(dir, `${i}-${path.basename(abs)}`);
+    if (!fs.existsSync(dest)) fs.copyFileSync(abs, dest);
+    return P.relTo(current, dest);
+  });
+
   // Voix off : version filtrée (anti-bruit, volume) créée comme pour les pistes de séance.
   ipcMain.handle('post:denoiseVoice', async (e, rel) => {
     try {

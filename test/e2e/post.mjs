@@ -112,7 +112,7 @@ try {
   await page.waitForFunction(() => document.querySelector('#notes-dialog').open, { timeout: 15000, polling: 200 });
   check(/Post-production/.test(await page.$eval('#notes-content', (d) => d.textContent)), 'Nouveautés affichées au premier lancement');
   await page.$eval('#notes-dialog form button[value="close"]', (b) => b.click());
-  check(JSON.parse(fs.readFileSync(join(userData, 'reglages.json'), 'utf8')).notesSeen === 'post-production-2026-12-b', 'Nouveautés marquées comme vues (plus affichées ensuite)');
+  check(JSON.parse(fs.readFileSync(join(userData, 'reglages.json'), 'utf8')).notesSeen === 'post-production-2026-12-c', 'Nouveautés marquées comme vues (plus affichées ensuite)');
   await click('#tab-post');
   await wait(() => !document.querySelector('#post-panel').hidden);
   check(true, 'Onglet Post-production affiché');
@@ -890,6 +890,105 @@ try {
   await page.$eval('#post-undo', (b) => b.click());
   await sleep(400);
   check(!(await state()).project.tracks.some((t) => t.name === 'Inès'), 'Annuler retire la suite en une fois');
+
+
+  // ===== Montage par le texte, extraits, Chef assistant, modèles, coupes adoucies, YouTube =====
+  await wait(() => !!document.querySelector('#post-dock #post-te-text') && document.querySelector('#post-te-text').value.length > 10);
+  const teText = await page.$eval('#post-te-text', (t) => t.value);
+  check(/bienvenue/.test(teText) && / : /.test(teText), `Montage par le texte : panneau affiché (${teText.slice(0, 70).replace(/\n/g, ' ')}…)`);
+  v5 = await axeOn('#post-text-panel');
+  check(v5.length === 0, `Accessibilité du montage par le texte${v5.length ? ' → ' + v5.join(' | ') : ''}`);
+  const nPod = (teText.match(/podcast/g) || []).length;
+  const cutsTe = (await st5()).cuts.length;
+  await page.$eval('#post-te-text', (t) => { const i = t.value.indexOf('podcast'); t.focus(); t.setSelectionRange(i, i + 7); });
+  await key('Delete');
+  await sleep(500);
+  const teText2 = await page.$eval('#post-te-text', (t) => t.value);
+  check((await st5()).cuts.length > cutsTe && (teText2.match(/podcast/g) || []).length < nPod && /Coupé|Coupe par le texte/.test(await announced()), `Suppr sur un mot sélectionné : coupé sur toutes les pistes (${(await announced()).slice(0, 80)})`);
+  await page.$eval('#post-undo', (b) => b.click());
+  await sleep(400);
+  check((await st5()).cuts.length === cutsTe && ((await page.$eval('#post-te-text', (t) => t.value)).match(/podcast/g) || []).length === nPod, 'Annuler : le mot revient dans le texte et le son');
+  await page.evaluate(() => PostUI.menu('cut-fillers'));
+  await sleep(400);
+  check(/hésitation/.test(await announced()), `Couper toutes les hésitations : ${(await announced()).slice(0, 90)}`);
+  if ((await st5()).cuts.length > cutsTe) { await page.$eval('#post-undo', (b) => b.click()); await sleep(300); }
+  await page.evaluate(() => PostUI.menu('toggle-text-edit'));
+  await sleep(300);
+  check(await page.evaluate(() => !document.querySelector('#post-dock #post-te-text')) && cfgNow().textEdit === false, 'Montage par le texte désactivable (option retenue)');
+  await page.evaluate(() => PostUI.menu('toggle-text-edit'));
+  await sleep(300);
+  // Extrait pour les réseaux depuis le texte.
+  await page.$eval('#post-te-text', (t) => { const i = t.value.indexOf('Bonjour'); t.focus(); t.setSelectionRange(i, i + 30); });
+  await page.evaluate(() => PostUI.menu('clip'));
+  await wait(() => document.querySelector('#post-video-dialog').open);
+  const clipUi = await page.evaluate(() => ({ sel: document.querySelector('#vx-range-sel').checked, aspect: document.querySelector('#vx-aspect').value, subs: document.querySelector('#vx-subs').value, title: document.querySelector('#vx-title-input').value }));
+  check(clipUi.sel && clipUi.aspect === '9:16' && clipUi.subs === 'burn' && /extrait/.test(clipUi.title), `Extrait pour les réseaux : sélection, vertical 9:16, sous-titres incrustés (${clipUi.title})`);
+  await page.$eval('#vx-form', (f) => f.closest('dialog').close());
+  // Chef assistant.
+  check(await page.$eval('#chef-btn', (b) => /Chef assistant/.test(b.textContent) && /Chef assistant/.test(b.getAttribute('aria-label')) && !!b.querySelector('img[alt=""]')), 'Bouton « Chef assistant » (logo + nom) en haut de la fenêtre');
+  await page.$eval('#chef-btn', (b) => b.click());
+  await wait(() => document.querySelector('#chef-dialog').open && document.activeElement.id === 'chef-input');
+  await page.type('#chef-input', 'comment enlever un bout ?');
+  await key('Enter');
+  await sleep(300);
+  const chef1 = await page.$eval('#chef-log', (l) => l.lastElementChild.textContent);
+  check(/[Cc]oup/.test(chef1) && /Ouvrir le manuel/.test(chef1), `Chef assistant comprend « enlever un bout » : ${chef1.slice(0, 160)}`);
+  await page.type('#chef-input', 'je voudrais voir la liste des modifs');
+  await key('Enter');
+  await sleep(300);
+  const chef2 = await page.$eval('#chef-log', (l) => l.lastElementChild.textContent);
+  check(/Liste des modifications/.test(chef2) && /Lancer/.test(chef2), `Chef assistant propose la fonction et son raccourci : ${chef2.slice(0, 160)}`);
+  v5 = await axeOn('#chef-dialog');
+  check(v5.length === 0, `Accessibilité du Chef assistant${v5.length ? ' → ' + v5.join(' | ') : ''}`);
+  await page.evaluate(() => [...document.querySelectorAll('#chef-log .chef-msg:last-child button')].find((b) => /Lancer : Liste des modifications/.test(b.textContent)).click());
+  await wait(() => !document.querySelector('#chef-dialog').open && document.querySelector('#post-changes-dialog').open);
+  check(true, '« Lancer » ouvre la fonction (Liste des modifications)');
+  await page.$eval('#post-changes-dialog button[value="close"]', (b) => b.click());
+  // Modèles d'épisode.
+  await page.evaluate(() => PostUI.menu('templates'));
+  await wait(() => document.querySelector('#tpl-dialog').open);
+  v5 = await axeOn('#tpl-dialog');
+  check(v5.length === 0, `Accessibilité des modèles d'épisode${v5.length ? ' → ' + v5.join(' | ') : ''}`);
+  check(/début : /.test(await page.$eval('#tpl-summary', (p) => p.textContent)), `Modèle tiré du projet : ${await page.$eval('#tpl-summary', (p) => p.textContent)}`);
+  await page.$eval('#tpl-name', (i) => { i.value = 'Épisode classique'; });
+  await page.$eval('#tpl-save', (b) => b.click());
+  await wait(() => document.querySelectorAll('#tpl-list option').length === 1);
+  const nTr = (await st5()).tracks.length;
+  const hLen = await page.evaluate(() => PostUI._state().history || 0);
+  await page.$eval('#tpl-auto', (c) => c.click());
+  await sleep(200);
+  check(JSON.parse(fs.readFileSync(join(userData, 'reglages.json'), 'utf8')).episodeTemplateAuto, 'Modèle appliqué automatiquement aux nouvelles séances (retenu)');
+  await page.$eval('#tpl-apply', (b) => b.click());
+  await page.waitForFunction(() => /Modèle d'épisode « Épisode classique »/.test(document.querySelector('#post-undo').getAttribute('aria-label')), { timeout: 30000, polling: 300 });
+  const nTr2 = (await st5()).tracks.length;
+  check(nTr2 > nTr && /Annuler : Modèle d'épisode/.test(await page.$eval('#post-undo', (b) => b.getAttribute('aria-label'))), `Modèle appliqué en une seule étape (${nTr2 - nTr} fichier(s) ajouté(s))`);
+  await page.$eval('#post-undo', (b) => b.click());
+  await sleep(400);
+  check((await st5()).tracks.length === nTr, 'Annuler retire tout le modèle en une fois');
+  void hLen;
+  // Coupes adoucies.
+  await page.evaluate(() => PostUI.menu('smooth-cuts'));
+  await sleep(200);
+  check(((await st5()).vfx || {}).transition && (await st5()).vfx.transition.kind === 'smooth', 'Coupes adoucies activées (export vidéo)');
+  await page.evaluate(() => PostUI.menu('smooth-cuts'));
+  // YouTube.
+  await page.evaluate(() => PostUI.menu('youtube'));
+  await wait(() => document.querySelector('#yt-dialog').open);
+  v5 = await axeOn('#yt-dialog');
+  check(v5.length === 0, `Accessibilité de « Publier sur YouTube »${v5.length ? ' → ' + v5.join(' | ') : ''}`);
+  check(/Pas encore reliée/.test(await page.$eval('#yt-conn', (p) => p.textContent)) && await page.$eval('#yt-go', (b) => b.disabled), 'YouTube : pas encore reliée, « Publier » inactif');
+  await page.$eval('#yt-client-id', (i) => { i.value = 'pas-un-identifiant'; });
+  await page.$eval('#yt-save-setup', (b) => b.click());
+  await sleep(200);
+  check(/apps\.googleusercontent\.com/.test(await announced()), 'Identifiant client vérifié');
+  await page.$eval('#yt-client-id', (i) => { i.value = '123-test.apps.googleusercontent.com'; });
+  await page.$eval('#yt-client-secret', (i) => { i.value = 'valeur-de-test'; });
+  await page.$eval('#yt-save-setup', (b) => b.click());
+  await sleep(300);
+  const ytCfg = fs.readFileSync(join(userData, 'reglages.json'), 'utf8');
+  check(/Pas encore connectée/.test(await page.$eval('#yt-conn', (p) => p.textContent)) && /"ytClientSecret": \{\s*"(enc|plain)"/.test(ytCfg), `Projet Google enregistré, code secret rangé comme les autres secrets (${/"enc"/.test(ytCfg) ? 'chiffré' : 'trousseau du système absent dans ce test : en clair, comme les jetons Cloudflare'})`);
+  check(/Chapitres :\n00:00/.test(await page.$eval('#yt-desc', (t) => t.value)), 'Description YouTube avec les chapitres');
+  await page.$eval('#yt-form button[value="close"]', (b) => b.click());
 
   // Rapport de diagnostic.
   await page.evaluate(() => PostUI.menu('diagnostic'));

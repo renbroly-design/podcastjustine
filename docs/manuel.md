@@ -9,6 +9,13 @@
 - Pour trouver une fonction par son nom : Aide › Rechercher une fonction (Cmd/Ctrl + Maj + F).
 - Sur n'importe quel élément ou fenêtre, F1 ouvre ce manuel à la bonne page.
 
+## Chef assistant {#assistant}
+- Le bouton **Chef assistant** (logo et nom, en haut de la fenêtre, dans les deux onglets), le menu Aide ou Cmd/Ctrl + Maj + A ouvrent une petite fenêtre de discussion.
+- Posez votre question en français courant, avec vos mots : « comment enlever un bout ? », « raccourci pour la voix off », « je me suis trompé », « faire un short pour TikTok »… puis Entrée.
+- La réponse montre la partie du manuel qui correspond et les fonctions avec leur raccourci (touches de votre ordinateur, Mac ou Windows). Boutons : « Ouvrir le manuel » à la bonne page, « Lancer » pour utiliser la fonction tout de suite.
+- Tout se passe sur l'ordinateur, sans Internet, instantanément. Le Chef assistant n'invente rien : il ne répond qu'avec ce qui est dans le manuel. S'il n'est pas sûr, il le dit et propose ce qui s'en approche le plus.
+- Maj + Tab depuis la question : relire la réponse et ses boutons. « Effacer la discussion » pour repartir de zéro.
+
 ## Aide et raccourcis {#aide}
 - **Rechercher une fonction** (Ctrl/Cmd + Maj + F) : tapez quelques lettres (par exemple « sous-titres », « flou », « couper ») ; la liste ne garde que les fonctions correspondantes, avec leur raccourci. Entrée lance la fonction choisie.
 - **F1** : aide sur l'élément ou la fenêtre où vous êtes.
@@ -83,6 +90,23 @@ Pour continuer le montage sur un autre ordinateur (Mac ou Windows) : Fichier ›
 - Menu Fenêtre : F6 / Maj + F6 (panneau suivant / précédent), « Aller au panneau », « Détacher un panneau », « Rattacher tous les panneaux », dispositions toutes prêtes (montage, son, vidéo) et « Revenir à la disposition d'origine ».
 - Réglages (annonces, pas des flèches, hauteur, sons, magnétisme…) : Affichage › « Post-production : réglages… » (Cmd/Ctrl + Alt + virgule).
 
+## Montage par le texte {#post-texte-montage}
+Option (menu Texte, menu contextuel ou réglages de la post-production) : activée, elle affiche le panneau « Montage par le texte » dès qu'une transcription existe (menu Texte › Transcrire).
+
+- Le panneau contient le texte de l'épisode dans l'ordre du montage, une ligne par prise de parole (« Justine (00:01:23) : … »). Cmd/Ctrl + Alt + K pour y aller ; F6 aussi.
+- On s'y déplace comme dans un texte (flèches, mot par mot, ligne par ligne) : la tête de lecture suit le curseur.
+- Sélectionner des mots (Maj + flèches, ou à la souris) puis **Suppr** : ils sont coupés sur toutes les pistes, son et image, exactement comme une coupe sur la timeline générale. Le texte se met à jour ; Annuler remet tout.
+- Espace : écouter la sélection (ou depuis le curseur). Entrée : aller à ce moment dans la timeline générale (avec la sélection).
+- « Couper toutes les hésitations » (euh, hum… ; menu Texte ou icône du panneau) : une seule action, annulable. Une hésitation pendant laquelle quelqu'un d'autre parle n'est pas coupée. Pour que les hésitations soient écrites, transcrivez avec « Écrire aussi les hésitations ».
+- EXTRAIT POUR LES RÉSEAUX (Cmd/Ctrl + Alt + X, icône du panneau ou menu Texte) : sélectionnez une phrase forte (dans le texte ou sur une timeline) : l'export vidéo s'ouvre déjà réglé pour un extrait vertical 9:16 sous-titré, cadré sur la personne (Instagram, TikTok, YouTube Shorts). Tout reste modifiable (carré, horizontal…). Sans vidéo dans le projet, l'extrait est exporté en son.
+- Toutes les coupes faites par le texte apparaissent dans la Liste des modifications.
+
+## Modèles d'épisode {#post-modeles}
+- Fichier › « Modèles d'épisode… » (ou menu contextuel de la timeline générale) : un modèle garde votre habillage habituel : génériques et fichiers du début et de la fin (insérés ou superposés, avec leurs fondus, volume, traitements), logo, transitions et fondus de la vidéo, réglages d'export son et vidéo.
+- Préparez un épisode complet, puis « Enregistrer le projet ouvert comme modèle » (nom au choix, éléments à garder au choix). Les fichiers sont copiés dans l'app : ils restent disponibles pour tous les épisodes.
+- « Appliquer au projet ouvert » : tout est ajouté en une seule étape (Annuler retire tout le modèle).
+- « Appliquer automatiquement ce modèle à chaque nouvelle séance » : à l'ouverture d'une nouvelle séance, le modèle est appliqué tout seul (c'est annoncé ; Annuler le retire).
+
 ## Les timelines {#post-timelines}
 
 - En haut : la TIMELINE GÉNÉRALE (toutes les pistes incluses). En dessous : les vidéos, puis une piste audio par personne.
@@ -92,7 +116,7 @@ Pour continuer le montage sur un autre ordinateur (Mac ou Windows) : Fichier ›
 - Une RÈGLE GRADUÉE en bas de chaque timeline donne le temps ; elle suit le zoom et le défilement.
 - HAUTEUR propre à chaque timeline : icônes de hauteur ou Alt + flèche bas / haut (indépendant du zoom, retenu). « Ajuster toutes les timelines à la fenêtre » (Cmd/Ctrl + Alt + 0) : toutes visibles sans faire défiler. « Timelines compactes » (Affichage) : le nom dans une colonne étroite à gauche.
 - MODIFICATIONS VISIBLES : jonctions des coupes (triangle rouge) et blocs d'insertion (orange, avec le nom ; plein sur les timelines qui reçoivent le fichier, plus pâle sur les autres, qui sont en silence) sur toutes les timelines.
-- « Liste des modifications » (Cmd/Ctrl + Maj + L, menu Édition) : coupes, insertions, superpositions et silences dans l'ordre. Entrée : y aller ; Suppr : retirer cette modification seulement (Annuler la remet).
+- « Liste des modifications » (Cmd/Ctrl + Alt + Maj + L, menu Édition) : coupes, insertions, superpositions et silences dans l'ordre. Entrée : y aller ; Suppr : retirer cette modification seulement (Annuler la remet).
 
 ## Clavier dans une timeline {#post-clavier}
 Raccourcis d'origine ; ceux des lettres et des menus peuvent être changés (Aide › Personnaliser les raccourcis).
@@ -170,6 +194,13 @@ casque), version filtrée (anti-bruit, volume) créée automatiquement. « Comme
 Tout passe aussi dans les exports audio et vidéo (dans une vidéo, un générique vidéo inséré
 apparaît à l'image ; pour un son inséré, le fond choisi).
 
+## Publier sur YouTube {#post-youtube}
+- Fichier › « Publier sur YouTube… » (Cmd/Ctrl + Alt + Y), menu contextuel, ou bouton « Publier sur YouTube… » sous un export vidéo terminé.
+- PREMIÈRE FOIS (gratuit, une seule fois, environ 10 minutes, sans carte bancaire) : la fenêtre guide pas à pas, avec un bouton pour ouvrir chaque page de Google Cloud : créer un projet, activer « YouTube Data API v3 », écran de consentement (type « Externe », votre adresse en « utilisateur test »), puis « ID client OAuth » de type « Application de bureau ». Copiez l'ID client et le code secret dans l'app (ne les envoyez à personne), « Enregistrer », puis « Se connecter à YouTube » : le navigateur s'ouvre, vous vous connectez vous-même à Google et autorisez l'app. L'app ne voit jamais votre mot de passe ; l'autorisation est rangée chiffrée sur l'ordinateur.
+- Tant que l'app Google reste en mode « test », Google demande de se reconnecter tous les 7 jours : l'app le signale.
+- PUBLIER : choisir la vidéo (la dernière exportée est proposée), titre, description (les chapitres sont ajoutés automatiquement au format YouTube), visibilité (privée par défaut, non répertoriée ou publique), « conçue pour les enfants », sous-titres d'après la transcription, miniature (JPG ou PNG ; une chaîne doit être validée par téléphone chez YouTube pour les miniatures personnalisées).
+- L'envoi se fait par morceaux, avec la progression annoncée (25, 50, 75 %), et peut être arrêté. À la fin : le lien de la vidéo et « Ouvrir la vidéo sur YouTube ». YouTube traite encore la vidéo quelques minutes.
+
 ## Exporter le son {#post-export-son}
 
 Bouton « Exporter le son… », Cmd/Ctrl + E, menu Fichier, ou menu contextuel (« Exporter la
@@ -205,6 +236,7 @@ Chaque fonction est dans le menu Vidéo de la barre de menus ET dans le clic dro
   - Retouches : rotation, miroir, recadrage (pourcentage par bord), stabilisation, couleurs automatiques ou réglées à la main (luminosité, contraste, saturation, teinte).
   - Case « Appliquer aussi aux autres vidéos ».
 - Montage multicaméra (Ctrl/Cmd + Alt + M) : la vidéo passe d'une caméra à l'autre selon QUI PARLE (la voix de chaque personne est associée automatiquement à sa vidéo). Durée minimale d'un plan, et quand plusieurs personnes parlent : grille (tout le monde) ou caméra en cours. Ensuite, à la main, au clic droit : « Montrer X à partir d'ici », « Montrer tout le monde (grille) », « Retirer le changement de plan le plus proche ». P annonce la caméra affichée. À l'export vidéo, choisir « Montage multicaméra » comme vidéo à exporter.
+- COUPES ADOUCIES (menu Vidéo, menu contextuel › Vidéo, ou Habillage › Transition « Coupe adoucie ») : quand on coupe au milieu d'une phrase filmée, l'image saute ; avec cette option, un fondu très court (un quart de seconde) rend le saut presque invisible. Seulement aux coupes (pas autour des passages insérés) ; la durée ne change pas ; visible dans l'export vidéo.
 - Habillage (Ctrl/Cmd + Alt + H) : liste des éléments à l'écran (Entrée pour modifier, Suppr pour retirer), logo en filigrane (position, taille, opacité), transitions aux coupes et passages insérés (coupe franche, fondu enchaîné, fondu au noir), fondu au noir de l'image au début et à la fin. Le son et la durée ne changent pas.
 - Bandeau de nom (Ctrl/Cmd + Alt + B) : nom et deuxième ligne, couleurs, position, durée, apparition en fondu. Pris à la tête de lecture, ou sur la sélection.
 - Image à l'écran et image dans l'image : une image, ou une autre vidéo du projet dans un coin (bordure blanche au choix).

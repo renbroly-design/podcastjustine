@@ -4,7 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const SECRET_FIELDS = ['apiToken', 'turnApiToken', 'hostKey', 'turnUrl', 'staticPass'];
+const SECRET_FIELDS = ['apiToken', 'turnApiToken', 'hostKey', 'turnUrl', 'staticPass', 'ytClientSecret', 'ytRefresh'];
 
 class Config {
   constructor(app, safeStorage) {

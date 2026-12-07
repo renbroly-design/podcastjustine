@@ -255,9 +255,13 @@ function pieceChain(G, v, p, W, H, fps, CW) {
 
 // Assemble les morceaux (avec transitions éventuelles) en un flux W×H.
 function assemble(G, v, pieces, W, H, fps, withTransitions = true, CW = 0) {
-  const tr = withTransitions && v.transition && v.transition.kind && v.transition.kind !== 'none' ? v.transition : null;
+  const tr0 = withTransitions && v.transition && v.transition.kind && v.transition.kind !== 'none' ? v.transition : null;
+  // « Coupe adoucie » : fondu enchaîné très court aux coupes seulement, pour que le saut
+  // d'image d'une coupe au milieu d'une phrase filmée se voie à peine.
+  const smooth = tr0 && tr0.kind === 'smooth';
+  const tr = smooth ? { kind: 'crossfade', dur: Math.min(0.4, +tr0.dur || 0.25), at: 'cuts' } : tr0;
   const d = tr ? Math.max(0.1, Math.min(2, +tr.dur || 0.5)) : 0;
-  const wants = (p) => tr && p.join && (tr.at === 'all' || tr.at === 'cuts' ? true : p.join === 'insert');
+  const wants = (p) => tr && p.join && (smooth ? p.join !== 'insert' : (tr.at === 'all' || tr.at === 'cuts' ? true : p.join === 'insert'));
   // Groupes séparés par les jonctions avec transition.
   const groups = [[]];
   pieces.forEach((p, i) => {

@@ -15,6 +15,7 @@
       <button type="button" role="tab" id="tab-post" aria-selected="false" aria-controls="post-panel" tabindex="-1">Post-production</button>
     </div>
     <p id="service-state" class="pill">Démarrage…</p>
+    <button type="button" id="chef-btn" class="chef-btn" aria-label="Chef assistant : poser une question sur le logiciel (Cmd/Ctrl + Maj + A)" data-tip="Chef assistant : poser une question sur le logiciel (Cmd/Ctrl + Maj + A)"><img src="assets/chef-logo.svg" alt="" width="28" height="28"><span>Chef assistant</span></button>
   </header>
   <div id="update-banner" class="banner" hidden>
     <p id="update-text"></p>
@@ -270,6 +271,23 @@
             </div>
           </section>
 
+          <section class="panel" data-panel="text" id="post-text-panel" aria-labelledby="post-text-title">
+            <div class="panel-head">
+              <span class="panel-grip" aria-hidden="true" data-icon="grip-horizontal" data-tip="Glisser pour déplacer ce panneau"></span>
+              <h2 id="post-text-title">Montage par le texte</h2>
+              <button type="button" class="ib" id="post-te-cut" data-icon="scissors" aria-label="Couper les mots sélectionnés sur toutes les pistes (Suppr)" data-tip="Couper les mots sélectionnés sur toutes les pistes (Suppr)"><span class="lbl">Couper les mots sélectionnés sur toutes les pistes</span></button>
+              <button type="button" class="ib" id="post-te-fillers" data-icon="wand-sparkles" aria-label="Couper toutes les hésitations (euh, hum…)" data-tip="Couper toutes les hésitations (euh, hum…)"><span class="lbl">Couper toutes les hésitations</span></button>
+              <button type="button" class="ib" id="post-te-clip" data-icon="smartphone" aria-label="Créer un extrait pour les réseaux avec la sélection (Cmd/Ctrl + Alt + X)" data-tip="Créer un extrait pour les réseaux avec la sélection (Cmd/Ctrl + Alt + X)"><span class="lbl">Créer un extrait pour les réseaux avec la sélection</span></button>
+              <button type="button" class="ib panel-menu" data-panel-menu="text" data-icon="ellipsis-vertical" aria-label="Disposition du panneau Montage par le texte…" data-tip="Disposition du panneau (déplacer, détacher, masquer)" aria-haspopup="menu"><span class="lbl">Disposition</span></button>
+            </div>
+            <div class="panel-body te-body">
+              <p id="post-te-empty" class="help" hidden></p>
+              <label for="post-te-text" class="visually-hidden">Texte du montage</label>
+              <textarea id="post-te-text" class="te-text" readonly spellcheck="false" aria-describedby="post-te-help"></textarea>
+              <p id="post-te-help" class="visually-hidden">Texte de l'épisode dans l'ordre du montage. Sélectionnez des mots avec Maj et les flèches, puis Suppr pour les couper sur toutes les pistes. Espace : écouter la sélection ou depuis le curseur. Entrée : aller à ce moment dans la timeline générale. Touche Menu : toutes les options.</p>
+            </div>
+          </section>
+
           <section class="panel" data-panel="exports" aria-labelledby="post-exports-title">
             <div class="panel-head">
               <span class="panel-grip" aria-hidden="true" data-icon="grip-horizontal" data-tip="Glisser pour déplacer ce panneau"></span>
@@ -297,6 +315,7 @@
         <div class="field"><label for="pref-variant">Version des pistes d'une séance à l'ouverture</label><select id="pref-variant"><option value="filtre">Filtrée</option><option value="brut">Brute</option></select></div>
         <div class="field"><label for="pref-labels">Boutons</label><select id="pref-labels"><option value="icons">Icônes seules (nom en info-bulle)</option><option value="text">Icônes et texte</option></select></div>
         <div class="field check"><input id="pref-transport" type="checkbox"><label for="pref-transport">Afficher la barre de lecture</label></div>
+        <div class="field check"><input id="pref-textedit" type="checkbox"><label for="pref-textedit">Montage par le texte (panneau du texte de l'épisode : supprimer des mots coupe le son et l'image)</label></div>
         <div class="field check"><input id="pref-sounds" type="checkbox"><label for="pref-sounds">Sons d'interface (marqueur posé, fin de lecture, action faite)</label></div>
         <div class="field check"><input id="pref-snap" type="checkbox"><label for="pref-snap">Magnétisme : la sélection s'accroche aux marqueurs et aux coupes</label></div>
         <div class="field check"><input id="pref-follow" type="checkbox"><label for="pref-follow">Suivre la tête de lecture pendant la lecture</label></div>
@@ -342,6 +361,86 @@
       <div class="actions">
         <button type="button" id="post-append-go" class="primary" disabled>Ajouter à la suite</button>
         <button type="submit" value="cancel">Fermer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="chef-dialog" aria-labelledby="chef-title" class="wide chef-dialog">
+    <form method="dialog" id="chef-form">
+      <h2 id="chef-title"><img src="assets/chef-logo.svg" alt="" width="32" height="32"> Chef assistant</h2>
+      <div id="chef-log" class="chef-log" role="log" aria-live="polite" aria-relevant="additions" aria-label="Discussion avec le Chef assistant" tabindex="0">
+        <div class="chef-msg bot"><p>Bonjour ! Posez-moi une question sur le logiciel, en français courant : « comment couper un passage ? », « raccourci pour la voix off », « faire un extrait pour TikTok »… Je vous montre la partie du manuel et les raccourcis qui correspondent.</p></div>
+      </div>
+      <div class="chef-ask">
+        <label for="chef-input" class="visually-hidden">Votre question</label>
+        <input id="chef-input" type="text" autocomplete="off" placeholder="Votre question…" aria-describedby="chef-hint">
+        <button type="button" class="ib" id="chef-send" data-icon="send" aria-label="Envoyer la question (Entrée)" data-tip="Envoyer la question (Entrée)"><span class="lbl">Envoyer</span></button>
+      </div>
+      <p id="chef-hint" class="help">Entrée : envoyer. Maj + Tab : relire la réponse et ses boutons. Échap : fermer.</p>
+      <div class="actions"><button type="button" id="chef-clear">Effacer la discussion</button><button type="submit" value="close" class="primary">Fermer</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="tpl-dialog" aria-labelledby="tpl-title" class="wide">
+    <form method="dialog">
+      <h2 id="tpl-title">Modèles d'épisode</h2>
+      <p class="help">Un modèle garde votre habillage habituel : génériques de début et de fin (insérés ou superposés, avec leurs réglages), logo, transitions, fondus, et réglages d'export. Il s'applique en une fois (Annuler le retire).</p>
+      <p id="tpl-empty" class="help">Aucun modèle pour l'instant : préparez un épisode avec son habillage, puis enregistrez-le comme modèle ci-dessous.</p>
+      <label for="tpl-list" class="visually-hidden">Modèles</label>
+      <select id="tpl-list" size="6"></select>
+      <div class="actions"><button type="button" id="tpl-apply">Appliquer au projet ouvert</button><button type="button" id="tpl-delete">Supprimer ce modèle</button></div>
+      <div class="field check"><input id="tpl-auto" type="checkbox"><label for="tpl-auto">Appliquer automatiquement ce modèle à chaque nouvelle séance</label></div>
+      <fieldset>
+        <legend>Enregistrer le projet ouvert comme modèle</legend>
+        <p id="tpl-summary" class="help"></p>
+        <div class="field"><label for="tpl-name">Nom du modèle</label><input id="tpl-name" type="text" maxlength="80" placeholder="Par exemple : Épisode classique"></div>
+        <div class="field check"><input id="tpl-with-clips" type="checkbox" checked><label for="tpl-with-clips">Génériques et fichiers du début et de la fin</label></div>
+        <div class="field check"><input id="tpl-with-dress" type="checkbox" checked><label for="tpl-with-dress">Logo, transitions et fondus de la vidéo</label></div>
+        <div class="field check"><input id="tpl-with-export" type="checkbox" checked><label for="tpl-with-export">Réglages d'export (son et vidéo)</label></div>
+        <div class="actions"><button type="button" id="tpl-save">Enregistrer le modèle</button></div>
+      </fieldset>
+      <div class="actions"><button type="submit" value="close" class="primary">Fermer</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="yt-dialog" aria-labelledby="yt-title-h" class="wide">
+    <form method="dialog" id="yt-form">
+      <h2 id="yt-title-h">Publier sur YouTube</h2>
+      <p id="yt-conn" class="summary" aria-live="polite"></p>
+      <div class="actions"><button type="button" id="yt-connect">Se connecter à YouTube (ouvre le navigateur)</button><button type="button" id="yt-disconnect">Se déconnecter</button></div>
+      <details id="yt-setup">
+        <summary>Première fois : relier l'app à YouTube (gratuit, une seule fois, environ 10 minutes)</summary>
+        <ol class="steps">
+          <li>Créez un projet Google Cloud gratuit (aucune carte bancaire) : <button type="button" data-yt-link="https://console.cloud.google.com/projectcreate">Ouvrir « Nouveau projet »</button></li>
+          <li>Activez « YouTube Data API v3 » dans ce projet : <button type="button" data-yt-link="https://console.cloud.google.com/apis/library/youtube.googleapis.com">Ouvrir la page de l'API</button></li>
+          <li>Écran de consentement OAuth : type « Externe », nom de l'app au choix, puis ajoutez votre adresse Gmail dans « Utilisateurs test » : <button type="button" data-yt-link="https://console.cloud.google.com/apis/credentials/consent">Ouvrir l'écran de consentement</button></li>
+          <li>Identifiants › « Créer des identifiants » › « ID client OAuth » › type « Application de bureau » : <button type="button" data-yt-link="https://console.cloud.google.com/apis/credentials">Ouvrir les identifiants</button></li>
+          <li>Copiez ici l'« ID client » et le « Code secret du client » affichés, puis « Enregistrer », puis « Se connecter à YouTube ». Ne les envoyez à personne.</li>
+        </ol>
+        <div class="field"><label for="yt-client-id">ID client (se termine par .apps.googleusercontent.com)</label><input id="yt-client-id" type="text" autocomplete="off" spellcheck="false"></div>
+        <div class="field"><label for="yt-client-secret">Code secret du client</label><input id="yt-client-secret" type="password" autocomplete="off" spellcheck="false"></div>
+        <div class="actions"><button type="button" id="yt-save-setup">Enregistrer</button></div>
+        <p class="help">Tant que l'app Google reste en mode « test », Google demande de se reconnecter tous les 7 jours : l'app le signale le moment venu.</p>
+      </details>
+      <fieldset id="yt-video-set">
+        <legend>Vidéo</legend>
+        <div class="field"><label for="yt-file">Fichier vidéo</label><input id="yt-file" type="text" readonly></div>
+        <div class="actions"><button type="button" id="yt-file-pick">Choisir la vidéo…</button></div>
+        <div class="field"><label for="yt-title">Titre (100 caractères au plus)</label><input id="yt-title" type="text" maxlength="100"></div>
+        <div class="field"><label for="yt-desc">Description (les chapitres sont ajoutés automatiquement)</label><textarea id="yt-desc" rows="7" maxlength="5000"></textarea></div>
+        <div class="field"><label for="yt-privacy">Visibilité</label><select id="yt-privacy"><option value="private">Privée (vous seule)</option><option value="unlisted">Non répertoriée (avec le lien)</option><option value="public">Publique</option></select></div>
+        <div class="field check"><input id="yt-kids" type="checkbox"><label for="yt-kids">Vidéo conçue pour les enfants</label></div>
+        <div class="field check"><input id="yt-captions" type="checkbox"><label for="yt-captions" id="yt-captions-label">Envoyer les sous-titres (d'après la transcription)</label></div>
+        <div class="field"><label for="yt-thumb">Miniature (facultatif)</label><input id="yt-thumb" type="text" readonly></div>
+        <div class="actions"><button type="button" id="yt-thumb-pick">Choisir une miniature…</button><button type="button" id="yt-thumb-clear">Pas de miniature</button></div>
+      </fieldset>
+      <progress id="yt-progress" max="1" value="0" hidden aria-label="Envoi vers YouTube"></progress>
+      <p id="yt-result" class="summary" aria-live="polite"></p>
+      <div class="actions">
+        <button type="button" id="yt-go" class="primary">Publier</button>
+        <button type="button" id="yt-cancel" hidden>Arrêter l'envoi</button>
+        <button type="button" id="yt-open" hidden>Ouvrir la vidéo sur YouTube</button>
+        <button type="submit" value="close">Fermer</button>
       </div>
     </form>
   </dialog>
@@ -987,7 +1086,7 @@
       <fieldset>
         <legend>Transitions et fondus au noir</legend>
         <div class="settings-grid">
-          <div class="field"><label for="tr-kind">Transition aux coupes et passages insérés</label><select id="tr-kind"><option value="none">Coupe franche</option><option value="crossfade">Fondu enchaîné</option><option value="black">Fondu au noir</option></select></div>
+          <div class="field"><label for="tr-kind">Transition aux coupes et passages insérés</label><select id="tr-kind"><option value="none">Coupe franche</option><option value="crossfade">Fondu enchaîné</option><option value="smooth">Coupe adoucie (saut d'image presque invisible, coupes seulement)</option><option value="black">Fondu au noir</option></select></div>
           <div class="field"><label for="tr-at">Où</label><select id="tr-at"><option value="cuts">À chaque coupe et passage inséré</option><option value="inserts">Seulement autour des passages insérés</option></select></div>
           <div class="field"><label for="tr-dur">Durée</label><select id="tr-dur"><option value="0.3">0,3 seconde</option><option value="0.5">0,5 seconde</option><option value="1">1 seconde</option><option value="1.5">1,5 seconde</option></select></div>
           <div class="field"><label for="fade-start">Fondu au noir de l'image au début</label><select id="fade-start"><option value="0">Aucun</option><option value="0.5">0,5 seconde</option><option value="1">1 seconde</option><option value="2">2 secondes</option></select></div>
@@ -1220,7 +1319,9 @@
 <script src="icons.js"></script>
 <script src="layout.js"></script>
 <script src="manual-content.js"></script>
+<script src="../../shared/assistant-search.js"></script>
 <script src="help.js"></script>
+<script src="assistant.js"></script>
 <script src="post.js"></script>
 <script src="app.js"></script>
 </body>

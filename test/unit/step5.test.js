@@ -164,6 +164,14 @@ test('Multicaméra, grille, retouches, ralenti, transitions, image fixe avec zoo
   j = await runJob(q, { ...job, video: { ...job.video, transition: { kind: 'black', dur: 0.6, at: 'all' }, overlays: [], logo: null, fade: null } });
   assert.strictEqual(j.state, 'done', j.message);
   assert.ok(j.results[0].ok, `durée ${j.results[0].duration}`);
+  // Coupes adoucies : fondu très court à la coupe seulement (pas autour du passage inséré), durée inchangée.
+  const sm = { ...job.video, transition: { kind: 'smooth', at: 'cuts', dur: 0.25 }, overlays: [], logo: null, fade: null };
+  const gSm = VG.buildGraph(sm, { t0: 0, t1: 7, cuts: job.cuts, gaps });
+  const fg = JSON.stringify(gSm);
+  assert.strictEqual((fg.match(/xfade=transition=fade:duration=0\.25/g) || []).length, 1, 'une seule transition, à la coupe');
+  j = await runJob(q, { ...job, video: sm });
+  assert.strictEqual(j.state, 'done', j.message);
+  assert.ok(j.results[0].ok, `durée ${j.results[0].duration}`);
   // Les morceaux suivent bien la caméra choisie à chaque instant.
   const pieces = VG.buildPieces(job.video, { t0: 0, t1: 7, cuts: job.cuts, gaps });
   const kinds = pieces.map((x) => x.kind + (x.cam ? ':' + x.cam : ''));

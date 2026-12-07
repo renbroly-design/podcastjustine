@@ -302,3 +302,24 @@ body.lanes-compact .lanes { gap: .25rem; }
 .append-row { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem 1rem; padding: .35rem 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 35%, transparent); }
 .append-row p { margin: 0; flex: 1 1 18rem; }
 .append-row select { width: auto; }
+
+/* Montage par le texte */
+.te-body { display: flex; flex-direction: column; padding: .3rem; }
+.te-text { flex: 1; min-height: 4rem; width: 100%; resize: none; font: inherit; font-size: 1rem; line-height: 1.55; padding: .4rem .55rem; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: .35rem; white-space: pre-wrap; }
+.te-text::selection { background: var(--focus); color: var(--bg); }
+
+/* Chef assistant */
+.chef-btn { display: inline-flex; align-items: center; gap: .4rem; padding: .2rem .6rem .2rem .3rem; border-radius: 999px; font-weight: 600; background: transparent; border: 1px solid var(--border); }
+.chef-btn img { width: 28px; height: 28px; display: block; }
+.chef-btn:hover, .chef-btn:focus-visible { background: color-mix(in srgb, #b44dff 18%, transparent); }
+.chef-dialog h2 { display: flex; align-items: center; gap: .5rem; }
+.chef-log { max-height: 55vh; min-height: 10rem; overflow-y: auto; border: 1px solid var(--border); border-radius: .5rem; padding: .5rem; display: flex; flex-direction: column; gap: .5rem; }
+.chef-msg { padding: .45rem .65rem; border-radius: .6rem; max-width: 92%; }
+.chef-msg p, .chef-msg ul { margin: .2rem 0; }
+.chef-msg.me { align-self: flex-end; background: var(--accent); color: var(--accent-fg); }
+.chef-msg.bot { align-self: flex-start; background: color-mix(in srgb, var(--border) 30%, transparent); }
+.chef-intro { font-weight: 600; }
+.chef-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .3rem; }
+.chef-cmds li { margin: .25rem 0; }
+.chef-ask { display: flex; gap: .4rem; margin-top: .5rem; }
+.chef-ask input { flex: 1; }

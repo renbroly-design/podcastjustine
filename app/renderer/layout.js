@@ -6,18 +6,18 @@
 /* exported Layout */
 
 const Layout = (() => {
-  const NAMES = { transport: 'Barre de lecture', timelines: 'Timelines', preview: 'Aperçu vidéo', exports: 'Exports' };
+  const NAMES = { transport: 'Barre de lecture', timelines: 'Timelines', preview: 'Aperçu vidéo', text: 'Montage par le texte', exports: 'Exports' };
   const AUTO = new Set(['transport']); // taille automatique (une ligne)
-  const HIDEABLE = new Set(['transport', 'preview', 'exports']);
+  const HIDEABLE = new Set(['transport', 'preview', 'text', 'exports']);
   const DEFAULT = () => ({
-    tree: { dir: 'col', sizes: [0, 100], children: [{ panel: 'transport' }, { dir: 'row', sizes: [70, 30], children: [{ panel: 'timelines' }, { dir: 'col', sizes: [60, 40], children: [{ panel: 'preview' }, { panel: 'exports' }] }] }] },
+    tree: { dir: 'col', sizes: [0, 100], children: [{ panel: 'transport' }, { dir: 'row', sizes: [70, 30], children: [{ panel: 'timelines' }, { dir: 'col', sizes: [40, 38, 22], children: [{ panel: 'preview' }, { panel: 'text' }, { panel: 'exports' }] }] }] },
     hidden: [],
     detached: {},
   });
   const PRESETS = {
     montage: DEFAULT,
-    son: () => ({ tree: { dir: 'col', sizes: [0, 80, 20], children: [{ panel: 'transport' }, { panel: 'timelines' }, { dir: 'row', sizes: [50, 50], children: [{ panel: 'exports' }, { panel: 'preview' }] }] }, hidden: ['preview'], detached: {} }),
-    video: () => ({ tree: { dir: 'col', sizes: [0, 55, 45], children: [{ panel: 'transport' }, { dir: 'row', sizes: [65, 35], children: [{ panel: 'preview' }, { panel: 'exports' }] }, { panel: 'timelines' }] }, hidden: [], detached: {} }),
+    son: () => ({ tree: { dir: 'col', sizes: [0, 70, 30], children: [{ panel: 'transport' }, { panel: 'timelines' }, { dir: 'row', sizes: [60, 20, 20], children: [{ panel: 'text' }, { panel: 'exports' }, { panel: 'preview' }] }] }, hidden: ['preview'], detached: {} }),
+    video: () => ({ tree: { dir: 'col', sizes: [0, 55, 45], children: [{ panel: 'transport' }, { dir: 'row', sizes: [60, 25, 15], children: [{ panel: 'preview' }, { panel: 'text' }, { panel: 'exports' }] }, { panel: 'timelines' }] }, hidden: [], detached: {} }),
   };
 
   let opts = null; // { root, panels: {id: element}, announce, save, load, onResize, canShow(id) }
@@ -222,7 +222,7 @@ const Layout = (() => {
     if (hide) state.hidden.push(id);
     if (!leaves(state.tree).includes(id) && !state.detached[id]) state.tree = edge(state.tree, id, id === 'transport' ? 'top' : 'right');
     render(); persist();
-    const say = { transport: ['Barre de lecture masquée.', 'Barre de lecture affichée.'], preview: ['Aperçu vidéo masqué.', 'Aperçu vidéo affiché.'], exports: ['Exports masqués.', 'Exports affichés.'] }[id];
+    const say = { transport: ['Barre de lecture masquée.', 'Barre de lecture affichée.'], preview: ['Aperçu vidéo masqué.', 'Aperçu vidéo affiché.'], text: ['Montage par le texte masqué.', 'Montage par le texte affiché.'], exports: ['Exports masqués.', 'Exports affichés.'] }[id];
     opts.announce(say[hide ? 0 : 1]);
   }
   const isHidden = (id) => state.hidden.includes(id);

@@ -8,7 +8,7 @@ const Help = (() => {
   const norm = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
   const isMac = navigator.platform.startsWith('Mac');
   let api = null; // { runAction, announce }
-  const NOTES_ID = 'post-production-2026-12-b';
+  const NOTES_ID = 'post-production-2026-12-c';
 
   // ---------- Manuel ----------
   let manIndex = 0;
@@ -74,6 +74,7 @@ const Help = (() => {
     'tr-dialog': 'texte', 'txt-dialog': 'texte', 'find-dialog': 'texte', 'ins-dialog': 'post-inserer', 'lib-dialog': 'post-inserer',
     'vo-dialog': 'post-inserer', 'fx-dialog': 'post-traiter', 'dn-dialog': 'post-traiter', 'sync-dialog': 'post-traiter',
     'kick-dialog': 'invitation', 'pkg-dialog': 'post-ouvrir', 'cmd-dialog': 'aide', 'keys-dialog': 'aide', 'notes-dialog': 'aide', 'shortcuts-dialog': 'aide', 'setup-dialog': 'installation',
+    'chef-dialog': 'assistant', 'tpl-dialog': 'post-modeles', 'yt-dialog': 'post-youtube',
     'post-settings-dialog': 'post-fenetre', 'post-changes-dialog': 'post-timelines', 'post-append-dialog': 'post-ouvrir',
   };
   function contextSection() {
@@ -81,6 +82,7 @@ const Help = (() => {
     if (open) return DIALOG_HELP[open.id] || (open.id.startsWith('post') ? 'post-timelines' : 'bienvenue');
     const a = document.activeElement;
     if (a && a.closest && a.closest('.lane-body')) return 'post-clavier';
+    if (a && a.closest && a.closest('#post-text-panel')) return 'post-texte-montage';
     if (a && a.closest && (a.closest('.panel-head') || a.closest('.dock-splitter'))) return 'post-fenetre';
     if (a && a.closest && a.closest('#post-panel')) return 'post-timelines';
     const sec = a && a.closest && a.closest('section[aria-labelledby]');
@@ -128,7 +130,7 @@ const Help = (() => {
       if (v.startsWith('key:')) PostUI.runKey(v.slice(4)); else api.runAction(v);
     }, 50);
   }
-  const ACTION_HELP = (a) => (/^post:(vfx|multicam|shot|dress|add-|card|credits|speed|video-preview|thumbnail|audiogram|export-video)/.test(a) ? 'video'
+  const ACTION_HELP = (a) => (/^post:(templates)/.test(a) ? 'post-modeles' : /^post:(youtube)/.test(a) ? 'post-youtube' : /^post:(clip|cut-fillers|toggle-text-edit|panel:text)/.test(a) ? 'post-texte-montage' : a === 'assistant' ? 'assistant' : /^post:(vfx|multicam|shot|dress|add-|card|credits|speed|video-preview|thumbnail|audiogram|export-video)/.test(a) ? 'video'
     : /^post:(transcribe|text|find|export-srt|export-txt|voiceover-ad)/.test(a) ? 'texte' : /^post:(insert|library|voiceover)/.test(a) ? 'post-inserer'
       : /^post:(fx|sync|denoise|compare)/.test(a) ? 'post-traiter' : /^post:export/.test(a) ? 'post-export-son' : /^(key:|post:)/.test(a) ? 'post-clavier'
         : /record|pause/.test(a) ? 'enregistrer' : /link|chat|mute/.test(a) ? 'invitation' : 'aide');
@@ -217,7 +219,14 @@ const Help = (() => {
 
   // ---------- Nouveautés ----------
   const NOTES_HTML = `
-    <h3>Nouveau dans cette version : une post-production plus légère et à votre main</h3>
+    <h3>Nouveau dans cette version</h3>
+    <ul><li><strong>Chef assistant</strong> : le bouton avec le logo, en haut de la fenêtre (Cmd/Ctrl + Maj + A). Posez une question avec vos mots ; il montre la partie du manuel et les raccourcis qui correspondent, et peut lancer la fonction.</li>
+    <li><strong>Montage par le texte</strong> (option) : dans le texte de l'épisode, sélectionnez des mots et Suppr les coupe sur toutes les pistes, son et image. « Couper toutes les hésitations » en une fois.</li>
+    <li><strong>Extraits pour les réseaux</strong> : une phrase sélectionnée devient une vidéo verticale sous-titrée (Cmd/Ctrl + Alt + X).</li>
+    <li><strong>Modèles d'épisode</strong> : votre habillage habituel (génériques, logo, transitions, réglages d'export) appliqué en une fois, ou automatiquement à chaque nouvelle séance.</li>
+    <li><strong>Coupes adoucies</strong> : le saut d'image d'une coupe au milieu d'une phrase filmée devient presque invisible (menu Vidéo).</li>
+    <li><strong>Publier sur YouTube</strong> directement depuis l'app (Cmd/Ctrl + Alt + Y), avec chapitres, sous-titres et miniature.</li></ul>
+    <h3>Version précédente : une post-production plus légère et à votre main</h3>
     <ul><li>Fenêtre allégée : plus de textes d'aide ni de rangée de boutons en double ; tout est dans les menus et les menus contextuels.</li>
     <li>Boutons en icônes (comme Premiere ou Final Cut) : leur nom complet et leur raccourci sont lus par VoiceOver et NVDA, et s'affichent en info-bulle à la souris comme au clavier. Affichage › « icônes seules ou icônes et texte ».</li>
     <li>Panneaux déplaçables et redimensionnables (barre de lecture, timelines, aperçu, exports), détachables sur un autre écran ; disposition retenue séparément pour un écran et pour plusieurs écrans. Si un écran manque, tout revient dans la fenêtre principale. F6 : panneau suivant. Menu Fenêtre.</li>
@@ -290,5 +299,7 @@ const Help = (() => {
     $('notes-manual').addEventListener('click', () => { $('notes-dialog').close(); openManual('bienvenue'); });
   }
 
-  return { init, openManual, openCommands, openKeys, openNotes, maybeShowNotes, contextSection, shortcutsHtml, NOTES_ID };
+  // Pour le Chef assistant : liste des commandes (avec raccourcis à jour) et lancement.
+  function run(action) { if (action.startsWith('key:')) PostUI.runKey(action.slice(4)); else api.runAction(action); }
+  return { init, openManual, openCommands, openKeys, openNotes, maybeShowNotes, contextSection, shortcutsHtml, NOTES_ID, commands: loadCommands, run, helpFor: ACTION_HELP };
 })();

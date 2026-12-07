@@ -23,7 +23,7 @@ const PostUI = (() => {
   const DEFAULT_PREFS = {
     announce: 'detailed', step: '1', laneHeight: 'medium', view: 'wave', variant: 'filtre',
     sounds: true, snap: true, follow: true, contrast: false, thickHead: false, listen: 80, lastTab: 'production',
-    labels: 'icons', transport: true, compact: false, laneHeights: {}, layouts: {},
+    labels: 'icons', transport: true, compact: false, laneHeights: {}, layouts: {}, textEdit: true, clipAspect: '9:16',
   };
   let prefs = { ...DEFAULT_PREFS };
   let prefsTimer = null;
@@ -150,8 +150,17 @@ const PostUI = (() => {
   }
 
   // Applique une modification au projet, l'inscrit dans l'historique et l'enregistre.
+  // Plusieurs actions regroupées en une seule étape d'annulation (modèle d'épisode…).
+  let batch = null;
+  function beginBatch() { batch = { n: 0 }; }
+  function endBatch(label, brief) {
+    const b = batch; batch = null;
+    if (!b || !b.n) return;
+    commit(label, () => {}, { brief });
+  }
   function commit(label, fn, { brief, sound = 'done' } = {}) {
     fn(project);
+    if (batch) { batch.n++; renderAll(); return; }
     history.stack = history.stack.slice(0, history.index + 1);
     history.stack.push({ label, state: snapshot() });
     if (history.stack.length > MAX_HISTORY) history.stack.shift();
@@ -160,6 +169,7 @@ const PostUI = (() => {
     updateUndoUi();
     saveSoon();
     renderAll();
+    refreshTextSoon();
     beep(sound);
     announce(label + '.', brief);
   }
@@ -172,6 +182,7 @@ const PostUI = (() => {
     updateUndoUi();
     saveSoon();
     rebuildLanes();
+    refreshTextSoon();
     studio.post.log(`${verb.toLowerCase()} : ${label}`);
     beep('done');
     announce(`${verb} : ${label}.`, `${verb}.`);
@@ -223,6 +234,11 @@ const PostUI = (() => {
     loadTranscripts();
     showTab('post');
     focusBody('master');
+    if (res.created) {
+      const tl = await studio.post.tplList();
+      const auto = tl.auto && tl.list.find((t) => t.id === tl.auto);
+      if (auto) setTimeout(() => applyTemplate(auto, true), 300);
+    }
     const n = project.tracks.length;
     const nv = project.tracks.filter((x) => x.kind === 'video').length;
     if (res.addedVideos) setTimeout(() => announce(`${res.addedVideos} vidéo${res.addedVideos > 1 ? 's' : ''} de la séance ajoutée${res.addedVideos > 1 ? 's' : ''} au projet ; préparation en cours.`), 2500);
@@ -1628,9 +1644,11 @@ const PostUI = (() => {
         { id: 'package', label: 'Exporter le projet complet (pour un autre ordinateur)…' },
         { id: 'insert', label: `Insérer un fichier… (${mod} + I)` },
         { id: 'library', label: 'Bibliothèque de génériques…' },
+        { id: 'templates', label: "Modèles d'épisode (habillage habituel)…" },
         { id: 'voiceover', label: 'Enregistrer une voix off…' },
         { id: 'export', label: `Exporter le son… (${mod} + E)` },
         { id: 'export-video', label: `Exporter une vidéo… (${mod} + Alt + E)` },
+        { id: 'youtube', label: `Publier sur YouTube… (${mod} + Alt + Y)` },
       );
     }
     items.push({ type: 'separator' }, { label: 'Vidéo', submenu: videoMenuItems() }, { label: 'Texte et repérage', submenu: textMenuItems() });
@@ -1652,6 +1670,7 @@ const PostUI = (() => {
     const items = [
       { id: 'vfx', label: "Effets de la vidéo (flou ou fond, retouches)…", enabled: has },
       { id: 'multicam', label: 'Montage multicaméra…', enabled: camList().length > 1 },
+      { id: 'smooth-cuts', label: "Coupes adoucies (saut d'image presque invisible)", checked: (V().transition || {}).kind === 'smooth', enabled: has },
     ];
     if (multicamOn()) {
       items.push({ type: 'separator' });
@@ -1755,6 +1774,13 @@ const PostUI = (() => {
       case 'transcribe': openTranscribe(); break;
       case 'text': openText(); break;
       case 'find': openFind(); break;
+      case 'toggle-text-edit': setTextEdit(!teOn()); break;
+      case 'go-text-edit': focusPanel('text'); break;
+      case 'templates': openTemplates(); break;
+      case 'smooth-cuts': toggleSmoothCuts(); break;
+      case 'youtube': openYouTube(); break;
+      case 'cut-fillers': cutFillers(); break;
+      case 'clip': openClip(); break;
       case 'export-srt': if (!transcripts.size) { announce('Aucune transcription.'); break; } $('txt-names').checked = !!(prefs.txt && prefs.txt.names); exportText('srt'); break;
       case 'export-txt': if (!transcripts.size) { announce('Aucune transcription.'); break; } exportText('txt'); break;
       case 'voiceover-ad': openVoiceOver({ ad: true }); break;
@@ -1824,6 +1850,8 @@ const PostUI = (() => {
     bindCheck('pref-thick', 'thickHead', applyDisplayPrefs);
     bindSelect('pref-labels', 'labels', applyLabels);
     bindCheck('pref-transport', 'transport', () => setTransport(prefs.transport));
+    $('pref-textedit').checked = prefs.textEdit !== false;
+    $('pref-textedit').addEventListener('change', () => setTextEdit($('pref-textedit').checked));
     const listen = $('post-listen');
     listen.value = prefs.listen;
     listen.setAttribute('aria-valuetext', prefs.listen + ' %');
@@ -1837,6 +1865,422 @@ const PostUI = (() => {
   }
 
 
+
+
+  // ---------- Montage par le texte (option) ----------
+  // Le texte de l'épisode, dans l'ordre du montage, dans un champ en lecture seule : on
+  // sélectionne des mots (Maj + flèches, ou à la souris) et Suppr les coupe sur toutes les
+  // pistes, comme une coupe sur la timeline générale. Tout est annulable.
+  const te = { words: [], text: '', timer: null, lastCaretT: null };
+  const teOn = () => prefs.textEdit !== false;
+  function teTrackIds() { return project ? project.tracks.filter((t) => t.included !== false && !t.ad).map((t) => t.id) : []; }
+  function buildTeText() {
+    const ws = ST.words(project, trObj(), { trackIds: teTrackIds() });
+    const parts = [];
+    const map = [];
+    let len = 0, who = null, last = -1;
+    const push = (x) => { parts.push(x); len += x.length; };
+    for (const w of ws) {
+      if (w.who !== who || w.t - last > 2.5) {
+        if (who !== null) push('\n\n');
+        push(`${w.who} (${T.clock(w.t).replace(/\.\d$/, '')}) : `);
+        who = w.who;
+      } else push(' ');
+      const start = len;
+      push(w.w);
+      map.push({ a: start, b: len, t: w.t, e: w.e, w: w.w, who: w.who });
+      last = w.e;
+    }
+    return { text: parts.join(''), words: map };
+  }
+  function teWordAt(pos, after) {
+    const W = te.words;
+    if (!W.length) return -1;
+    let lo = 0, hi = W.length - 1;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (W[m].b < pos) lo = m + 1; else hi = m; }
+    if (!after && W[lo].a > pos && lo > 0) return lo - 1;
+    return lo;
+  }
+  // Mots touchés par la sélection du champ ; [] si rien n'est sélectionné.
+  function teSelectedWords() {
+    const ta = $('post-te-text');
+    if (!ta || ta.selectionStart === ta.selectionEnd) return [];
+    const a = ta.selectionStart, b = ta.selectionEnd;
+    return te.words.filter((w) => w.b > a && w.a < b);
+  }
+  function teRange(list) { return list.length ? { a: Math.max(0, list[0].t - 0.02), b: Math.min(duration(), list[list.length - 1].e + 0.02) } : null; }
+  function refreshTextSoon() { clearTimeout(te.timer); te.timer = setTimeout(refreshText, 120); }
+  function refreshText() {
+    const ta = $('post-te-text');
+    if (!ta || !project) return;
+    const empty = $('post-te-empty');
+    if (!transcripts.size) {
+      te.words = []; ta.value = ''; ta.hidden = true;
+      empty.hidden = false;
+      empty.textContent = "Aucune transcription : menu Texte › Transcrire. Le texte apparaîtra ici ; supprimer des mots coupera le son et l'image.";
+      for (const id of ['post-te-cut', 'post-te-fillers', 'post-te-clip']) $(id).disabled = true;
+      return;
+    }
+    ta.hidden = false; empty.hidden = true;
+    for (const id of ['post-te-cut', 'post-te-fillers', 'post-te-clip']) $(id).disabled = false;
+    // Garder le curseur au même moment du montage.
+    const keepT = te.words.length ? (te.words[Math.max(0, teWordAt(ta.selectionStart, true))] || {}).t : null;
+    const built = buildTeText();
+    te.words = built.words;
+    if (ta.value !== built.text) {
+      const focused = ta.ownerDocument.activeElement === ta;
+      ta.value = built.text;
+      if (keepT !== null && keepT !== undefined) {
+        const i = te.words.findIndex((w) => w.e >= keepT);
+        const pos = i >= 0 ? te.words[i].a : ta.value.length;
+        ta.setSelectionRange(pos, pos);
+      }
+      if (focused) ta.focus();
+    }
+  }
+  function teCut() {
+    const list = teSelectedWords();
+    const r = teRange(list);
+    if (!r) { beep('error'); announce('Sélectionnez d\'abord des mots (Maj + flèches).'); return; }
+    stopPlayback(true);
+    const said = list.length > 6 ? `${list.slice(0, 3).map((w) => w.w).join(' ')} … ${list.slice(-2).map((w) => w.w).join(' ')}` : list.map((w) => w.w).join(' ');
+    commit(`Coupe par le texte : « ${said} » (${T.say(r.b - r.a, 2)})`, (p) => { p.cuts = T.addCut(p.cuts, r.a, r.b); }, { brief: 'Coupé.' });
+    setPlayhead(r.a, false);
+  }
+  function cutFillers() {
+    if (!project) return;
+    if (!transcripts.size) { announce("Aucune transcription : menu Texte › Transcrire (cochez « Écrire aussi les hésitations »)."); return; }
+    const all = ST.words(project, trObj(), { trackIds: teTrackIds() });
+    const speech = all.filter((w) => !isFillerWord(w.w));
+    // Une hésitation pendant laquelle quelqu'un d'autre parle n'est pas coupée (on couperait sa voix).
+    const ws = all.filter((w) => isFillerWord(w.w) && !speech.some((o) => o.trackId !== w.trackId && o.t < w.e && o.e > w.t));
+    if (!ws.length) { announce("Aucune hésitation trouvée. Pour qu'elles soient écrites, transcrivez avec « Écrire aussi les hésitations »."); return; }
+    stopPlayback(true);
+    const ranges = ws.map((w) => [T.toSource(w.t, project.cuts), T.toSource(w.e, project.cuts)]).filter(([a, b]) => b > a);
+    commit(`${ws.length} hésitation(s) coupée(s) par le texte`, (p) => {
+      // Les coupes sont en temps du projet : elles ne se décalent pas entre elles.
+      for (const [a, b] of ranges) p.cuts = T.normalize([...(p.cuts || []), { s: a, e: b }]);
+    }, { brief: `${ws.length} hésitations coupées.` });
+  }
+  function teKey(e) {
+    const ta = e.currentTarget;
+    const k = e.key;
+    if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); teCut(); return; }
+    if (k === ' ') {
+      e.preventDefault();
+      const r = teRange(teSelectedWords());
+      if (playing) { stopPlayback(); announce('Pause.'); return; }
+      if (r) { setSelection('master', r.a, r.b); } else { sel = null; const i = teWordAt(ta.selectionStart, true); if (i >= 0) setPlayhead(te.words[i].t, false); }
+      startPlayback();
+      return;
+    }
+    if (k === 'Enter') {
+      e.preventDefault();
+      const r = teRange(teSelectedWords());
+      if (r) setSelection('master', r.a, r.b); else { const i = teWordAt(ta.selectionStart, true); if (i >= 0) setPlayhead(te.words[i].t, false); }
+      focusBody('master');
+      announce(r ? `Sélection de ${T.say(r.b - r.a, 2)} sur la timeline générale.` : `Timeline générale, ${sayT(playhead)}.`);
+      return;
+    }
+    if ((k === 'F10' && e.shiftKey) || k === 'ContextMenu') { e.preventDefault(); teMenu(); }
+  }
+  async function teMenu() {
+    const has = teSelectedWords().length > 0;
+    const choice = await postContext([
+      { id: 'cut', label: 'Couper les mots sélectionnés sur toutes les pistes (Suppr)', enabled: has },
+      { id: 'play', label: 'Écouter (Espace)' },
+      { id: 'goto', label: 'Aller à ce moment dans la timeline générale (Entrée)' },
+      { id: 'clip', label: 'Créer un extrait pour les réseaux avec la sélection… (Cmd/Ctrl + Alt + X)', enabled: has },
+      { type: 'separator' },
+      { id: 'fillers', label: 'Couper toutes les hésitations (euh, hum…)' },
+      { id: 'text', label: "Texte de l'épisode et sous-titres (corriger, exporter)…" },
+      { type: 'separator' },
+      { id: 'off', label: 'Désactiver le montage par le texte' },
+    ]);
+    const ta = $('post-te-text');
+    if (choice === 'cut') teCut();
+    else if (choice === 'play') teKey({ key: ' ', currentTarget: ta, preventDefault() {} });
+    else if (choice === 'goto') teKey({ key: 'Enter', currentTarget: ta, preventDefault() {} });
+    else if (choice === 'clip') openClip();
+    else if (choice === 'fillers') cutFillers();
+    else if (choice === 'text') openText();
+    else if (choice === 'off') setTextEdit(false);
+    if (choice && choice !== 'goto' && choice !== 'clip' && choice !== 'text' && ta.isConnected) ta.focus();
+  }
+  function setTextEdit(on) {
+    prefs.textEdit = !!on;
+    savePrefs();
+    if ($('pref-textedit')) $('pref-textedit').checked = prefs.textEdit;
+    if (on && Layout.isHidden('text')) Layout.setHidden('text', false); else Layout.render();
+    refreshText();
+    announce(on ? 'Montage par le texte activé : panneau « Montage par le texte » (Cmd/Ctrl + Alt + K pour y aller).' : 'Montage par le texte désactivé.');
+  }
+  // Extrait pour les réseaux : la sélection (texte ou timeline) exportée en vidéo verticale
+  // sous-titrée, cadrée sur la personne ; sans vidéo, la sélection en son.
+  function openClip() {
+    if (!project) { announce("Ouvrez d'abord un projet."); return; }
+    const r = teRange(teSelectedWords());
+    if (r) setSelection('master', r.a, r.b);
+    if (!selectionRange()) { beep('error'); announce('Sélectionnez d\'abord le passage : des mots dans le montage par le texte, ou une sélection sur une timeline.'); return; }
+    if (!videoTracks().length) { announce("Pas de vidéo dans ce projet : l'extrait sera exporté en son."); openExport({ selection: true }); return; }
+    openVideoExport({ selection: true, aspect: prefs.clipAspect || '9:16', subs: transcripts.size ? 'burn' : undefined, clip: true });
+  }
+  let teLastAnnounce = 0;
+  function initTextEdit() {
+    const ta = $('post-te-text');
+    ta.addEventListener('keydown', teKey);
+    ta.addEventListener('contextmenu', (e) => { e.preventDefault(); teMenu(); });
+    // Suivre : le curseur du texte place la tête de lecture (sans annonce, le lecteur d'écran lit déjà le texte).
+    ta.ownerDocument.addEventListener('selectionchange', () => {
+      if (!ta.isConnected || ta.ownerDocument.activeElement !== ta || playing) return;
+      const i = teWordAt(ta.selectionStart, true);
+      if (i >= 0 && Math.abs(te.words[i].t - playhead) > 0.05) { setPlayhead(te.words[i].t, false); teLastAnnounce = Date.now(); }
+    });
+    $('post-te-cut').addEventListener('click', teCut);
+    $('post-te-fillers').addEventListener('click', cutFillers);
+    $('post-te-clip').addEventListener('click', openClip);
+  }
+
+
+
+  // ---------- Publication sur YouTube ----------
+  const yt = { status: null, url: '', busy: false, lastVideo: '' };
+  async function ytRefresh() {
+    yt.status = await studio.post.ytStatus();
+    const st = yt.status;
+    $('yt-conn').textContent = st.connected ? `Connectée à YouTube${st.channel ? ` : chaîne « ${st.channel} »` : ''}.` : st.configured ? "Pas encore connectée : « Se connecter à YouTube »." : "Pas encore reliée à YouTube : suivez « Première fois » ci-dessous.";
+    $('yt-connect').disabled = !st.configured || yt.busy;
+    $('yt-disconnect').disabled = !st.connected || yt.busy;
+    $('yt-setup').open = !st.configured;
+    $('yt-client-id').value = st.clientId || '';
+    $('yt-client-secret').value = '';
+    $('yt-client-secret').placeholder = st.configured ? 'Enregistré (laisser vide pour garder)' : '';
+    $('yt-go').disabled = !st.connected || yt.busy || !$('yt-file').value;
+  }
+  function ytDescription() {
+    const meta = project.exportMeta || {};
+    const ch = exportChapters(0, duration());
+    let d = meta.description || '';
+    if (ch.length) {
+      const list = ch.slice().sort((a, b) => a.t - b.t);
+      if (list[0].t > 0.5) list.unshift({ t: 0, title: 'Début' });
+      list[0].t = 0;
+      d += `${d ? '\n\n' : ''}Chapitres :\n${list.map((c) => `${clockYT(c.t)} ${c.title}`).join('\n')}`;
+    }
+    return d;
+  }
+  async function openYouTube(file) {
+    if (!project) { announce("Ouvrez d'abord un projet."); return; }
+    $('yt-file').value = file || yt.lastVideo || '';
+    $('yt-title').value = (project.exportMeta && project.exportMeta.title) || defaultTitle();
+    $('yt-desc').value = ytDescription();
+    $('yt-privacy').value = (prefs.youtube && prefs.youtube.privacy) || 'private';
+    $('yt-kids').checked = !!(prefs.youtube && prefs.youtube.kids);
+    $('yt-captions').disabled = !transcripts.size;
+    $('yt-captions').checked = transcripts.size > 0 && !(prefs.youtube && prefs.youtube.captions === false);
+    $('yt-captions-label').textContent = transcripts.size ? "Envoyer les sous-titres (d'après la transcription)" : "Envoyer les sous-titres (transcrivez d'abord : menu Texte › Transcrire)";
+    $('yt-thumb').value = '';
+    $('yt-result').textContent = '';
+    $('yt-open').hidden = true;
+    $('yt-progress').hidden = true;
+    await ytRefresh();
+    $('yt-dialog').showModal();
+    (yt.status.connected ? (file ? $('yt-title') : $('yt-file-pick')) : yt.status.configured ? $('yt-connect') : $('yt-setup').querySelector('summary')).focus();
+    announce(yt.status.connected ? 'Publier sur YouTube.' : 'Publier sur YouTube : il faut d\'abord relier l\'app à la chaîne.');
+  }
+  async function ytGo() {
+    const file = $('yt-file').value;
+    if (!file) { announce('Choisissez d\'abord la vidéo.'); return; }
+    const title = $('yt-title').value.trim();
+    if (!title) { announce('Le titre est vide.'); $('yt-title').focus(); return; }
+    prefs.youtube = { privacy: $('yt-privacy').value, kids: $('yt-kids').checked, captions: $('yt-captions').checked };
+    savePrefs();
+    const captions = $('yt-captions').checked && transcripts.size ? ST.srt(subtitleCues({ names: !!(prefs.videoExport && prefs.videoExport.subNames) })) : null;
+    yt.busy = true;
+    $('yt-go').disabled = true; $('yt-cancel').hidden = false;
+    const prog = $('yt-progress'); prog.hidden = false; prog.value = 0;
+    $('yt-result').textContent = 'Envoi en cours…';
+    announce('Envoi vers YouTube en cours ; la fin sera annoncée.');
+    const r = await studio.post.ytUpload({ file, title, description: $('yt-desc').value, privacy: $('yt-privacy').value, madeForKids: $('yt-kids').checked, captions, thumbnail: $('yt-thumb').value || null, language: 'fr' });
+    yt.busy = false;
+    $('yt-cancel').hidden = true;
+    prog.hidden = true;
+    await ytRefresh();
+    if (!r.ok) { $('yt-result').textContent = 'Échec : ' + r.message; announce('Publication impossible : ' + r.message, null, true); return; }
+    yt.url = r.url;
+    $('yt-open').hidden = false;
+    const vis = { private: 'privée', unlisted: 'non répertoriée', public: 'publique' }[$('yt-privacy').value];
+    $('yt-result').textContent = `Publiée (${vis}) : ${r.url}${r.warnings.length ? '. ' + r.warnings.join(' ') : ''}. YouTube la traite encore quelques minutes avant qu'elle soit visible en haute qualité.`;
+    beep('done');
+    announce($('yt-result').textContent);
+    $('yt-open').focus();
+  }
+  function initYouTube() {
+    for (const b of document.querySelectorAll('[data-yt-link]')) b.addEventListener('click', () => studio.post.openUrl(b.dataset.ytLink));
+    $('yt-save-setup').addEventListener('click', async () => {
+      const r = await studio.post.ytSetup($('yt-client-id').value, $('yt-client-secret').value);
+      if (!r.ok) { announce(r.message, null, true); return; }
+      await ytRefresh();
+      announce('Enregistré. Maintenant : « Se connecter à YouTube ».');
+      $('yt-connect').focus();
+    });
+    $('yt-connect').addEventListener('click', async () => {
+      yt.busy = true; await ytRefresh();
+      announce('Le navigateur s\'ouvre : connectez-vous à votre compte Google et autorisez l\'app, puis revenez ici.');
+      const r = await studio.post.ytConnect();
+      yt.busy = false; await ytRefresh();
+      if (!r.ok) { announce('Connexion impossible : ' + r.message, null, true); return; }
+      beep('done');
+      announce(`Connectée à YouTube${r.channel ? ` : chaîne « ${r.channel} »` : ''}.`);
+      $('yt-file-pick').focus();
+    });
+    $('yt-disconnect').addEventListener('click', async () => { await studio.post.ytDisconnect(); await ytRefresh(); announce('Déconnectée de YouTube.'); });
+    $('yt-file-pick').addEventListener('click', async () => { const f = await studio.post.ytPickVideo(); if (f) { $('yt-file').value = f; yt.lastVideo = f; await ytRefresh(); announce('Vidéo choisie : ' + f.split(/[\\/]/).pop()); } });
+    $('yt-thumb-pick').addEventListener('click', async () => { const f = await studio.post.ytPickImage(); if (f) { $('yt-thumb').value = f; announce('Miniature choisie : ' + f.split(/[\\/]/).pop()); } });
+    $('yt-thumb-clear').addEventListener('click', () => { $('yt-thumb').value = ''; announce('Pas de miniature : YouTube en choisira une.'); });
+    $('yt-go').addEventListener('click', ytGo);
+    $('yt-cancel').addEventListener('click', () => { studio.post.ytCancel(); announce('Arrêt de l\'envoi demandé.'); });
+    $('yt-open').addEventListener('click', () => { if (yt.url) studio.post.openUrl(yt.url); });
+    studio.post.onProgress((id, ratio) => {
+      if (id !== 'youtube') return;
+      const p = $('yt-progress'); p.value = ratio; p.setAttribute('aria-valuetext', `${Math.round(ratio * 100)} %`);
+      const pc = Math.floor(ratio * 4);
+      if (pc !== yt.lastQuarter && pc > 0 && pc < 4) { yt.lastQuarter = pc; announce(`Envoi : ${pc * 25} %.`); }
+    });
+  }
+
+  // ---------- Coupes adoucies ----------
+  function toggleSmoothCuts() {
+    if (!project) return;
+    if (!videoTracks().length) { announce('Pas de vidéo dans ce projet : les coupes adoucies ne concernent que l\'image.'); return; }
+    const on = (V().transition || {}).kind !== 'smooth';
+    commit(on ? "Coupes adoucies : le saut d'image aux coupes sera presque invisible (export vidéo)" : 'Coupes adoucies désactivées : coupes franches', (p) => {
+      p.vfx = p.vfx || {};
+      p.vfx.transition = on ? { kind: 'smooth', at: 'cuts', dur: 0.25 } : { kind: 'none', at: 'cuts', dur: 0.5 };
+    }, { brief: on ? 'Coupes adoucies.' : 'Coupes franches.' });
+  }
+
+  // ---------- Modèles d'épisode ----------
+  let tplState = { list: [], auto: '' };
+  const tplCur = () => tplState.list.find((t) => t.id === $('tpl-list').value);
+  function tplDescribe(t) {
+    const parts = [];
+    const n = (w) => (t.clips || []).filter((c) => c.pos === w).map((c) => c.name);
+    if (n('start').length) parts.push(`début : ${n('start').join(', ')}`);
+    if (n('end').length) parts.push(`fin : ${n('end').join(', ')}`);
+    if (t.dress && t.dress.logo && t.dress.logo.on) parts.push('logo');
+    if (t.dress && t.dress.transition && t.dress.transition.kind !== 'none') parts.push('transitions');
+    if (t.dress && t.dress.fade && (t.dress.fade.start || t.dress.fade.end)) parts.push('fondus');
+    if (t.exportPrefs) parts.push("réglages d'export");
+    return parts.join(' ; ') || 'vide';
+  }
+  // Ce que le projet ouvert donnerait comme modèle.
+  function tplFromProject() {
+    const end = sourceDuration();
+    const clips = [];
+    for (const t of project.tracks) {
+      if (!T.isAnchored(t) || t.voiceover || t.ad) continue;
+      const g = gaps().find((x) => x.clipId === t.id);
+      const s0 = g ? g.s : t.anchor, len = g ? g.e - g.s : fileDur(t);
+      const pos = s0 <= 0.5 ? 'start' : s0 + len >= end - 0.5 ? 'end' : null;
+      if (!pos) continue;
+      clips.push({
+        name: t.name, file: t.video || t.file, pos, mode: g ? 'insert' : 'overlay', sort: s0,
+        fadeIn: t.fadeIn || 0, fadeOut: t.fadeOut || 0, xfade: g ? Math.max(g.fadeOut || 0, g.fadeIn || 0) : 0,
+        duck: !!(t.duck && t.duck.on), duckDb: t.duck ? t.duck.db : -12, gainDb: t.gainDb || 0, fx: t.fx || null,
+        fill: (t.videoFill && t.videoFill.kind === 'color') ? 'color' : 'black', color: t.videoFill && t.videoFill.color,
+      });
+    }
+    clips.sort((a, b) => a.sort - b.sort);
+    const v = V();
+    return { clips, dress: { logo: v.logo, transition: v.transition, fade: v.fade }, exportPrefs: { export: prefs.export || null, videoExport: prefs.videoExport || null } };
+  }
+  async function renderTpl(keep) {
+    tplState = await studio.post.tplList();
+    const list = $('tpl-list');
+    list.textContent = '';
+    for (const t of tplState.list) list.appendChild(el('option', { value: t.id, text: `${t.name}${t.id === tplState.auto ? ' (automatique)' : ''} — ${tplDescribe(t)}` }));
+    if (tplState.list.length) list.value = keep && tplState.list.some((t) => t.id === keep) ? keep : tplState.list[0].id;
+    list.hidden = !tplState.list.length;
+    $('tpl-empty').hidden = !!tplState.list.length;
+    for (const b of ['tpl-apply', 'tpl-delete']) $(b).disabled = !tplState.list.length || !project;
+    $('tpl-auto').disabled = !tplState.list.length;
+    $('tpl-auto').checked = !!tplState.auto && tplState.auto === list.value;
+    $('tpl-save').disabled = !project;
+    $('tpl-summary').textContent = project ? `Ce projet donnerait : ${tplDescribe(tplFromProject())}.` : "Ouvrez un projet pour l'enregistrer comme modèle.";
+  }
+  async function openTemplates() {
+    await renderTpl();
+    $('tpl-name').value = '';
+    $('tpl-dialog').showModal();
+    (tplState.list.length ? $('tpl-list') : $('tpl-name')).focus();
+    announce(`Modèles d'épisode : ${tplState.list.length}.`);
+  }
+  async function saveTemplate() {
+    if (!project) return;
+    const name = $('tpl-name').value.trim() || `Modèle ${tplState.list.length + 1}`;
+    const base = tplFromProject();
+    const tpl = { name, clips: $('tpl-with-clips').checked ? base.clips : [], dress: $('tpl-with-dress').checked ? base.dress : undefined, exportPrefs: $('tpl-with-export').checked ? base.exportPrefs : undefined };
+    const r = await studio.post.tplSave(tpl);
+    if (!r.ok) { announce('Enregistrement impossible : ' + r.message, null, true); return; }
+    await renderTpl(r.item.id);
+    beep('done');
+    announce(`Modèle « ${name} » enregistré : ${tplDescribe(r.item)}.`);
+  }
+  async function applyTemplate(t, auto) {
+    if (!project || !t) return;
+    stopPlayback(true);
+    const done = [];
+    beginBatch();
+    try {
+      const starts = (t.clips || []).filter((c) => c.pos === 'start').reverse();
+      const ends = (t.clips || []).filter((c) => c.pos === 'end');
+      for (const c of [...starts, ...ends]) {
+        const prep = await studio.post.insertPrepare(c.file);
+        if (!prep || !prep.ok) { announce(`« ${c.name} » introuvable : ignoré.`); continue; }
+        prep.track.name = c.name;
+        doInsert(prep, { pos: c.pos, mode: c.mode, fadeIn: c.fadeIn, fadeOut: c.fadeOut, xfade: c.xfade, duck: c.duck, duckDb: c.duckDb, fill: c.fill, color: c.color, zoom: 'none' });
+        const id = project.tracks[project.tracks.length - 1].id;
+        commit('', (p) => { const x = p.tracks.find((y) => y.id === id); if (x) { x.gainDb = c.gainDb || 0; if (c.fx) x.fx = JSON.parse(JSON.stringify(c.fx)); } });
+        done.push(c.name);
+      }
+      if (t.dress) {
+        const d = JSON.parse(JSON.stringify(t.dress));
+        if (d.logo && d.logo.image) d.logo.image = await studio.post.tplImage(d.logo.image);
+        if (d.logo && d.logo.on && !d.logo.image) d.logo.on = false;
+        commit('', (p) => { p.vfx = p.vfx || {}; for (const k of ['logo', 'transition', 'fade']) if (d[k]) p.vfx[k] = d[k]; });
+        if (d.logo && d.logo.on) done.push('logo');
+        if (d.transition && d.transition.kind !== 'none') done.push('transitions');
+      }
+    } finally {
+      endBatch(`Modèle d'épisode « ${t.name} »${done.length ? ' : ' + done.join(', ') : ''}`, 'Modèle appliqué.');
+    }
+    if (t.exportPrefs) {
+      if (t.exportPrefs.export) prefs.export = JSON.parse(JSON.stringify(t.exportPrefs.export));
+      if (t.exportPrefs.videoExport) prefs.videoExport = JSON.parse(JSON.stringify(t.exportPrefs.videoExport));
+      savePrefs();
+    }
+    ensureAnalyses();
+    rebuildLanes();
+    if (auto) announce(`Modèle d'épisode « ${t.name} » appliqué automatiquement (Annuler pour le retirer).`);
+  }
+  function initTemplates() {
+    $('tpl-list').addEventListener('change', () => { $('tpl-auto').checked = tplState.auto === $('tpl-list').value; });
+    $('tpl-apply').addEventListener('click', async () => { const t = tplCur(); if (!t) return; $('tpl-dialog').close(); await applyTemplate(t); });
+    $('tpl-delete').addEventListener('click', async () => {
+      const t = tplCur(); if (!t) return;
+      tplState = await studio.post.tplRemove(t.id);
+      await renderTpl();
+      announce(`Modèle « ${t.name} » supprimé.`);
+    });
+    $('tpl-auto').addEventListener('change', async () => {
+      const t = tplCur(); if (!t) return;
+      await studio.post.tplAuto($('tpl-auto').checked ? t.id : '');
+      await renderTpl(t.id);
+      announce($('tpl-auto').checked ? `« ${t.name} » sera appliqué à chaque nouvelle séance.` : 'Plus de modèle automatique.');
+    });
+    $('tpl-save').addEventListener('click', saveTemplate);
+  }
 
   // ---------- Liste des modifications (coupes, insertions, superpositions, silences) ----------
   function changeItems() { return Changes.list(project, (t) => fileDur(t)); }
@@ -2085,7 +2529,7 @@ const PostUI = (() => {
   }
 
   // ---------- Panneaux ----------
-  const PANELS = ['transport', 'timelines', 'preview', 'exports'];
+  const PANELS = ['transport', 'timelines', 'preview', 'text', 'exports'];
   let previewAvailable = false;
   function setPreviewAvailable(v) {
     if (previewAvailable === v) return;
@@ -2104,13 +2548,14 @@ const PostUI = (() => {
   function focusPanel(id) {
     if (id === 'transport' && !prefs.transport) setTransport(true, false);
     if (id === 'preview' && !previewAvailable) { announce("Pas d'aperçu vidéo : aucune piste vidéo dans ce projet."); return; }
+    if (id === 'text' && !teOn()) { setTextEdit(true); }
     if (Layout.isHidden(id)) Layout.setHidden(id, false);
     const p = Q(`.panel[data-panel="${id}"]`);
     if (!p) return;
     const w = p.ownerDocument.defaultView;
     if (w !== window) w.focus(); else studio.focusMain();
     const target = id === 'timelines' ? (Q(`.lane-body[data-lane="${CSS.escape(focusLane)}"]`) || Q('.lane-body'))
-      : id === 'transport' ? $('post-play') : id === 'preview' ? $('post-preview-source') : (p.querySelector('#post-exports button, #post-exports a') || $('post-exports-title'));
+      : id === 'transport' ? $('post-play') : id === 'preview' ? $('post-preview-source') : id === 'text' ? ($('post-te-text').hidden ? $('post-text-title') : $('post-te-text')) : (p.querySelector('#post-exports button, #post-exports a') || $('post-exports-title'));
     if (target) { if (!target.hasAttribute('tabindex') && !/^(BUTTON|SELECT|INPUT|A)$/.test(target.tagName)) target.tabIndex = -1; target.focus(); }
     announce(`Panneau ${Layout.NAMES[id]}${Layout.isDetached(id) ? ' (fenêtre séparée)' : ''}.`);
   }
@@ -2154,7 +2599,7 @@ const PostUI = (() => {
       announce: (m) => announce(m),
       load: () => prefs.layouts,
       save: (all) => { prefs.layouts = all; savePrefs(); },
-      canShow: (id) => (id === 'transport' ? prefs.transport : id === 'preview' ? previewAvailable : true),
+      canShow: (id) => (id === 'transport' ? prefs.transport : id === 'preview' ? previewAvailable : id === 'text' ? teOn() : true),
       onResize: () => { for (const d of docs()) { initTips(d); d.body.classList.toggle('labels-text', prefs.labels === 'text'); d.body.classList.toggle('lanes-compact', !!prefs.compact); } if (project && active) { if (!userZoomed) fitAll(); renderAll(); } },
       onChildKey: (e) => {
         // Raccourcis de la fenêtre principale qui ne sont pas dans les menus de la fenêtre séparée.
@@ -2492,6 +2937,8 @@ const PostUI = (() => {
       actions.appendChild(el('button', { type: 'button', text: 'Annuler cet export', on: { click: () => studio.post.exportCancel(st.id) } }));
     } else {
       if (job.dir) actions.appendChild(el('button', { type: 'button', text: 'Ouvrir le dossier d\'export', on: { click: () => studio.openPath(job.dir) } }));
+      const vid = st.state === 'done' && (st.results || []).map((r) => r.file).find((f) => /\.(mp4|mov|mkv|webm|m4v)$/i.test(f));
+      if (vid) { yt.lastVideo = vid; actions.appendChild(el('button', { type: 'button', text: 'Publier sur YouTube…', on: { click: () => openYouTube(vid) } })); }
       if (job.youtube) {
         actions.appendChild(el('button', { type: 'button', text: 'Copier la liste des chapitres pour YouTube', on: { click: async () => { await studio.post.copy(job.youtube.text); announce('Liste des chapitres copiée : collez-la dans la description de la vidéo sur YouTube.'); } } }));
       }
@@ -2615,12 +3062,12 @@ const PostUI = (() => {
     $('vx-ad-extra').checked = vp.adExtra !== false && nAd > 0; $('vx-ad-extra').disabled = !nAd;
     $('vx-ad-extra-label').textContent = nAd ? 'Version audiodécrite en plus (vidéo sans audiodescription + vidéo audiodécrite)' : "Version audiodécrite en plus (aucune piste d'audiodescription)";
     $('vx-subs').disabled = !transcripts.size;
-    $('vx-subs').value = transcripts.size ? (vp.subs || 'file') : 'none';
+    $('vx-subs').value = transcripts.size ? (opts.subs || vp.subs || 'file') : 'none';
     $('vx-sub-names').checked = !!vp.subNames;
     $('vx-aspect').value = opts.aspect || vp.aspect || '16:9'; $('vx-reframe').value = vp.reframe || 'face'; $('vx-reframe-x').value = String(vp.reframeX ?? 50);
     $('vx-chapters').checked = !!vp.chapters;
     $('vx-youtube').checked = !!vp.youtube;
-    $('vx-title-input').value = (project.exportMeta && project.exportMeta.title) || defaultTitle();
+    $('vx-title-input').value = `${(project.exportMeta && project.exportMeta.title) || defaultTitle()}${opts.clip ? ' - extrait' : ''}`;
     vxDir = vp.dirMode === 'custom' && vp.dir ? vp.dir : await studio.post.exportDefaultDir();
     $('vx-dir').value = vxDir;
     updateVideoSummary();
@@ -4126,6 +4573,7 @@ const PostUI = (() => {
     if (!project) return;
     const res = await studio.post.transcriptLoad(project.tracks.map((t) => t.id));
     for (const [id, d] of Object.entries(res || {})) transcripts.set(id, d);
+    refreshTextSoon();
   }
 
   // Passages (segments) placés sur le montage, dans l'ordre.
@@ -4241,6 +4689,7 @@ const PostUI = (() => {
       }
       if (hid) await studio.post.transcriptSave(id, d);
       transcripts.set(id, d);
+      refreshTextSoon();
       n++;
       beep('done');
       const words = d.segments.reduce((s, x) => s + x.words.length, 0);
@@ -4304,6 +4753,7 @@ const PostUI = (() => {
     Object.assign(d.segments[x.si], change);
     await studio.post.transcriptSave(x.id, d);
     renderTxt(`${x.id}|${x.si}`);
+    refreshTextSoon();
     announce(say);
   }
   async function exportText(kind) {
@@ -4490,6 +4940,12 @@ const PostUI = (() => {
       { id: 'transcribe', label: 'Transcrire (Whisper, sur l\'ordinateur)…' },
       { id: 'text', label: "Texte de l'épisode et sous-titres…", enabled: has },
       { id: 'find', label: 'Repérer les longs silences, bruits forts et hésitations…' },
+      { type: 'separator' },
+      { id: 'toggle-text-edit', label: 'Montage par le texte', checked: teOn() },
+      { id: 'go-text-edit', label: 'Aller au montage par le texte (Cmd/Ctrl + Alt + K)', enabled: teOn() },
+      { id: 'cut-fillers', label: 'Couper toutes les hésitations (euh, hum…)', enabled: has },
+      { id: 'clip', label: 'Créer un extrait pour les réseaux (sélection)… (Cmd/Ctrl + Alt + X)' },
+      { type: 'separator' },
       { id: 'export-srt', label: 'Exporter les sous-titres (.srt)', enabled: has },
       { id: 'export-txt', label: "Exporter le texte de l'épisode (.txt)", enabled: has },
       { type: 'separator' },
@@ -4613,6 +5069,12 @@ const PostUI = (() => {
       case 'settings': openSettings(); break;
       case 'toggle-transport': setTransport(!prefs.transport); break;
       case 'toggle-labels': toggleLabels(); break;
+      case 'toggle-text-edit': setTextEdit(!teOn()); break;
+      case 'cut-fillers': cutFillers(); break;
+      case 'clip': openClip(); break;
+      case 'templates': openTemplates(); break;
+      case 'youtube': openYouTube(); break;
+      case 'smooth-cuts': toggleSmoothCuts(); break;
       case 'panel-next': cyclePanel(1); break;
       case 'panel-prev': cyclePanel(-1); break;
       case 'attach-all': Layout.attachAll(); break;
@@ -4681,6 +5143,9 @@ const PostUI = (() => {
     await initPanels();
     initChanges();
     initAppend();
+    initTextEdit();
+    initTemplates();
+    initYouTube();
     window.__postOutputId = config.outputId || '';
     window.__postMicId = config.micId || '';
     initTabs();

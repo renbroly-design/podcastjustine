@@ -1,5 +1,5 @@
 // Fenêtre principale de « À contre clichés Studio ».
-/* global PodcastMesh, EchoDucker, VoiceLeveler, ChatUI, PostUI, Help, studio */
+/* global Assistant, PodcastMesh, EchoDucker, VoiceLeveler, ChatUI, PostUI, Help, studio */
 (function () {
   'use strict';
 
@@ -1198,6 +1198,7 @@
       case 'manual': Help.openManual(); break;
       case 'help-context': Help.openManual(Help.contextSection()); break;
       case 'command-search': Help.openCommands(); break;
+      case 'assistant': Assistant.open(); break;
       case 'notes': Help.openNotes(); break;
       case 'chat': $('chat-input').focus(); break;
       case 'theme:system': case 'theme:light': case 'theme:dark': {
@@ -1218,6 +1219,7 @@
     config = await studio.getConfig();
     studio.onMenu(onMenu);
     Help.init({ runAction: onMenu, announce: (m) => announce(m) });
+    Assistant.init({ announce: (m) => announce(m) });
     window.AppMenu = onMenu; // utilisé par les tests automatiques
     PostUI.init(config).catch((e) => studio.log('post-production : ' + e.message));
     Help.maybeShowNotes(config);
