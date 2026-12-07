@@ -161,3 +161,13 @@ jobs:
             - **Windows** : fichier `-win-x64.exe` (guide : docs/installation-windows.md)
           files: dist/*
           fail_on_unmatched_files: true
+      # Ménage : seules les 3 dernières versions publiées sont gardées (avec leurs étiquettes).
+      - name: Supprimer les anciennes versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list --repo "${{ github.repository }}" --limit 200 --json tagName,createdAt \
+            --jq 'sort_by(.createdAt) | reverse | .[3:][] | .tagName' | while read -r tag; do
+            echo "Suppression de $tag"
+            gh release delete "$tag" --repo "${{ github.repository }}" --cleanup-tag --yes
+          done
