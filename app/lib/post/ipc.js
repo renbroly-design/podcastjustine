@@ -12,6 +12,7 @@ const { analyze, loadAnalysis } = require('./analyze');
 const { WavWriter } = require('../wav');
 const { ExportQueue } = require('./export');
 const media = require('./media');
+const Append = require('./append');
 const { pathToFileURL } = require('node:url');
 
 const AUDIO_EXT = ['wav', 'mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'aif', 'aiff', 'caf', 'weba', 'wma', 'amr'];
@@ -167,6 +168,44 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
       plog(`ajout de ${tracks.length} fichier(s)`);
       return { ok: true, tracks };
     } catch (e) { return fail(e, 'ajout de fichiers'); }
+  });
+
+  // ---------- Ajouter une séance ou des fichiers à la suite ----------
+  ipcMain.handle('post:appendPick', async (_e, kind, given) => {
+    try {
+      if (!current) return { ok: false, message: "Ouvrez d'abord un projet." };
+      let files = given;
+      if (!files) {
+        if (kind === 'session') {
+          const r = await dialog.showOpenDialog(win(), { title: 'Choisir la séance à ajouter à la suite', defaultPath: config.publicView().recordingsDir, properties: ['openDirectory'], buttonLabel: 'Ajouter cette séance' });
+          if (r.canceled || !r.filePaths[0]) return { ok: false, canceled: true };
+          let dir = r.filePaths[0];
+          if (path.basename(dir) === P.PROJECT_DIR) dir = path.dirname(dir);
+          files = Append.sessionFiles(dir);
+          if (!files.length) return { ok: false, message: "Ce dossier ne contient aucune piste d'enregistrement ni vidéo de séance." };
+        } else {
+          files = await pickAudio('Fichiers à ajouter à la suite');
+          if (!files.length) return { ok: false, canceled: true };
+        }
+      }
+      const project = P.load(current);
+      const entries = Append.plan(project.tracks, files);
+      for (const e of entries) {
+        try { e.duration = Math.max(...Object.values(e.files).map((f) => media.probe(f).duration || 0)); } catch (err) { e.duration = 0; e.error = err.message; }
+      }
+      return { ok: true, entries };
+    } catch (err) { return fail(err, 'ajout à la suite'); }
+  });
+  ipcMain.handle('post:appendApply', async (e, project, entries, X) => {
+    try {
+      if (!current) return { ok: false, message: 'Aucun projet ouvert.' };
+      const send = (ratio, name) => { if (!e.sender.isDestroyed()) e.sender.send('post:progress', 'append', ratio, name || ''); };
+      let encoders = null;
+      try { encoders = media.detectEncoders(); } catch (err) { encoders = null; }
+      const r = await Append.apply({ projectFile: current, project, entries, X, onProgress: send, encoders });
+      plog(`suite ajoutée : ${entries.length} élément(s), ${Math.round(r.L)} s à ${Math.round(X)} s`);
+      return { ok: true, ...r };
+    } catch (err) { return fail(err, 'ajout à la suite'); }
   });
 
   // Conversion des formats compressés : la fenêtre décode, le processus principal écrit le WAV.
@@ -388,7 +427,10 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
       };
     });
     const menu = Menu.buildFromTemplate(build(items));
-    menu.popup({ window: win(), callback: () => setTimeout(() => resolve(chosen), 0) });
+    // Menu ouvert sur la fenêtre active (un panneau détaché peut être sur un autre écran).
+    const { BrowserWindow: BW } = require('electron');
+    const focused = BW.getFocusedWindow();
+    menu.popup({ window: focused && !focused.isDestroyed() ? focused : win(), callback: () => setTimeout(() => resolve(chosen), 0) });
   }));
 
   ipcMain.on('post:log', (_e, message) => plog(String(message).slice(0, 500)));

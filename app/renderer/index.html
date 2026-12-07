@@ -226,125 +226,125 @@
       </section>
 
       <div id="post-work" hidden>
-        <section class="card" aria-labelledby="post-project-title">
-          <h2 id="post-project-title" tabindex="-1">Projet : <span id="post-project-name"></span></h2>
-          <p id="post-project-status" class="help"></p>
-          <div class="actions">
-            <button type="button" id="post-export" class="primary">Exporter le son…</button>
-            <button type="button" id="post-export-video">Exporter une vidéo…</button>
-            <button type="button" id="post-save">Enregistrer</button>
-            <button type="button" id="post-save-version">Enregistrer une nouvelle version</button>
-            <button type="button" id="post-add-files">Ajouter des fichiers audio…</button>
-            <button type="button" id="post-hidden-btn">Pistes masquées (0)</button>
-            <button type="button" id="post-close">Fermer le projet</button>
-          </div>
-        </section>
+        <div id="post-dock" class="dock"></div>
+        <div id="post-panel-store" hidden>
+          <section class="panel transport-panel" data-panel="transport" aria-labelledby="pt-title">
+            <div class="panel-head transport-row">
+              <span class="panel-grip" aria-hidden="true" data-icon="grip-horizontal" data-tip="Glisser pour déplacer ce panneau"></span>
+              <h2 id="pt-title" class="visually-hidden">Barre de lecture</h2>
+              <span class="tb-group"><button type="button" class="ib" id="post-start-btn" data-icon="skip-back" aria-label="Revenir au début (Début)" data-tip="Revenir au début (Début)"><span class="lbl">Revenir au début</span></button><button type="button" class="ib" id="post-back" data-icon="rewind" aria-label="Reculer de 5 secondes" data-tip="Reculer de 5 secondes"><span class="lbl">Reculer de 5 secondes</span></button><button type="button" class="ib" id="post-play" data-icon="play" aria-label="Lire (Espace)" data-tip="Lire (Espace)" aria-pressed="false"><span class="lbl">Lire</span></button><button type="button" class="ib" id="post-fwd" data-icon="fast-forward" aria-label="Avancer de 5 secondes" data-tip="Avancer de 5 secondes"><span class="lbl">Avancer de 5 secondes</span></button><button type="button" class="ib" id="post-end-btn" data-icon="skip-forward" aria-label="Aller à la fin (Fin)" data-tip="Aller à la fin (Fin)"><span class="lbl">Aller à la fin</span></button></span>
+              <p class="position" aria-live="off"><span class="visually-hidden">Position : </span><span id="post-position">00:00:00.0</span> / <span id="post-duration">00:00:00.0</span></p>
+              <span class="tb-group"><button type="button" class="ib" id="post-marker" data-icon="bookmark" aria-label="Poser un marqueur (M)" data-tip="Poser un marqueur (M)"><span class="lbl">Poser un marqueur</span></button><button type="button" class="ib" id="post-chapter" data-icon="flag" aria-label="Poser un chapitre (Maj + M)" data-tip="Poser un chapitre (Maj + M)"><span class="lbl">Poser un chapitre</span></button><button type="button" class="ib" id="post-cut" data-icon="scissors" aria-label="Couper la sélection sur toutes les pistes (Suppr)" data-tip="Couper la sélection sur toutes les pistes (Suppr)"><span class="lbl">Couper la sélection sur toutes les pistes</span></button><button type="button" class="ib" id="post-silence" data-icon="volume-x" aria-label="Remplacer la sélection par un silence (S)" data-tip="Remplacer la sélection par un silence (S)"><span class="lbl">Remplacer la sélection par un silence</span></button></span>
+              <span class="tb-group"><button type="button" class="ib" id="post-undo" data-icon="undo-2" aria-label="Annuler" data-tip="Annuler"><span class="lbl">Annuler</span></button><button type="button" class="ib" id="post-redo" data-icon="redo-2" aria-label="Rétablir" data-tip="Rétablir"><span class="lbl">Rétablir</span></button></span>
+              <span class="tb-group"><button type="button" class="ib" id="post-insert" data-icon="file-plus" aria-label="Insérer un fichier (générique, musique…)" data-tip="Insérer un fichier (générique, musique…)"><span class="lbl">Insérer un fichier</span></button><button type="button" class="ib" id="post-voiceover" data-icon="mic" aria-label="Enregistrer une voix off" data-tip="Enregistrer une voix off"><span class="lbl">Enregistrer une voix off</span></button><button type="button" class="ib" id="post-compare" data-icon="ear" aria-label="Écouter sans les traitements (C)" data-tip="Écouter sans les traitements (C)" aria-pressed="false"><span class="lbl">Écouter sans les traitements</span></button></span>
+              <span class="tb-group"><button type="button" class="ib" id="post-zoom-in" data-icon="zoom-in" aria-label="Zoom avant (toutes les timelines)" data-tip="Zoom avant (toutes les timelines)"><span class="lbl">Zoom avant</span></button><button type="button" class="ib" id="post-zoom-out" data-icon="zoom-out" aria-label="Zoom arrière (toutes les timelines)" data-tip="Zoom arrière (toutes les timelines)"><span class="lbl">Zoom arrière</span></button><button type="button" class="ib" id="post-zoom-fit" data-icon="scan" aria-label="Tout afficher (toutes les timelines)" data-tip="Tout afficher (toutes les timelines)"><span class="lbl">Tout afficher</span></button><button type="button" class="ib" id="post-fit-heights" data-icon="fold-vertical" aria-label="Ajuster toutes les timelines à la fenêtre" data-tip="Ajuster toutes les timelines à la fenêtre"><span class="lbl">Ajuster toutes les timelines à la fenêtre</span></button></span>
+              <span class="tb-group listen"><span class="ico-wrap" aria-hidden="true" data-icon="volume-2"></span><label for="post-listen" class="visually-hidden">Volume d'écoute (pour le montage seulement, jamais exporté)</label><input id="post-listen" type="range" min="0" max="100" step="5" value="80" aria-valuetext="80 %" data-tip="Volume d'écoute (jamais exporté)"></span>
+              <p id="post-selection" class="sel-text">Aucune sélection.</p>
+              <button type="button" class="ib panel-menu" data-panel-menu="transport" data-icon="ellipsis-vertical" aria-label="Disposition du panneau Barre de lecture…" data-tip="Disposition du panneau (déplacer, détacher, masquer)" aria-haspopup="menu"><span class="lbl">Disposition</span></button>
+            </div>
+          </section>
 
-        <section class="card" aria-labelledby="post-transport-title">
-          <h2 id="post-transport-title">Lecture</h2>
-          <div class="transport">
-            <button type="button" id="post-start-btn">Revenir au début</button>
-            <button type="button" id="post-back">Reculer de 5 secondes</button>
-            <button type="button" id="post-play" class="primary" aria-pressed="false">Lire</button>
-            <button type="button" id="post-fwd">Avancer de 5 secondes</button>
-            <button type="button" id="post-end-btn">Aller à la fin</button>
-            <p class="position"><span class="visually-hidden">Position : </span><span id="post-position">00:00:00.0</span> / <span id="post-duration">00:00:00.0</span></p>
-          </div>
-          <div class="row">
-            <div class="field grow">
-              <label for="post-listen">Volume d'écoute (pour le montage seulement, jamais exporté)</label>
-              <input id="post-listen" type="range" min="0" max="100" step="5" value="80" aria-valuetext="80 %">
+          <section class="panel" data-panel="timelines" aria-labelledby="post-lanes-title">
+            <div class="panel-head">
+              <span class="panel-grip" aria-hidden="true" data-icon="grip-horizontal" data-tip="Glisser pour déplacer ce panneau"></span>
+              <h2 id="post-lanes-title" tabindex="-1">Timelines</h2>
+              <p class="panel-sub"><span id="post-project-name"></span> <span id="post-project-status"></span></p>
+              <button type="button" class="ib" id="post-hidden-btn" data-icon="eye-off" aria-label="Pistes masquées (0)" data-tip="Pistes masquées (0)"><span class="lbl">Pistes masquées</span></button>
+              <button type="button" class="ib" id="post-fit-heights2" data-icon="fold-vertical" aria-label="Ajuster toutes les timelines à la fenêtre" data-tip="Ajuster toutes les timelines à la fenêtre"><span class="lbl">Ajuster toutes les timelines à la fenêtre</span></button>
+              <button type="button" class="ib panel-menu" data-panel-menu="timelines" data-icon="ellipsis-vertical" aria-label="Disposition du panneau Timelines…" data-tip="Disposition du panneau (déplacer, détacher, masquer)" aria-haspopup="menu"><span class="lbl">Disposition</span></button>
             </div>
-            <div class="actions">
-              <button type="button" id="post-zoom-in">Zoom avant (toutes les timelines)</button>
-              <button type="button" id="post-zoom-out">Zoom arrière (toutes les timelines)</button>
-              <button type="button" id="post-zoom-fit">Tout afficher</button>
-            </div>
-          </div>
-        </section>
+            <p id="post-lanes-help" class="visually-hidden">Touche Menu ou Maj + F10 : toutes les options. F1 : aide.</p>
+            <div id="post-lanes" class="lanes panel-body"></div>
+          </section>
 
-        <section class="card" id="post-preview-card" aria-labelledby="post-preview-title" hidden>
-          <h2 id="post-preview-title">Aperçu vidéo</h2>
-          <div class="field">
-            <label for="post-preview-source">Vidéo affichée</label>
-            <select id="post-preview-source"></select>
-          </div>
-          <video id="post-preview" class="preview" muted playsinline preload="auto" aria-label="Aperçu de la vidéo : image seulement, le son vient du montage"></video>
-          <p class="help">L'aperçu suit la tête de lecture et les coupes. Il est allégé pour rester fluide ; l'export utilise la vidéo d'origine en pleine qualité.</p>
-        </section>
+          <section class="panel" data-panel="preview" id="post-preview-card" aria-labelledby="post-preview-title">
+            <div class="panel-head">
+              <span class="panel-grip" aria-hidden="true" data-icon="grip-horizontal" data-tip="Glisser pour déplacer ce panneau"></span>
+              <h2 id="post-preview-title">Aperçu vidéo</h2>
+              <label for="post-preview-source" class="visually-hidden">Vidéo affichée</label>
+              <select id="post-preview-source" class="compact" data-tip="Vidéo affichée"></select>
+              <button type="button" class="ib panel-menu" data-panel-menu="preview" data-icon="ellipsis-vertical" aria-label="Disposition du panneau Aperçu vidéo…" data-tip="Disposition du panneau (déplacer, détacher, masquer)" aria-haspopup="menu"><span class="lbl">Disposition</span></button>
+            </div>
+            <div class="panel-body preview-body">
+              <video id="post-preview" class="preview" muted playsinline preload="auto" aria-label="Aperçu de la vidéo : image seulement, le son vient du montage"></video>
+            </div>
+          </section>
 
-        <section class="card" aria-labelledby="post-edit-title">
-          <h2 id="post-edit-title">Montage</h2>
-          <p id="post-selection" class="help">Aucune sélection.</p>
-          <div class="actions">
-            <button type="button" id="post-cut">Couper la sélection sur toutes les pistes</button>
-            <button type="button" id="post-silence">Remplacer par un silence</button>
-            <button type="button" id="post-silence-tone">Remplacer par l'ambiance de la pièce</button>
-            <button type="button" id="post-unsilence">Rétablir le son</button>
-          </div>
-          <div class="actions">
-            <button type="button" id="post-marker">Poser un marqueur</button>
-            <button type="button" id="post-chapter">Poser un chapitre…</button>
-            <button type="button" id="post-select-markers">Sélectionner entre les marqueurs</button>
-            <button type="button" id="post-select-all">Tout sélectionner</button>
-            <button type="button" id="post-undo">Annuler</button>
-            <button type="button" id="post-redo">Rétablir</button>
-          </div>
-          <div class="actions">
-            <button type="button" id="post-insert">Insérer un fichier…</button>
-            <button type="button" id="post-library">Bibliothèque de génériques…</button>
-            <button type="button" id="post-voiceover">Enregistrer une voix off…</button>
-            <button type="button" id="post-denoise-zone">Intensité du filtre anti-bruit…</button>
-            <button type="button" id="post-compare" aria-pressed="false">Écouter sans les traitements (avant)</button>
-          </div>
-        </section>
-
-        <section class="card" aria-labelledby="post-lanes-title">
-          <h2 id="post-lanes-title">Timelines</h2>
-          <p id="post-lanes-help" class="help">Dans une timeline : Espace pour lire ou mettre en pause, flèches gauche et droite pour se déplacer (Alt : 0,1 s ; Ctrl ou Cmd : 10 s), Maj + flèches pour sélectionner, flèches haut et bas pour changer de timeline, M pour un marqueur, Maj + M pour un chapitre, S pour un silence, Suppr pour couper (timeline générale), touche Menu ou Maj + F10 pour toutes les options.</p>
-          <div id="post-lanes" class="lanes"></div>
-        </section>
-
-        <section class="card" aria-labelledby="post-exports-title">
-          <h2 id="post-exports-title">Exports</h2>
-          <p id="post-exports-empty" class="help">Aucun export pour le moment. Vous pouvez continuer à travailler pendant un export.</p>
-          <ul id="post-exports" class="exports"></ul>
-        </section>
-
-        <details class="card" id="post-settings">
-          <summary>Réglages de la post-production</summary>
-          <p class="help">Chaque réglage est mémorisé et repris la prochaine fois.</p>
-          <div class="settings-grid">
-            <div class="field">
-              <label for="pref-announce">Annonces du lecteur d'écran</label>
-              <select id="pref-announce"><option value="detailed">Détaillées</option><option value="brief">Brèves</option></select>
+          <section class="panel" data-panel="exports" aria-labelledby="post-exports-title">
+            <div class="panel-head">
+              <span class="panel-grip" aria-hidden="true" data-icon="grip-horizontal" data-tip="Glisser pour déplacer ce panneau"></span>
+              <h2 id="post-exports-title">Exports</h2>
+              <button type="button" class="ib panel-menu" data-panel-menu="exports" data-icon="ellipsis-vertical" aria-label="Disposition du panneau Exports…" data-tip="Disposition du panneau (déplacer, détacher, masquer)" aria-haspopup="menu"><span class="lbl">Disposition</span></button>
             </div>
-            <div class="field">
-              <label for="pref-step">Déplacement avec les flèches</label>
-              <select id="pref-step"><option value="0.5">0,5 seconde</option><option value="1">1 seconde</option><option value="2">2 secondes</option><option value="5">5 secondes</option></select>
+            <div class="panel-body" tabindex="0" role="group" aria-label="Liste des exports">
+              <p id="post-exports-empty" class="help">Aucun export.</p>
+              <ul id="post-exports" class="exports"></ul>
             </div>
-            <div class="field">
-              <label for="pref-height">Hauteur des timelines</label>
-              <select id="pref-height"><option value="small">Petite</option><option value="medium">Moyenne</option><option value="large">Grande</option></select>
-            </div>
-            <div class="field">
-              <label for="pref-view">Affichage des nouvelles pistes</label>
-              <select id="pref-view"><option value="wave">Forme d'onde</option><option value="spectro">Spectrogramme</option></select>
-            </div>
-            <div class="field">
-              <label for="pref-variant">Version des pistes d'une séance à l'ouverture</label>
-              <select id="pref-variant"><option value="filtre">Filtrée</option><option value="brut">Brute</option></select>
-            </div>
-            <div class="field check"><input id="pref-sounds" type="checkbox"><label for="pref-sounds">Sons d'interface (marqueur posé, fin de lecture, action faite)</label></div>
-            <div class="field check"><input id="pref-snap" type="checkbox"><label for="pref-snap">Magnétisme : la sélection s'accroche aux marqueurs et aux coupes</label></div>
-            <div class="field check"><input id="pref-follow" type="checkbox"><label for="pref-follow">Suivre la tête de lecture pendant la lecture</label></div>
-            <div class="field check"><input id="pref-contrast" type="checkbox"><label for="pref-contrast">Contraste élevé dans les timelines</label></div>
-            <div class="field check"><input id="pref-thick" type="checkbox"><label for="pref-thick">Tête de lecture épaisse</label></div>
-          </div>
-        </details>
+          </section>
+        </div>
       </div>
     </main>
   </div>
+
+  <dialog id="post-settings-dialog" aria-labelledby="post-settings-title" class="wide">
+    <form method="dialog">
+      <h2 id="post-settings-title">Réglages de la post-production</h2>
+      <div class="settings-grid">
+        <div class="field"><label for="pref-announce">Annonces du lecteur d'écran</label><select id="pref-announce"><option value="detailed">Détaillées</option><option value="brief">Brèves</option></select></div>
+        <div class="field"><label for="pref-step">Déplacement avec les flèches</label><select id="pref-step"><option value="0.5">0,5 seconde</option><option value="1">1 seconde</option><option value="2">2 secondes</option><option value="5">5 secondes</option></select></div>
+        <div class="field"><label for="pref-height">Hauteur des nouvelles timelines</label><select id="pref-height"><option value="small">Petite</option><option value="medium">Moyenne</option><option value="large">Grande</option></select></div>
+        <div class="field"><label for="pref-view">Affichage des nouvelles pistes</label><select id="pref-view"><option value="wave">Forme d'onde</option><option value="spectro">Spectrogramme</option></select></div>
+        <div class="field"><label for="pref-variant">Version des pistes d'une séance à l'ouverture</label><select id="pref-variant"><option value="filtre">Filtrée</option><option value="brut">Brute</option></select></div>
+        <div class="field"><label for="pref-labels">Boutons</label><select id="pref-labels"><option value="icons">Icônes seules (nom en info-bulle)</option><option value="text">Icônes et texte</option></select></div>
+        <div class="field check"><input id="pref-transport" type="checkbox"><label for="pref-transport">Afficher la barre de lecture</label></div>
+        <div class="field check"><input id="pref-sounds" type="checkbox"><label for="pref-sounds">Sons d'interface (marqueur posé, fin de lecture, action faite)</label></div>
+        <div class="field check"><input id="pref-snap" type="checkbox"><label for="pref-snap">Magnétisme : la sélection s'accroche aux marqueurs et aux coupes</label></div>
+        <div class="field check"><input id="pref-follow" type="checkbox"><label for="pref-follow">Suivre la tête de lecture pendant la lecture</label></div>
+        <div class="field check"><input id="pref-contrast" type="checkbox"><label for="pref-contrast">Contraste élevé dans les timelines</label></div>
+        <div class="field check"><input id="pref-thick" type="checkbox"><label for="pref-thick">Tête de lecture épaisse</label></div>
+      </div>
+      <div class="actions"><button type="button" id="post-layout-reset">Revenir à la disposition d'origine</button><button type="submit" value="close" class="primary">Fermer</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="post-changes-dialog" aria-labelledby="post-changes-title" class="wide">
+    <form method="dialog">
+      <h2 id="post-changes-title">Liste des modifications</h2>
+      <p class="help" id="post-changes-help">Coupes, insertions, superpositions et silences, dans l'ordre du montage. Entrée : aller à la modification. Suppr : la retirer (elle seule ; Annuler la remet).</p>
+      <label for="post-changes-list" class="visually-hidden">Modifications</label>
+      <select id="post-changes-list" size="12" aria-describedby="post-changes-help"></select>
+      <p id="post-changes-empty" class="help" hidden>Aucune modification pour l'instant.</p>
+      <div class="actions">
+        <button type="button" id="post-changes-goto">Aller à la modification</button>
+        <button type="button" id="post-changes-revert">Retirer cette modification</button>
+        <button type="submit" value="close" class="primary">Fermer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="post-append-dialog" aria-labelledby="post-append-title" class="wide">
+    <form method="dialog" id="post-append-form">
+      <h2 id="post-append-title">Ajouter une séance ou des fichiers à la suite</h2>
+      <p class="help">Pour reprendre après un arrêt : la suite est ajoutée sur la timeline de chaque personne, d'après le prénom dans le nom des fichiers. Les autres timelines reçoivent un silence (ou une image noire) de même durée, pour que tout reste synchronisé.</p>
+      <div class="actions"><button type="button" id="post-append-session">Choisir une séance…</button><button type="button" id="post-append-files">Choisir des fichiers…</button></div>
+      <fieldset id="post-append-review" hidden>
+        <legend>Vérifier avant d'ajouter</legend>
+        <div id="post-append-list"></div>
+      </fieldset>
+      <fieldset id="post-append-where" hidden>
+        <legend>Où ajouter la suite</legend>
+        <div class="field check"><input type="radio" name="ap-pos" id="ap-pos-end" value="end" checked><label for="ap-pos-end">À la fin des timelines</label></div>
+        <div class="field check"><input type="radio" name="ap-pos" id="ap-pos-head" value="head"><label for="ap-pos-head" id="ap-pos-head-label">À la tête de lecture</label></div>
+        <div class="field check"><input type="radio" name="ap-pos" id="ap-pos-start" value="start"><label for="ap-pos-start">Au début</label></div>
+      </fieldset>
+      <p id="post-append-summary" class="summary" aria-live="polite"></p>
+      <progress id="post-append-progress" max="1" value="0" hidden aria-label="Préparation de la suite"></progress>
+      <div class="actions">
+        <button type="button" id="post-append-go" class="primary" disabled>Ajouter à la suite</button>
+        <button type="submit" value="cancel">Fermer</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="post-chapter-dialog" aria-labelledby="post-chapter-title">
     <form id="post-chapter-form" method="dialog">
@@ -627,6 +627,11 @@
         </div>
         <div class="field check"><input id="ins-duck" type="checkbox"><label for="ins-duck">Baisser ce son quand quelqu'un parle (musique de fond)</label></div>
         <div class="field"><label for="ins-duck-db">Baisse</label><select id="ins-duck-db"><option value="-6">Légère (−6 dB)</option><option value="-12">Moyenne (−12 dB)</option><option value="-18">Forte (−18 dB)</option><option value="-24">Très forte (−24 dB)</option></select></div>
+      </fieldset>
+      <fieldset id="ins-targets-set">
+        <legend>Timelines qui reçoivent ce fichier (mode Insérer)</legend>
+        <p class="help" id="ins-targets-help">Les timelines vidéo reçoivent l'image et le son ; les timelines audio, seulement le son (l'image est retirée automatiquement).</p>
+        <div id="ins-targets"></div>
       </fieldset>
       <fieldset id="ins-fill-set">
         <legend>Image dans une vidéo exportée, pendant ce son</legend>
@@ -1208,8 +1213,11 @@
 <script src="../../shared/leveler.js"></script>
 <script src="../../shared/chat-ui.js"></script>
 <script src="../../shared/timeline.js"></script>
+<script src="../../shared/changes.js"></script>
 <script src="../../shared/sync.js"></script>
 <script src="../../shared/subtitles.js"></script>
+<script src="icons.js"></script>
+<script src="layout.js"></script>
 <script src="manual-content.js"></script>
 <script src="help.js"></script>
 <script src="post.js"></script>

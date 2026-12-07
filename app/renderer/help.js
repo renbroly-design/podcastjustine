@@ -8,7 +8,7 @@ const Help = (() => {
   const norm = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
   const isMac = navigator.platform.startsWith('Mac');
   let api = null; // { runAction, announce }
-  const NOTES_ID = 'post-production-2026-12';
+  const NOTES_ID = 'post-production-2026-12-b';
 
   // ---------- Manuel ----------
   let manIndex = 0;
@@ -74,12 +74,14 @@ const Help = (() => {
     'tr-dialog': 'texte', 'txt-dialog': 'texte', 'find-dialog': 'texte', 'ins-dialog': 'post-inserer', 'lib-dialog': 'post-inserer',
     'vo-dialog': 'post-inserer', 'fx-dialog': 'post-traiter', 'dn-dialog': 'post-traiter', 'sync-dialog': 'post-traiter',
     'kick-dialog': 'invitation', 'pkg-dialog': 'post-ouvrir', 'cmd-dialog': 'aide', 'keys-dialog': 'aide', 'notes-dialog': 'aide', 'shortcuts-dialog': 'aide', 'setup-dialog': 'installation',
+    'post-settings-dialog': 'post-fenetre', 'post-changes-dialog': 'post-timelines', 'post-append-dialog': 'post-ouvrir',
   };
   function contextSection() {
     const open = [...document.querySelectorAll('dialog[open]')].filter((d) => d.id !== 'manual-dialog').pop();
     if (open) return DIALOG_HELP[open.id] || (open.id.startsWith('post') ? 'post-timelines' : 'bienvenue');
     const a = document.activeElement;
     if (a && a.closest && a.closest('.lane-body')) return 'post-clavier';
+    if (a && a.closest && (a.closest('.panel-head') || a.closest('.dock-splitter'))) return 'post-fenetre';
     if (a && a.closest && a.closest('#post-panel')) return 'post-timelines';
     const sec = a && a.closest && a.closest('section[aria-labelledby]');
     const map = { 'invite-title': 'invitation', 'rec-title': 'enregistrer', 'videos-title': 'enregistrer', 'people-title': 'invitation', 'chat-title': 'invitation', 'sound-title': 'reglages', 'settings-title': 'reglages' };
@@ -215,6 +217,15 @@ const Help = (() => {
 
   // ---------- Nouveautés ----------
   const NOTES_HTML = `
+    <h3>Nouveau dans cette version : une post-production plus légère et à votre main</h3>
+    <ul><li>Fenêtre allégée : plus de textes d'aide ni de rangée de boutons en double ; tout est dans les menus et les menus contextuels.</li>
+    <li>Boutons en icônes (comme Premiere ou Final Cut) : leur nom complet et leur raccourci sont lus par VoiceOver et NVDA, et s'affichent en info-bulle à la souris comme au clavier. Affichage › « icônes seules ou icônes et texte ».</li>
+    <li>Panneaux déplaçables et redimensionnables (barre de lecture, timelines, aperçu, exports), détachables sur un autre écran ; disposition retenue séparément pour un écran et pour plusieurs écrans. Si un écran manque, tout revient dans la fenêtre principale. F6 : panneau suivant. Menu Fenêtre.</li>
+    <li>Barre de lecture fine sur une ligne, que l'on peut masquer.</li>
+    <li>Timelines : hauteur propre à chacune (Alt + flèches), « Ajuster toutes les timelines à la fenêtre », mode compact, règle graduée, version brute ou filtrée dans le nom.</li>
+    <li>« Ajouter une séance ou des fichiers à la suite » (après un arrêt) : chaque fichier va sur la timeline de la bonne personne, d'après son prénom.</li>
+    <li>Coupes et insertions visibles sur toutes les timelines, [ et ] pour aller de l'une à l'autre, « Liste des modifications » pour en retirer une seule.</li>
+    <li>Un générique inséré depuis la timeline générale va sur les timelines choisies : image et son sur les vidéos, son seul sur les pistes audio.</li></ul>
     <p>Grosse mise à jour : l'onglet <strong>Post-production</strong> permet de monter, d'habiller et de publier vos podcasts dans l'app, au clavier, avec VoiceOver ou NVDA. Les fichiers d'origine ne sont jamais modifiés et tout s'annule.</p>
     <h3>Montage et son</h3>
     <ul><li>Une timeline générale et une par personne ou fichier : lecture, marqueurs, chapitres, silences, coupes sur toutes les pistes, annuler avec le nom de l'action.</li>

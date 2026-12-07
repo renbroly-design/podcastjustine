@@ -2,11 +2,16 @@
 // annuler / rétablir, menus contextuels, réglages mémorisés. Tout est utilisable au clavier
 // et au lecteur d'écran (VoiceOver, NVDA) ; chaque action existe en bouton, en menu et en
 // menu contextuel.
-/* global studio, Timeline, AutoSync */
+/* global studio, Timeline, AutoSync, Layout, icon, Changes */
 /* exported PostUI */
 
 const PostUI = (() => {
-  const $ = (id) => document.getElementById(id);
+  // Les panneaux peuvent être détachés dans d'autres fenêtres : on cherche partout.
+  const docs = () => (typeof Layout !== 'undefined' ? Layout.docs() : [document]);
+  const $ = (id) => { for (const d of docs()) { const e = d.getElementById(id); if (e) return e; } return null; };
+  const Q = (sel) => { for (const d of docs()) { const e = d.querySelector(sel); if (e) return e; } return null; };
+  const QA = (sel) => docs().flatMap((d) => [...d.querySelectorAll(sel)]);
+  const activeEl = () => { for (const d of docs()) if (d.hasFocus && d.hasFocus()) return d.activeElement; return document.activeElement; };
   const T = Timeline;
   const isMac = studio.platform === 'darwin';
   const mod = isMac ? 'Cmd' : 'Ctrl';
@@ -18,6 +23,7 @@ const PostUI = (() => {
   const DEFAULT_PREFS = {
     announce: 'detailed', step: '1', laneHeight: 'medium', view: 'wave', variant: 'filtre',
     sounds: true, snap: true, follow: true, contrast: false, thickHead: false, listen: 80, lastTab: 'production',
+    labels: 'icons', transport: true, compact: false, laneHeights: {}, layouts: {},
   };
   let prefs = { ...DEFAULT_PREFS };
   let prefsTimer = null;
@@ -43,7 +49,9 @@ const PostUI = (() => {
   // ---------- Annonces et sons ----------
   function announce(detailed, brief, urgent) {
     const text = prefs.announce === 'brief' && brief ? brief : detailed;
-    const el = urgent ? $('alerter') : $('announcer');
+    // Panneau détaché dans une autre fenêtre : l'annonce part de la fenêtre qui a le focus.
+    const other = typeof Layout !== 'undefined' ? docs().find((d) => d !== document && d.hasFocus()) : null;
+    const el = (other && other.getElementById('child-announcer')) || (urgent ? document.getElementById('alerter') : document.getElementById('announcer'));
     el.textContent = '';
     setTimeout(() => { el.textContent = text; }, 60);
   }
@@ -121,9 +129,9 @@ const PostUI = (() => {
     const u = history.index > 0 ? history.stack[history.index].label : null;
     const r = history.index < history.stack.length - 1 ? history.stack[history.index + 1].label : null;
     studio.post.undoLabels({ undo: u, redo: r });
-    $('post-undo').textContent = u ? `Annuler : ${u}` : 'Annuler';
+    setIb($('post-undo'), u ? `Annuler : ${u} (${mod} + Z)` : `Annuler (${mod} + Z)`);
     $('post-undo').disabled = !u;
-    $('post-redo').textContent = r ? `Rétablir : ${r}` : 'Rétablir';
+    setIb($('post-redo'), r ? `Rétablir : ${r} (${isMac ? 'Cmd + Maj + Z' : 'Ctrl + Y'})` : `Rétablir (${isMac ? 'Cmd + Maj + Z' : 'Ctrl + Y'})`);
     $('post-redo').disabled = !r;
   }
 
@@ -194,7 +202,7 @@ const PostUI = (() => {
     previewId = null;
     $('post-preview').removeAttribute('src');
     delete $('post-preview').dataset.src;
-    $('post-preview-card').hidden = true;
+    setPreviewAvailable(false);
     userZoomed = false;
     project = res.project;
     projectFile = res.file;
@@ -214,7 +222,7 @@ const PostUI = (() => {
     ensureAnalyses();
     loadTranscripts();
     showTab('post');
-    $('post-project-title').focus();
+    focusBody('master');
     const n = project.tracks.length;
     const nv = project.tracks.filter((x) => x.kind === 'video').length;
     if (res.addedVideos) setTimeout(() => announce(`${res.addedVideos} vidéo${res.addedVideos > 1 ? 's' : ''} de la séance ajoutée${res.addedVideos > 1 ? 's' : ''} au projet ; préparation en cours.`), 2500);
@@ -239,7 +247,7 @@ const PostUI = (() => {
     previewId = null;
     $('post-preview').removeAttribute('src');
     delete $('post-preview').dataset.src;
-    $('post-preview-card').hidden = true;
+    setPreviewAvailable(false);
     history = { stack: [], index: -1 };
     sel = null;
     updateUndoUi();
@@ -330,7 +338,7 @@ const PostUI = (() => {
 
   // ---------- Vues (zoom, défilement) ----------
   function bodyWidth() {
-    const b = document.querySelector('.lane-body');
+    const b = Q('.lane-body');
     return Math.max(200, b ? b.clientWidth : 800);
   }
   function view(id) {
@@ -392,11 +400,11 @@ const PostUI = (() => {
     if (!project) return;
     box.appendChild(buildLane('master'));
     for (const t of visibleTracks()) box.appendChild(buildLane(t.id));
-    $('post-hidden-btn').textContent = `Pistes masquées (${hiddenTracks().length})`;
+    setIb($('post-hidden-btn'), `Pistes masquées (${hiddenTracks().length})`);
     refreshPreviewChoices();
     applyDisplayPrefs();
     renderAll();
-    if (!document.querySelector(`.lane[data-lane="${CSS.escape(focused)}"]`)) focusLane = 'master';
+    if (!Q(`.lane[data-lane="${CSS.escape(focused)}"]`)) focusLane = 'master';
   }
 
   function el(tag, attrs = {}, ...children) {
@@ -410,55 +418,69 @@ const PostUI = (() => {
     return e;
   }
 
+  // Nom affiché d'une timeline : avec la version utilisée (brute ou filtrée).
+  function laneTitle(id) {
+    if (id === 'master') return 'Timeline générale (toutes les pistes incluses)';
+    const t = trackById(id);
+    if (!t) return '';
+    const ck = clipKind(t);
+    const ver = t.variants && t.variants.filtre && t.variants.brut ? ` — version ${t.variant === 'brut' ? 'brute' : 'filtrée'}` : '';
+    return `${t.name}${ver}${t.kind === 'video' ? ' (vidéo et son)' : ''}${t.ad ? ' (audiodescription)' : ''}${ck ? ` — ${ck}` : ''}`;
+  }
+  const ibtn = (ico, label, onClick, extra = {}) => {
+    const b = el('button', { type: 'button', class: 'ib small', 'data-icon': ico, 'aria-label': label, 'data-tip': label, ...extra, on: { click: onClick } }, el('span', { class: 'lbl', text: label.replace(/\s*\([^)]*\)\s*$/, '').replace(/ (de|sur) .*$/, '') }));
+    b.insertAdjacentHTML('afterbegin', icon(ico));
+    return b;
+  };
+
   function buildLane(id) {
     const isMaster = id === 'master';
     const t = isMaster ? null : trackById(id);
     const titleId = `lane-title-${id}`;
     const lane = el('div', { class: 'lane' + (isMaster ? ' master' : ''), 'data-lane': id });
     const head = el('div', { class: 'lane-head' });
-    const ck = !isMaster && clipKind(t);
-    head.appendChild(el('h3', { id: titleId, text: isMaster ? 'Timeline générale (toutes les pistes incluses)' : `${t.name}${t.kind === 'video' ? ' (vidéo et son)' : ''}${t.ad ? ' (audiodescription)' : ''}${ck ? ` — ${ck}` : ''}` }));
+    head.appendChild(el('h3', { id: titleId, text: laneTitle(id), title: laneTitle(id) }));
     if (!isMaster && t.kind === 'video') lane.classList.add('video');
     const ctrl = el('div', { class: 'lane-controls' });
+    const name = laneName(id);
     if (!isMaster) {
       const incId = `inc-${id}`;
-      const inc = el('input', { type: 'checkbox', id: incId, checked: true });
+      const inc = el('input', { type: 'checkbox', id: incId, checked: true, 'aria-label': `Inclure ${name} dans le montage`, 'data-tip': 'Inclure dans le montage' });
       inc.addEventListener('change', () => setIncluded(id, inc.checked));
-      ctrl.appendChild(el('span', { class: 'check' }, inc, el('label', { for: incId, text: 'Inclure dans le montage' })));
+      ctrl.appendChild(el('span', { class: 'check mini' }, inc, el('label', { for: incId, class: 'lbl', text: 'Inclure' })));
       if (t.kind === 'video') {
         const mixId = `mix-${id}`;
-        const mix = el('input', { type: 'checkbox', id: mixId });
+        const mix = el('input', { type: 'checkbox', id: mixId, 'aria-label': `Son de ${name} dans la timeline générale`, 'data-tip': 'Son de la vidéo dans la timeline générale' });
         mix.checked = !!t.mixAudio;
         mix.addEventListener('change', () => setMixAudio(id, mix.checked));
-        ctrl.appendChild(el('span', { class: 'check' }, mix, el('label', { for: mixId, text: 'Son de la vidéo dans la timeline générale' })));
-        ctrl.appendChild(el('button', { type: 'button', class: 'small', text: "Voir dans l'aperçu", 'aria-label': `Voir ${t.name} dans l'aperçu vidéo`, on: { click: () => setPreviewSource(id, true) } }));
+        ctrl.appendChild(el('span', { class: 'check mini' }, mix, el('label', { for: mixId, class: 'lbl', text: 'Son' })));
+        ctrl.appendChild(ibtn('monitor-play', `Voir ${name} dans l'aperçu vidéo`, () => setPreviewSource(id, true)));
       }
-      const vId = `view-${id}`;
-      const sel1 = el('select', { id: vId }, el('option', { value: 'wave', text: "Forme d'onde" }), el('option', { value: 'spectro', text: 'Spectrogramme' }));
-      sel1.value = t.view || 'wave';
-      sel1.addEventListener('change', () => setView(id, sel1.value));
-      ctrl.appendChild(el('span', { class: 'inline' }, el('label', { for: vId, text: t.kind === 'video' ? 'Affichage du son' : 'Affichage' }), sel1));
+      ctrl.appendChild(ibtn(t.view === 'spectro' ? 'audio-lines' : 'audio-waveform', `Affichage de ${name} : ${t.view === 'spectro' ? 'spectrogramme' : "forme d'onde"} — basculer (V)`, () => { const x = trackById(id); setView(id, x.view === 'spectro' ? 'wave' : 'spectro'); }));
       if (t.variants && t.variants.filtre && t.variants.brut) {
         const varId = `var-${id}`;
-        const sel2 = el('select', { id: varId }, el('option', { value: 'filtre', text: 'Filtrée' }), el('option', { value: 'brut', text: 'Brute' }));
+        const sel2 = el('select', { id: varId, class: 'compact', 'data-tip': 'Version utilisée' }, el('option', { value: 'filtre', text: 'Filtrée' }), el('option', { value: 'brut', text: 'Brute' }));
         sel2.value = t.variant;
         sel2.addEventListener('change', () => setVariant(id, sel2.value));
-        ctrl.appendChild(el('span', { class: 'inline' }, el('label', { for: varId, text: 'Version' }), sel2));
+        ctrl.appendChild(el('span', { class: 'inline opt' }, el('label', { for: varId, class: 'visually-hidden', text: `Version de ${t.name}` }), sel2));
       }
       const gId = `gain-${id}`;
-      const gain = el('input', { type: 'range', id: gId, min: -24, max: 12, step: 0.5, value: t.gainDb || 0 });
+      const gain = el('input', { type: 'range', id: gId, min: -24, max: 12, step: 0.5, value: t.gainDb || 0, 'data-tip': "Niveau de la piste (export)" });
       const out = el('output', { for: gId, 'aria-hidden': 'true', text: dbText(t.gainDb || 0) });
       gain.setAttribute('aria-valuetext', dbSpeech(t.gainDb || 0));
       gain.addEventListener('input', () => { out.textContent = dbText(+gain.value); gain.setAttribute('aria-valuetext', dbSpeech(+gain.value)); });
       gain.addEventListener('change', () => setGain(id, +gain.value));
-      ctrl.appendChild(el('span', { class: 'inline gain' }, el('label', { for: gId, text: "Niveau de la piste (export)" }), gain, out));
+      ctrl.appendChild(el('span', { class: 'inline gain opt' }, el('label', { for: gId, class: 'visually-hidden', text: `Niveau de ${t.name} (export)` }), gain, out));
+      ctrl.appendChild(ibtn('sliders-horizontal', `Traitements de ${name}${t.fx ? ' (' + fxText(t.fx) + ')' : ''}…`, () => openFx(id)));
     }
-    if (!isMaster) ctrl.appendChild(el('button', { type: 'button', class: 'small', text: 'Traitements…', 'aria-label': `Traitements de ${t.name}${t.fx ? ' (' + fxText(t.fx) + ')' : ''}`, on: { click: () => openFx(id) } }));
     ctrl.appendChild(el('span', { class: 'btn-group' },
-      el('button', { type: 'button', class: 'small', text: 'Zoom +', 'aria-label': `Zoom avant sur ${laneName(id)}`, on: { click: () => zoom(id, 2) } }),
-      el('button', { type: 'button', class: 'small', text: 'Zoom −', 'aria-label': `Zoom arrière sur ${laneName(id)}`, on: { click: () => zoom(id, 0.5) } }),
-      el('button', { type: 'button', class: 'small', text: 'Tout', 'aria-label': `Tout afficher sur ${laneName(id)}`, on: { click: () => zoomFit(id) } }),
-      el('button', { type: 'button', class: 'small', text: 'Options…', 'aria-label': `Options de ${laneName(id)}`, 'aria-haspopup': 'menu', on: { click: (e) => openContext(id, e.currentTarget) } })));
+      ibtn('zoom-in', `Zoom avant sur ${name} (+)`, () => zoom(id, 2)),
+      ibtn('zoom-out', `Zoom arrière sur ${name} (−)`, () => zoom(id, 0.5)),
+      ibtn('scan', `Tout afficher sur ${name} (0)`, () => zoomFit(id))));
+    ctrl.appendChild(el('span', { class: 'btn-group' },
+      ibtn('unfold-vertical', `Agrandir la hauteur de ${name} (Alt + flèche bas)`, () => laneHeight(id, 1)),
+      ibtn('fold-vertical', `Réduire la hauteur de ${name} (Alt + flèche haut)`, () => laneHeight(id, -1))));
+    ctrl.appendChild(ibtn('ellipsis-vertical', `Options de ${name} (touche Menu)`, (e) => openContext(id, e.currentTarget), { 'aria-haspopup': 'menu' }));
     head.appendChild(ctrl);
     lane.appendChild(head);
 
@@ -466,6 +488,8 @@ const PostUI = (() => {
       class: 'lane-body', tabindex: 0, role: 'application', 'aria-roledescription': 'timeline',
       'aria-labelledby': titleId, 'aria-describedby': 'post-lanes-help', 'data-lane': id,
     });
+    const h = prefs.laneHeights && prefs.laneHeights[id];
+    if (h) body.style.height = h + 'px';
     body.appendChild(el('canvas', { 'aria-hidden': 'true' }));
     body.appendChild(el('div', { class: 'playhead', 'aria-hidden': 'true' }));
     body.appendChild(el('p', { class: 'lane-status', 'aria-hidden': 'true' }));
@@ -480,15 +504,67 @@ const PostUI = (() => {
     return lane;
   }
 
+  // ---------- Hauteur des timelines ----------
+  const MIN_H = 24, MAX_H = 420;
+  function defaultH(id) { const t = trackById(id); return Math.round((HEIGHTS[prefs.laneHeight] || 110) * (t && t.kind === 'video' ? 1.7 : 1)); }
+  function laneHeight(id, dir) {
+    const body = Q(`.lane-body[data-lane="${CSS.escape(id)}"]`);
+    if (!body) return;
+    const cur = body.clientHeight || defaultH(id);
+    const h = Math.max(MIN_H, Math.min(MAX_H, Math.round(cur * (dir > 0 ? 1.25 : 0.8))));
+    prefs.laneHeights = { ...(prefs.laneHeights || {}), [id]: h };
+    trimHeights();
+    savePrefs();
+    body.style.height = h + 'px';
+    scheduleDraw(id);
+    announce(`Hauteur de ${laneName(id)} : ${h} pixels${h === MIN_H ? ', minimum' : h === MAX_H ? ', maximum' : ''}.`, `${h} pixels.`);
+  }
+  function trimHeights() {
+    const keys = Object.keys(prefs.laneHeights || {});
+    if (keys.length > 300) for (const k of keys.slice(0, keys.length - 300)) delete prefs.laneHeights[k];
+  }
+  // Toutes les timelines tiennent dans le panneau, sans faire défiler.
+  function fitHeights() {
+    if (!project) { announce("Ouvrez d'abord un projet."); return; }
+    const box = $('post-lanes');
+    const lanes = QA('#post-lanes .lane');
+    if (!lanes.length) return;
+    const bodies = lanes.map((l) => l.querySelector('.lane-body'));
+    const chrome = lanes.reduce((a, l, i) => a + (l.offsetHeight - bodies[i].offsetHeight), 0);
+    const avail = box.clientHeight - chrome - 4;
+    const weights = lanes.map((l) => (l.classList.contains('video') ? 1.7 : 1));
+    const unit = Math.max(MIN_H, Math.floor(avail / weights.reduce((a, b) => a + b, 0)));
+    const next = { ...(prefs.laneHeights || {}) };
+    const apply = (u) => lanes.forEach((l, i) => { const h = Math.max(MIN_H, Math.min(MAX_H, Math.floor(u * weights[i]))); next[l.dataset.lane] = h; bodies[i].style.height = h + 'px'; });
+    let u = unit;
+    apply(u);
+    // En mode compact, la colonne des noms peut imposer une hauteur : on corrige ce qui dépasse.
+    for (let k = 0; k < 4 && box.scrollHeight > box.clientHeight + 1 && u > MIN_H; k++) {
+      u = Math.max(MIN_H, u - Math.ceil((box.scrollHeight - box.clientHeight) / weights.reduce((a2, b2) => a2 + b2, 0)) - 1);
+      apply(u);
+    }
+    prefs.laneHeights = next; trimHeights(); savePrefs();
+    renderAll();
+    const fits = box.scrollHeight <= box.clientHeight + 2;
+    announce(fits ? `${lanes.length} timelines ajustées à la fenêtre.` : `${lanes.length} timelines au minimum de hauteur ; essayez le mode compact ou un panneau plus grand.`, 'Timelines ajustées.');
+  }
+  function toggleCompact() {
+    prefs.compact = !prefs.compact;
+    savePrefs();
+    for (const d of docs()) d.body.classList.toggle('lanes-compact', prefs.compact);
+    renderAll();
+    announce(prefs.compact ? 'Timelines compactes : le nom est dans une colonne étroite à gauche.' : 'Timelines normales.');
+  }
+
   function dbText(v) { return (v > 0 ? '+' : '') + v.toFixed(1).replace('.', ',') + ' dB'; }
   function dbSpeech(v) { return v === 0 ? '0 décibel, niveau d\'origine' : `${v > 0 ? 'plus' : 'moins'} ${Math.abs(v).toFixed(1).replace('.', ',')} décibels`; }
 
   function markFocus() {
-    for (const l of document.querySelectorAll('.lane')) l.classList.toggle('focused', l.dataset.lane === focusLane);
+    for (const l of QA('.lane')) l.classList.toggle('focused', l.dataset.lane === focusLane);
   }
 
   function focusBody(id) {
-    const b = document.querySelector(`.lane-body[data-lane="${CSS.escape(id)}"]`);
+    const b = Q(`.lane-body[data-lane="${CSS.escape(id)}"]`);
     if (b) b.focus();
   }
 
@@ -521,6 +597,7 @@ const PostUI = (() => {
     return {
       bg: g('--lane-bg'), wave: g('--wave'), waveDim: g('--wave-dim'), sel: g('--sel'), silence: g('--silence'),
       marker: g('--marker'), chapter: g('--chapter'), join: g('--join'), fg: g('--fg'), ghost: g('--ghost'),
+      insert: g('--insert') || '#d08a1e', insertText: g('--insert-text') || g('--fg'), ruler: g('--ruler') || g('--lane-bg'), rulerText: g('--ruler-text') || g('--fg'),
     };
   }
 
@@ -560,21 +637,24 @@ const PostUI = (() => {
   }
 
   function drawLane(id) {
-    const body = document.querySelector(`.lane-body[data-lane="${CSS.escape(id)}"]`);
+    const body = Q(`.lane-body[data-lane="${CSS.escape(id)}"]`);
     if (!body || !project) return;
     const canvas = body.querySelector('canvas');
     const dpr = window.devicePixelRatio || 1;
-    const W = body.clientWidth, H = body.clientHeight;
-    if (!W || !H) return;
-    if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
+    const W = body.clientWidth, HR = body.clientHeight;
+    if (!W || !HR) return;
+    // Règle graduée en bas de chaque timeline (suit le zoom et le défilement).
+    const RH = HR >= 30 ? (HR >= 50 ? 14 : 12) : 0;
+    const H = HR - RH;
+    if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(HR * dpr)) {
       canvas.width = Math.round(W * dpr);
-      canvas.height = Math.round(H * dpr);
+      canvas.height = Math.round(HR * dpr);
     }
     const g = canvas.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     const c = colors();
     g.fillStyle = c.bg;
-    g.fillRect(0, 0, W, H);
+    g.fillRect(0, 0, W, HR);
     const v = clampView(view(id));
     const t0 = v.start, t1 = v.start + W / v.pps;
     const cuts = project.cuts;
@@ -692,14 +772,72 @@ const PostUI = (() => {
         g.fillText(m.title, x + 5, 13);
       }
     }
+    // Blocs d'insertion (générique, jingle…) : visibles sur toutes les timelines ; plein sur
+    // celles qui reçoivent le fichier, hachuré ailleurs (silence). Superpositions : trait en bas.
+    for (const gp of gaps()) {
+      const a = T.toTimeline(gp.s, cuts).t, b = T.toTimeline(gp.e, cuts).t;
+      if (b < t0 || a > t1 || b - a < 1e-6) continue;
+      const clip = gp.clipId ? trackById(gp.clipId) : null;
+      const x0 = (a - t0) * v.pps, x1 = (b - t0) * v.pps;
+      const mine = clip && (id === 'master' || id === clip.id || (clip.targets ? clip.targets.includes(id) : false));
+      g.fillStyle = c.insert;
+      g.globalAlpha = mine ? 0.35 : 0.14;
+      g.fillRect(x0, 0, x1 - x0, H);
+      g.globalAlpha = 1;
+      g.strokeStyle = c.insert; g.lineWidth = 2;
+      g.strokeRect(x0 + 1, 1, Math.max(1, x1 - x0 - 2), H - 2);
+      if (clip && x1 - x0 > 40 && H >= 30) {
+        g.font = '600 11px system-ui, sans-serif';
+        g.fillStyle = c.insertText;
+        g.save(); g.beginPath(); g.rect(x0, 0, x1 - x0, H); g.clip();
+        g.fillText((mine ? '' : '(silence) ') + clip.name, x0 + 5, H - 6);
+        g.restore();
+      }
+    }
+    if (id === 'master') {
+      for (const tr of project.tracks) {
+        if (!T.isAnchored(tr) || gaps().some((gp) => gp.clipId === tr.id) || tr.included === false) continue;
+        const a = T.toTimeline(tr.anchor, cuts).t, b = T.toTimeline(tr.anchor + fileDur(tr), cuts).t;
+        if (b < t0 || a > t1) continue;
+        g.fillStyle = c.insert;
+        g.fillRect((a - t0) * v.pps, H - 4, Math.max(2, (b - a) * v.pps), 3);
+      }
+    }
     // Sélection.
     if (sel && sel.lane === id) {
       const a = Math.min(sel.a, sel.b), b = Math.max(sel.a, sel.b);
       g.fillStyle = c.sel;
       g.fillRect((a - t0) * v.pps, 0, Math.max(1, (b - a) * v.pps), H);
     }
+    if (RH) drawRuler(g, t0, t1, v.pps, W, H, RH, c);
     renderLaneStatusById(id);
     placeSelPlay(id);
+  }
+
+  // Règle : graduations adaptées au zoom (au moins ~80 pixels entre deux temps écrits).
+  const RULER_STEPS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+  function rulerLabel(sec, step) {
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), x = sec % 60;
+    const ss = step < 1 ? x.toFixed(1).padStart(4, '0') : String(Math.round(x)).padStart(2, '0');
+    return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+  }
+  function drawRuler(g, t0, t1, pps, W, H, RH, c) {
+    g.fillStyle = c.ruler;
+    g.fillRect(0, H, W, RH);
+    g.fillStyle = c.join;
+    g.fillRect(0, H, W, 1);
+    const step = RULER_STEPS.find((st) => st * pps >= 80) || 7200;
+    const minor = step / 5;
+    g.font = '10px system-ui, sans-serif';
+    g.fillStyle = c.rulerText;
+    const first = Math.floor(t0 / minor) * minor;
+    for (let k = 0, x0; (x0 = first + k * minor) <= t1 + minor; k++) {
+      const x = Math.round((x0 - t0) * pps);
+      if (x < -1 || x > W + 1) continue;
+      const major = Math.abs(x0 / step - Math.round(x0 / step)) < 1e-6;
+      g.fillRect(x, H + 1, 1, major ? RH - 3 : 3);
+      if (major) g.fillText(rulerLabel(Math.max(0, x0), step), x + 3, H + RH - 3);
+    }
   }
 
   // ---------- Aperçu vidéo ----------
@@ -709,7 +847,7 @@ const PostUI = (() => {
   function refreshPreviewChoices() {
     if (!project) return;
     const list = videoTracks().filter((t) => videoMedia.has(t.id));
-    $('post-preview-card').hidden = list.length === 0;
+    setPreviewAvailable(list.length > 0);
     const sel = $('post-preview-source');
     sel.textContent = '';
     for (const t of list) sel.appendChild(el('option', { value: t.id, text: t.name }));
@@ -729,7 +867,7 @@ const PostUI = (() => {
     vid.setAttribute('aria-label', `Aperçu de ${t.name} : image seulement, le son vient du montage`);
     if (project.previewTrack !== id) { project.previewTrack = id; saveSoon(); }
     syncPreview(true);
-    if (speak) { $('post-preview-card').scrollIntoView({ block: 'nearest' }); announce(`Aperçu : ${t.name}.`); }
+    if (speak) { announce(`Aperçu : ${t.name}.`); }
   }
 
   function syncPreview(force) {
@@ -797,7 +935,7 @@ const PostUI = (() => {
 
   function renderLaneStatus(t) { renderLaneStatusById(t.id); renderLaneStatusById('master'); }
   function renderLaneStatusById(id) {
-    const body = document.querySelector(`.lane-body[data-lane="${CSS.escape(id)}"]`);
+    const body = Q(`.lane-body[data-lane="${CSS.escape(id)}"]`);
     if (!body) return;
     const p = body.querySelector('.lane-status');
     const list = laneTracks(id);
@@ -812,7 +950,7 @@ const PostUI = (() => {
   }
 
   function placeSelPlay(id) {
-    const lane = document.querySelector(`.lane[data-lane="${CSS.escape(id)}"]`);
+    const lane = Q(`.lane[data-lane="${CSS.escape(id)}"]`);
     if (!lane) return;
     const btn = lane.querySelector('.sel-play');
     if (!sel || sel.lane !== id || Math.abs(sel.b - sel.a) < 1e-3) { btn.hidden = true; return; }
@@ -823,11 +961,11 @@ const PostUI = (() => {
     btn.hidden = false;
     btn.textContent = playing ? 'Pause' : 'Lire la sélection';
     btn.style.left = Math.max(0, Math.min(body.clientWidth - 120, body.offsetLeft + x - 60)) + 'px';
-    btn.style.top = (body.offsetTop + body.offsetHeight + 4) + 'px';
+    btn.style.top = (body.offsetTop + 4) + 'px';
   }
 
   function updatePlayheads() {
-    for (const body of document.querySelectorAll('.lane-body')) {
+    for (const body of QA('.lane-body')) {
       const v = view(body.dataset.lane);
       const x = (playhead - v.start) * v.pps;
       const ph = body.querySelector('.playhead');
@@ -842,8 +980,12 @@ const PostUI = (() => {
 
   function applyDisplayPrefs() {
     document.documentElement.style.setProperty('--lane-h', (HEIGHTS[prefs.laneHeight] || 110) + 'px');
-    document.body.classList.toggle('post-contrast', !!prefs.contrast);
-    document.body.classList.toggle('post-thick', !!prefs.thickHead);
+    for (const d of docs()) {
+      d.body.classList.toggle('post-contrast', !!prefs.contrast);
+      d.body.classList.toggle('post-thick', !!prefs.thickHead);
+      if (d !== document) d.documentElement.style.setProperty('--lane-h', document.documentElement.style.getPropertyValue('--lane-h'));
+    }
+    for (const d of docs()) d.body.classList.toggle('lanes-compact', !!prefs.compact);
   }
 
   // ---------- Marqueurs ----------
@@ -959,7 +1101,7 @@ const PostUI = (() => {
     $('post-selection').textContent = r
       ? `Sélection sur ${laneName(r.lane)} : de ${T.clock(r.a)} à ${T.clock(r.b)} (${T.say(r.b - r.a, 2)}).`
       : 'Aucune sélection.';
-    for (const id of ['post-cut', 'post-silence', 'post-silence-tone', 'post-unsilence']) $(id).disabled = !r;
+    for (const id of ['post-cut', 'post-silence']) $(id).disabled = !r;
   }
 
   function snap(t, id) {
@@ -1040,8 +1182,8 @@ const PostUI = (() => {
     t.view = value;
     saveSoon();
     scheduleDraw(id);
-    const select = $(`view-${id}`);
-    if (select && select.value !== value) select.value = value;
+    const vb = Q(`.lane[data-lane="${CSS.escape(id)}"] [data-icon="audio-waveform"], .lane[data-lane="${CSS.escape(id)}"] [data-icon="audio-lines"]`);
+    if (vb) setIb(vb, `Affichage de ${laneName(id)} : ${value === 'spectro' ? 'spectrogramme' : "forme d'onde"} — basculer (V)`, value === 'spectro' ? 'audio-lines' : 'audio-waveform');
     announce(`${t.name} : ${value === 'spectro' ? 'spectrogramme' : "forme d'onde"}.`);
   }
 
@@ -1154,7 +1296,7 @@ const PostUI = (() => {
     const limit = reverse ? (scope.bounded ? Math.min(sel.a, sel.b) : 0) : scope.to;
     let k = 0;
     p.state = { t0ctx, startPos, limit, scope };
-    $('post-play').textContent = 'Pause';
+    setIb($('post-play'), 'Pause (Espace)', 'pause');
     $('post-play').setAttribute('aria-pressed', 'true');
     placeSelPlay(scope.lane);
     const who = scope.lane === 'master' ? 'toutes les pistes incluses' : `${scope.list[0].name} seule`;
@@ -1214,7 +1356,7 @@ const PostUI = (() => {
     }
     const was = playing;
     playing = false;
-    $('post-play').textContent = 'Lire';
+    setIb($('post-play'), 'Lire (Espace)', 'play');
     $('post-play').setAttribute('aria-pressed', 'false');
     syncPreview(true);
     if (sel) placeSelPlay(sel.lane);
@@ -1269,6 +1411,8 @@ const PostUI = (() => {
     if ((k === 'F10' && e.shiftKey) || k === 'ContextMenu') { handled(); openContext(id, null); return; }
     if (e.metaKey && !['ArrowLeft', 'ArrowRight'].includes(k)) return; // raccourcis du menu
     if (e.ctrlKey && !isMac && !['ArrowLeft', 'ArrowRight'].includes(k)) return;
+    if (e.altKey && (k === 'ArrowUp' || k === 'ArrowDown')) { handled(); laneHeight(id, k === 'ArrowDown' ? 1 : -1); return; }
+    if (k === ']' || k === '[') { handled(); gotoChange(k === ']' ? 1 : -1); return; }
     switch (k) {
       case ' ': case 'Enter': handled(); togglePlay(); return;
       case 'ArrowLeft': handled(); moveHead(-stepSize(e), e.shiftKey); return;
@@ -1567,6 +1711,14 @@ const PostUI = (() => {
       case 'export-track': { const tr = trackById(id); if (tr && tr.kind === 'video') openVideoExport({ track: id }); else openExport({ track: id }); break; }
       case 'export-video': openVideoExport(); break;
       case 'insert': openInsert(); break;
+      case 'changes': openChanges(); break;
+      case 'next-change': gotoChange(1); break;
+      case 'prev-change': gotoChange(-1); break;
+      case 'append': openAppend(); break;
+      case 'fit-heights': fitHeights(); break;
+      case 'toggle-compact': toggleCompact(); break;
+      case 'lane-taller': laneHeight(id, 1); break;
+      case 'lane-shorter': laneHeight(id, -1); break;
       case 'library': openLibrary(); break;
       case 'voiceover': openVoiceOver(); break;
       case 'compare': toggleCompare(); break;
@@ -1667,6 +1819,8 @@ const PostUI = (() => {
     bindCheck('pref-follow', 'follow');
     bindCheck('pref-contrast', 'contrast', () => { applyDisplayPrefs(); renderAll(); });
     bindCheck('pref-thick', 'thickHead', applyDisplayPrefs);
+    bindSelect('pref-labels', 'labels', applyLabels);
+    bindCheck('pref-transport', 'transport', () => setTransport(prefs.transport));
     const listen = $('post-listen');
     listen.value = prefs.listen;
     listen.setAttribute('aria-valuetext', prefs.listen + ' %');
@@ -1677,6 +1831,327 @@ const PostUI = (() => {
       savePrefs();
     });
     applyDisplayPrefs();
+  }
+
+
+
+  // ---------- Liste des modifications (coupes, insertions, superpositions, silences) ----------
+  function changeItems() { return Changes.list(project, (t) => fileDur(t)); }
+  function gotoChange(dir) {
+    if (!project) return;
+    const items = changeItems();
+    const t = Changes.next(items, playhead, dir);
+    if (t === undefined) { beep('error'); announce(dir > 0 ? 'Aucune modification après.' : 'Aucune modification avant.'); return; }
+    setPlayhead(t, false);
+    const here = items.filter((x) => Math.abs(x.t0 - t) < 0.002 || Math.abs(x.t1 - t) < 0.002);
+    const say = here.map((x) => (Math.abs(x.t1 - t) < 0.002 && x.t1 > x.t0 + 0.002 ? `fin : ${x.label}` : x.label)).join(' ; ');
+    announce(`${say}, ${sayT(t)}.`, `${here[0] ? here[0].label : ''}, ${T.clock(t)}.`);
+  }
+  function fillChanges(keepIndex) {
+    const list = $('post-changes-list');
+    const items = changeItems();
+    list.textContent = '';
+    for (const x of items) list.appendChild(el('option', { value: x.id, text: `${T.clock(x.t0)}${x.t1 > x.t0 + 0.002 ? ' à ' + T.clock(x.t1) : ''} — ${x.label}` }));
+    $('post-changes-empty').hidden = items.length > 0;
+    list.hidden = !items.length;
+    $('post-changes-goto').disabled = $('post-changes-revert').disabled = !items.length;
+    if (items.length) list.selectedIndex = Math.max(0, Math.min(items.length - 1, keepIndex !== undefined ? keepIndex : items.findIndex((x) => x.t0 >= playhead - 0.01)));
+    return items;
+  }
+  function openChanges() {
+    if (!project) { announce("Ouvrez d'abord un projet."); return; }
+    const items = fillChanges();
+    studio.focusMain();
+    $('post-changes-dialog').showModal();
+    (items.length ? $('post-changes-list') : $('post-changes-empty')).focus();
+    if (!items.length) announce("Aucune modification pour l'instant.");
+  }
+  function changesGoto() {
+    const list = $('post-changes-list');
+    const x = changeItems().find((y) => y.id === list.value);
+    if (!x) return;
+    $('post-changes-dialog').close();
+    setPlayhead(x.t0, false);
+    focusBody(focusLane);
+    announce(`${x.label}, ${sayT(x.t0)}.`);
+  }
+  function changesRevert() {
+    const list = $('post-changes-list');
+    const idx = list.selectedIndex;
+    const x = changeItems().find((y) => y.id === list.value);
+    if (!x) return;
+    let said = null;
+    stopPlayback(true);
+    commit(`Retrait : ${x.label}`, (p) => { said = Changes.revert(p, x.id); }, { brief: 'Retiré.' });
+    ensureAnalyses();
+    rebuildLanes();
+    fillChanges(idx);
+    if (said) announce(`${said}. Annuler le remet.`, 'Retiré.');
+    list.focus();
+  }
+  function initChanges() {
+    $('post-changes-goto').addEventListener('click', changesGoto);
+    $('post-changes-revert').addEventListener('click', changesRevert);
+    $('post-changes-list').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); changesGoto(); } else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); changesRevert(); }
+    });
+    $('post-changes-list').addEventListener('dblclick', changesGoto);
+  }
+
+  // ---------- Ajouter une séance ou des fichiers à la suite ----------
+  const ap = { entries: null, busy: false };
+  function openAppend() {
+    if (!project) { announce("Ouvrez d'abord un projet."); return; }
+    ap.entries = null;
+    $('post-append-review').hidden = true;
+    $('post-append-where').hidden = true;
+    $('post-append-go').disabled = true;
+    $('post-append-summary').textContent = '';
+    $('post-append-progress').hidden = true;
+    $('ap-pos-head-label').textContent = `À la tête de lecture (${T.say(playhead)})`;
+    studio.focusMain();
+    $('post-append-dialog').showModal();
+    $('post-append-session').focus();
+  }
+  async function appendPick(kind, files) {
+    const r = await studio.post.appendPick(kind, files);
+    if (!r.ok) { if (!r.canceled) announce('Ajout impossible : ' + r.message, null, true); return; }
+    ap.entries = r.entries;
+    const box = $('post-append-list');
+    box.textContent = '';
+    const rec = project.tracks.filter((t) => !T.isAnchored(t));
+    r.entries.forEach((e, i) => {
+      const sid = `ap-target-${i}`;
+      const s2 = el('select', { id: sid });
+      for (const t of rec.filter((x) => (e.kind === 'video') === (x.kind === 'video'))) s2.appendChild(el('option', { value: t.id, text: `Timeline « ${t.name} »` }));
+      s2.appendChild(el('option', { value: 'new', text: 'Nouvelle timeline' }));
+      s2.appendChild(el('option', { value: 'skip', text: 'Ignorer ce fichier' }));
+      s2.value = e.target;
+      s2.addEventListener('change', () => { e.target = s2.value; updateAppendSummary(); });
+      const files = Object.entries(e.files).map(([k, f]) => `${k === 'main' ? '' : k === 'brut' ? 'brute : ' : 'filtrée : '}${f.split(/[\\/]/).pop()}`).join(', ');
+      box.appendChild(el('div', { class: 'append-row' },
+        el('p', { text: `${e.kind === 'video' ? 'Vidéo' : 'Son'} « ${e.name} » (${T.say(e.duration || 0)}) — ${files}${e.error ? ' — illisible : ' + e.error : ''}` }),
+        el('label', { for: sid, class: 'visually-hidden', text: `Timeline pour ${e.name}` }), s2));
+    });
+    $('post-append-review').hidden = false;
+    $('post-append-where').hidden = false;
+    updateAppendSummary();
+    const first = box.querySelector('select');
+    if (first) first.focus();
+    const matched = r.entries.filter((e) => e.target !== 'new').length;
+    announce(`${r.entries.length} élément(s) trouvé(s) : ${matched} rattaché(s) à une timeline d'après le prénom, ${r.entries.length - matched} sans timeline (nouvelle timeline proposée). Vérifiez la liste puis validez.`);
+  }
+  function appendPos() {
+    const v = (document.querySelector('input[name="ap-pos"]:checked') || {}).value || 'end';
+    return { v, X: v === 'start' ? 0 : v === 'head' ? T.toSource(playhead, project.cuts) : sourceDuration() };
+  }
+  function updateAppendSummary() {
+    if (!ap.entries) return;
+    const used = ap.entries.filter((e) => e.target !== 'skip');
+    const L = Math.max(0, ...used.map((e) => e.duration || 0));
+    const { v } = appendPos();
+    $('post-append-go').disabled = !used.length || ap.busy;
+    $('post-append-summary').textContent = used.length
+      ? `${T.say(L)} ajoutées ${{ end: 'à la fin', head: `à ${T.say(playhead)}`, start: 'au début' }[v]} : ${used.filter((e) => e.target !== 'new').map((e) => trackById(e.target) ? trackById(e.target).name : e.name).join(', ') || 'aucune timeline existante'}${used.some((e) => e.target === 'new') ? ` ; nouvelle(s) timeline(s) : ${used.filter((e) => e.target === 'new').map((e) => e.name).join(', ')}` : ''}. Les autres timelines reçoivent ${T.say(L)} de silence${v === 'end' ? ' (rien à décaler à la fin)' : ''}.`
+      : 'Aucun fichier retenu.';
+  }
+  async function appendGo() {
+    if (!ap.entries || ap.busy) return;
+    const { X } = appendPos();
+    ap.busy = true;
+    $('post-append-go').disabled = true;
+    const prog = $('post-append-progress');
+    prog.hidden = false; prog.value = 0;
+    announce('Préparation de la suite… Cela peut prendre un moment pour les vidéos ; la fin sera annoncée.');
+    await saveNow();
+    const res = await studio.post.appendApply(project, ap.entries, X);
+    ap.busy = false;
+    prog.hidden = true;
+    if (!res.ok) { announce('Ajout impossible : ' + res.message, null, true); updateAppendSummary(); return; }
+    stopPlayback(true);
+    const shift = X < sourceDuration() - 1e-6;
+    commit(`Suite ajoutée (${T.say(res.L)})`, (p) => {
+      if (shift) T.shiftProject(p, X, res.L);
+      for (const u of res.updates) {
+        const t = p.tracks.find((y) => y.id === u.id);
+        if (!t) continue;
+        if (u.variants) t.variants = u.variants;
+        if (u.file) t.file = u.file;
+        if (u.video) t.video = u.video;
+      }
+      p.tracks.push(...res.newTracks);
+    });
+    $('post-append-dialog').close();
+    for (const u of res.updates) { analyses.delete(u.file); videoMedia.delete(u.id); }
+    ensureAnalyses();
+    rebuildLanes();
+    beep('done');
+    announce(`Suite ajoutée : ${T.say(res.L)}${shift ? ', la suite du montage est décalée' : ' à la fin'}. ${res.updates.length} timeline(s) prolongée(s)${res.newTracks.length ? `, ${res.newTracks.length} nouvelle(s)` : ''}. Annuler revient à l'état d'avant.`, 'Suite ajoutée.');
+  }
+  function initAppend() {
+    $('post-append-session').addEventListener('click', () => appendPick('session'));
+    $('post-append-files').addEventListener('click', () => appendPick('files'));
+    $('post-append-go').addEventListener('click', appendGo);
+    for (const rb of document.querySelectorAll('input[name="ap-pos"]')) rb.addEventListener('change', updateAppendSummary);
+    studio.post.onProgress((id, ratio, name) => {
+      if (id !== 'append') return;
+      const prog = $('post-append-progress');
+      prog.value = ratio;
+      prog.setAttribute('aria-valuetext', `${Math.round(ratio * 100)} %${name ? ', ' + name : ''}`);
+    });
+  }
+
+  // ---------- Boutons à icônes, info-bulles ----------
+  // Chaque bouton a un nom complet (avec son raccourci) lu par VoiceOver / NVDA, et une
+  // info-bulle visible au survol de la souris comme au passage du clavier.
+  function decorate(root) {
+    for (const elx of root.querySelectorAll('[data-icon]')) {
+      if (elx.querySelector(':scope > svg.ico')) continue;
+      elx.insertAdjacentHTML('afterbegin', icon(elx.dataset.icon));
+    }
+  }
+  function setIb(btn, label, ico) {
+    if (!btn) return;
+    btn.setAttribute('aria-label', label);
+    btn.dataset.tip = label;
+    const l = btn.querySelector('.lbl');
+    if (l) l.textContent = label.replace(/\s*\((?!\d+\))[^)]*\)\s*$/, '');
+    if (ico && ico !== btn.dataset.icon) {
+      btn.dataset.icon = ico;
+      const old = btn.querySelector(':scope > svg.ico');
+      if (old) old.remove();
+      btn.insertAdjacentHTML('afterbegin', icon(ico));
+    }
+    if (tipFor === btn) showTip(btn);
+  }
+  let tipFor = null;
+  function tipEl(d) {
+    let t = d.getElementById('ui-tip');
+    if (!t) {
+      t = d.createElement('div');
+      t.id = 'ui-tip';
+      t.className = 'ui-tip';
+      t.setAttribute('aria-hidden', 'true'); // le nom est déjà lu par le lecteur d'écran
+      t.hidden = true;
+      d.body.appendChild(t);
+    }
+    return t;
+  }
+  function showTip(target) {
+    const d = target.ownerDocument;
+    const t = tipEl(d);
+    tipFor = target;
+    t.textContent = target.dataset.tip;
+    t.hidden = false;
+    const r = target.getBoundingClientRect();
+    const w = t.offsetWidth, h = t.offsetHeight, vw = d.documentElement.clientWidth, vh = d.documentElement.clientHeight;
+    let y = r.bottom + 6;
+    if (y + h > vh - 4) y = r.top - h - 6;
+    t.style.left = Math.max(4, Math.min(vw - w - 4, r.left + r.width / 2 - w / 2)) + 'px';
+    t.style.top = Math.max(4, y) + 'px';
+  }
+  function hideTip(d) { const t = (d || document).getElementById('ui-tip'); if (t) t.hidden = true; tipFor = null; }
+  function initTips(d) {
+    if (d.__tips) return;
+    d.__tips = true;
+    let timer = null;
+    const find = (e) => e.target && e.target.closest && e.target.closest('[data-tip]');
+    d.addEventListener('mouseover', (e) => { const b = find(e); clearTimeout(timer); if (!b) return; timer = setTimeout(() => showTip(b), 350); });
+    d.addEventListener('mouseout', (e) => { const b = find(e); if (b && !b.contains(e.relatedTarget)) { clearTimeout(timer); if (tipFor === b) hideTip(d); } });
+    d.addEventListener('focusin', (e) => { const b = find(e); if (b && b.matches(':focus-visible')) showTip(b); else hideTip(d); });
+    d.addEventListener('focusout', () => hideTip(d));
+    d.addEventListener('keydown', (e) => { if (e.key === 'Escape' && tipFor) hideTip(d); }, true);
+    d.addEventListener('pointerdown', () => hideTip(d), true);
+  }
+  function applyLabels() {
+    for (const d of docs()) d.body.classList.toggle('labels-text', prefs.labels === 'text');
+    if (typeof Layout !== 'undefined') requestAnimationFrame(() => { if (project && active) renderAll(); });
+  }
+  function toggleLabels() {
+    prefs.labels = prefs.labels === 'text' ? 'icons' : 'text';
+    $('pref-labels').value = prefs.labels;
+    savePrefs(); applyLabels();
+    announce(prefs.labels === 'text' ? 'Boutons : icônes et texte.' : 'Boutons : icônes seules, le nom apparaît en info-bulle.');
+  }
+
+  // ---------- Panneaux ----------
+  const PANELS = ['transport', 'timelines', 'preview', 'exports'];
+  let previewAvailable = false;
+  function setPreviewAvailable(v) {
+    if (previewAvailable === v) return;
+    previewAvailable = v;
+    Layout.render();
+  }
+  function setTransport(show, say) {
+    prefs.transport = !!show;
+    $('pref-transport').checked = prefs.transport;
+    savePrefs();
+    if (Layout.isDetached('transport') && !show) Layout.attach('transport');
+    Layout.render();
+    if (say !== false) announce(show ? 'Barre de lecture affichée.' : 'Barre de lecture masquée. Affichage, « afficher ou masquer la barre de lecture » pour la retrouver ; les raccourcis restent actifs.');
+  }
+  function panelShown(id) { const p = Q(`.panel[data-panel="${id}"]`); return p && p.isConnected && !p.closest('[hidden]'); }
+  function focusPanel(id) {
+    if (id === 'transport' && !prefs.transport) setTransport(true, false);
+    if (id === 'preview' && !previewAvailable) { announce("Pas d'aperçu vidéo : aucune piste vidéo dans ce projet."); return; }
+    if (Layout.isHidden(id)) Layout.setHidden(id, false);
+    const p = Q(`.panel[data-panel="${id}"]`);
+    if (!p) return;
+    const w = p.ownerDocument.defaultView;
+    if (w !== window) w.focus(); else studio.focusMain();
+    const target = id === 'timelines' ? (Q(`.lane-body[data-lane="${CSS.escape(focusLane)}"]`) || Q('.lane-body'))
+      : id === 'transport' ? $('post-play') : id === 'preview' ? $('post-preview-source') : (p.querySelector('#post-exports button, #post-exports a') || $('post-exports-title'));
+    if (target) { if (!target.hasAttribute('tabindex') && !/^(BUTTON|SELECT|INPUT|A)$/.test(target.tagName)) target.tabIndex = -1; target.focus(); }
+    announce(`Panneau ${Layout.NAMES[id]}${Layout.isDetached(id) ? ' (fenêtre séparée)' : ''}.`);
+  }
+  function cyclePanel(dir) {
+    const list = PANELS.filter(panelShown);
+    if (!list.length) return;
+    const cur = activeEl();
+    const curP = cur && cur.closest && cur.closest('.panel');
+    const i = curP ? list.indexOf(curP.dataset.panel) : -1;
+    focusPanel(list[(i + dir + list.length) % list.length]);
+  }
+  async function panelMenu(id) {
+    const choice = await studio.post.context(Layout.menuItems(id));
+    if (choice === 'hide' && id === 'transport') setTransport(false);
+    else Layout.runMenu(id, choice);
+  }
+  function openSettings() {
+    const dlg = $('post-settings-dialog');
+    if (!dlg.open) { studio.focusMain(); dlg.showModal(); }
+    $('pref-announce').focus();
+  }
+  async function initPanels() {
+    // Les fenêtres de dialogue s'ouvrent dans la fenêtre principale : on y ramène le focus.
+    const showModal = HTMLDialogElement.prototype.showModal;
+    HTMLDialogElement.prototype.showModal = function () { if (Layout.windows().length) studio.focusMain(); return showModal.call(this); };
+    const panels = {};
+    for (const id of PANELS) panels[id] = document.querySelector(`#post-panel-store .panel[data-panel="${id}"]`);
+    decorate(document);
+    initTips(document);
+    for (const b of document.querySelectorAll('[data-panel-menu]')) b.addEventListener('click', () => panelMenu(b.dataset.panelMenu));
+    for (const p of Object.values(panels)) {
+      p.addEventListener('contextmenu', (e) => { if (e.target.closest('.panel-head') && !e.target.closest('button, select, input')) { e.preventDefault(); panelMenu(p.dataset.panel); } });
+    }
+    $('post-fit-heights').addEventListener('click', fitHeights);
+    $('post-fit-heights2').addEventListener('click', fitHeights);
+    $('post-layout-reset').addEventListener('click', () => Layout.reset());
+    await Layout.init({
+      root: $('post-dock'),
+      store: $('post-panel-store'),
+      panels,
+      announce: (m) => announce(m),
+      load: () => prefs.layouts,
+      save: (all) => { prefs.layouts = all; savePrefs(); },
+      canShow: (id) => (id === 'transport' ? prefs.transport : id === 'preview' ? previewAvailable : true),
+      onResize: () => { for (const d of docs()) { initTips(d); d.body.classList.toggle('labels-text', prefs.labels === 'text'); d.body.classList.toggle('lanes-compact', !!prefs.compact); } if (project && active) { if (!userZoomed) fitAll(); renderAll(); } },
+      onChildKey: (e) => {
+        // Raccourcis de la fenêtre principale qui ne sont pas dans les menus de la fenêtre séparée.
+        if (e.key === 'F6') { e.preventDefault(); cyclePanel(e.shiftKey ? -1 : 1); }
+      },
+    });
+    applyLabels();
   }
 
   // ---------- Diagnostic ----------
@@ -1946,13 +2421,13 @@ const PostUI = (() => {
     if (what !== 'tracks') outputs.push({ kind: 'mix', label: 'piste fusionnée', trackIds: mainIds, fileBase: `${base} - podcast` });
     if (adExtra) outputs.push({ kind: 'mix', label: 'version audiodécrite', trackIds: ids, fileBase: `${base} - podcast audiodécrit` });
     if (extraBin) outputs.push({ kind: 'mix', label: 'version casque (binaurale)', trackIds: mainIds, fileBase: `${base} - podcast casque (binaural)`, channels: 'binaural', placements: binPlacements });
-    if (what !== 'mix') for (const id of ids) { const t = trackById(id); outputs.push({ kind: 'track', label: t.name, trackIds: [id], fileBase: `${base} - ${t.name}` }); }
+    if (what !== 'mix') for (const id of ids) { const t = trackById(id); outputs.push({ kind: 'track', label: t.name, trackIds: [id, ...clipsFor(id)], fileBase: `${base} - ${t.name}` }); }
     const chapters = $('exp-chapters').checked || $('exp-youtube').checked ? exportChapters(t0, t1) : [];
     const req = {
       label: `${base} (${outputs.length} fichier${outputs.length > 1 ? 's' : ''}, ${$('exp-format').selectedOptions[0].textContent.split(' (')[0]})`,
       baseName: base,
       dir: exportDir || undefined,
-      tracks: ids.map((id) => trackReq(trackById(id))),
+      tracks: [...new Set([...ids, ...outputs.flatMap((o) => o.trackIds)])].map((id) => trackReq(trackById(id))),
       cuts: project.cuts, gaps: gaps(), t0, t1, settings, placements, meta,
       chapters: $('exp-chapters').checked && settings.format !== 'wav' ? chapters : [],
       youtubeChapters: chapters,
@@ -2152,9 +2627,15 @@ const PostUI = (() => {
   }
 
   // Ce que montre l'image pendant chaque passage inséré : la vidéo insérée, ou le fond choisi.
-  function gapFills() {
+  // Génériques insérés « sur » une timeline (voir doInsert, targets).
+  function clipsFor(id) {
+    return project.tracks.filter((c) => c.targets && c.targets.includes(id) && gaps().some((g) => g.clipId === c.id)).map((c) => c.id);
+  }
+  function gapFills(forId) {
     return gaps().map((g) => {
-      const c = g.clipId ? trackById(g.clipId) : null;
+      let c = g.clipId ? trackById(g.clipId) : null;
+      // Timeline vidéo non choisie pour ce générique : écran du fond (noir par défaut) à la place de son image.
+      if (c && forId && c.targets && !c.targets.includes(forId)) c = { ...c, kind: 'audio', videoFill: c.kind === 'video' ? { kind: 'color', color: '#000000' } : c.videoFill };
       if (c && c.kind === 'video') {
         const m = videoMedia.get(c.id);
         return { s: g.s, kind: 'video', rel: c.video, anchor: c.anchor, duration: m ? m.duration : fileDur(c), fadeIn: c.fadeIn || 0, fadeOut: c.fadeOut || 0 };
@@ -2263,11 +2744,29 @@ const PostUI = (() => {
     return gaps().some((g) => g.clipId === t.id) ? 'inséré' : 'superposé';
   }
 
+  // Timelines qui reçoivent le fichier inséré : toutes celles qui sont incluses, cochées par
+  // défaut ; en partant d'une timeline précise, seulement celle-là.
+  function fillInsertTargets() {
+    const box = $('ins-targets');
+    box.textContent = '';
+    const rec = project.tracks.filter((t) => !T.isAnchored(t) && t.included !== false);
+    const only = focusLane !== 'master' && rec.some((t) => t.id === focusLane) ? focusLane : null;
+    for (const t of rec) {
+      const cid = `ins-tg-${t.id}`;
+      const c = el('input', { type: 'checkbox', id: cid, value: t.id });
+      c.checked = !only || only === t.id;
+      c.addEventListener('change', updateInsertUi);
+      box.appendChild(el('div', { class: 'field check' }, c, el('label', { for: cid, text: `${t.name}${t.kind === 'video' ? ' (image et son)' : ' (son seulement)'}` })));
+    }
+  }
+  function readTargets() { return [...document.querySelectorAll('#ins-targets input:checked')].map((c) => c.value); }
+
   function readInsertForm() {
     const v = (n) => (document.querySelector(`input[name="${n}"]:checked`) || {}).value;
     return {
       pos: v('ins-pos'), mode: v('ins-mode'), fadeIn: $('ins-fadein').value, fadeOut: $('ins-fadeout').value, xfade: $('ins-xfade').value,
       duck: $('ins-duck').checked, duckDb: $('ins-duck-db').value, fill: $('ins-fill').value, color: $('ins-color').value, image: ins.image, zoom: $('ins-zoom').value,
+      targets: $('ins-targets') && $('ins-targets').childElementCount ? readTargets() : undefined,
     };
   }
 
@@ -2287,6 +2786,7 @@ const PostUI = (() => {
     $('ins-color-wrap').hidden = st.fill !== 'color';
     $('ins-image-wrap').hidden = st.fill !== 'image';
     $('ins-fill-set').hidden = !!isVideo;
+    $('ins-targets-set').hidden = st.mode !== 'insert' || !!ins.editId;
     $('ins-xfade').disabled = st.mode !== 'insert' || !!ins.editId;
     $('ins-duck-db').disabled = !st.duck;
     $('ins-lib-name').disabled = !$('ins-save-lib').checked;
@@ -2320,6 +2820,7 @@ const PostUI = (() => {
     }
     if (opts.pos) st.pos = opts.pos;
     writeInsertForm(st);
+    fillInsertTargets();
     $('ins-pos-head-label').textContent = `À la tête de lecture (${T.say(playhead)})`;
     for (const id of ['ins-source-set', 'ins-where', 'ins-how', 'ins-lib-set']) $(id).hidden = !!ins.editId;
     $('ins-title').textContent = ins.editId ? "Réglages de l'insertion" : 'Insérer un fichier';
@@ -2346,6 +2847,7 @@ const PostUI = (() => {
         duck: st.duck ? { on: true, db: +st.duckDb } : undefined,
         videoFill: { kind: st.fill || 'black', color: st.color, image: st.image, imageRel: st.imageRel, zoom: st.zoom || 'none' },
       };
+      if (st.mode === 'insert') tr.targets = (st.targets || p.tracks.filter((x) => !T.isAnchored(x) && x.included !== false).map((x) => x.id)).slice();
       if (tr.kind === 'video') tr.mixAudio = true;
       if (st.mode === 'insert') {
         const xf = +st.xfade || 0;
@@ -2734,16 +3236,14 @@ const PostUI = (() => {
   function toggleCompare() {
     compareBefore = !compareBefore;
     $('post-compare').setAttribute('aria-pressed', String(compareBefore));
-    $('post-compare').textContent = compareBefore ? 'Écoute : avant (son d\'origine) — revenir à l\'après' : 'Écouter sans les traitements (avant)';
+    setIb($('post-compare'), compareBefore ? "Écoute : avant (son d'origine) — revenir à l'après (C)" : 'Écouter sans les traitements (C)');
     announce(compareBefore ? 'Écoute « avant » : son d\'origine, sans traitements, silences ni filtre réglé.' : 'Écoute « après » : avec tous les traitements.', compareBefore ? 'Avant.' : 'Après.');
     if (playing) startPlayback({ reverse, speed });
   }
 
   function initStep4() {
     $('post-insert').addEventListener('click', () => openInsert());
-    $('post-library').addEventListener('click', openLibrary);
     $('post-voiceover').addEventListener('click', openVoiceOver);
-    $('post-denoise-zone').addEventListener('click', openDenoise);
     $('post-compare').addEventListener('click', toggleCompare);
     $('ins-pick').addEventListener('click', async () => {
       const res = await studio.post.insertPrepare();
@@ -2816,7 +3316,7 @@ const PostUI = (() => {
     const m = videoMedia.get(id);
     const out = {
       videoRel: main.video, trackId: id, fps: m.fps, width: m.w, height: m.h, duration: m.duration, offset: main.offset || 0,
-      gapFills: gapFills(), cams,
+      gapFills: gapFills(id), cams,
       shots: useMc ? (mc.shots || []) : [], grid: useMc ? mc.cams : [],
       overlays: (v.overlays || []).map((o) => ({ ...o, kind: o.kind === 'pip' ? 'pip' : 'png', rel: o.kind === 'pip' ? undefined : (o.png || o.image) })),
       logo: v.logo && v.logo.on && v.logo.image ? { ...v.logo, rel: v.logo.image } : null,
@@ -4100,7 +4600,16 @@ const PostUI = (() => {
       case 'export-video': openVideoExport(); break;
       case 'export': openExport(); break;
       case 'export-selection': openExport({ selection: true }); break;
+      case 'settings': openSettings(); break;
+      case 'toggle-transport': setTransport(!prefs.transport); break;
+      case 'toggle-labels': toggleLabels(); break;
+      case 'panel-next': cyclePanel(1); break;
+      case 'panel-prev': cyclePanel(-1); break;
+      case 'attach-all': Layout.attachAll(); break;
       default:
+        if (action.startsWith('panel:')) { focusPanel(action.slice(6)); return; }
+        if (action.startsWith('detach:')) { const id = action.slice(7); if (id === 'transport' && !prefs.transport) setTransport(true, false); if (id === 'preview' && !previewAvailable) { announce("Pas d'aperçu vidéo dans ce projet."); return; } Layout.detach(id); return; }
+        if (action.startsWith('layout:')) { Layout.reset(action.slice(7)); return; }
         if (!project) { announce("Ouvrez d'abord un projet."); return; }
         runAction(action, focusLane);
     }
@@ -4159,25 +4668,22 @@ const PostUI = (() => {
   // ---------- Initialisation ----------
   async function init(config) {
     initPrefs(config.post);
+    await initPanels();
+    initChanges();
+    initAppend();
     window.__postOutputId = config.outputId || '';
     window.__postMicId = config.micId || '';
     initTabs();
     $('post-open-session').addEventListener('click', () => menu('open-session'));
     $('post-open-files').addEventListener('click', () => menu('open-files'));
     $('post-open-project').addEventListener('click', () => menu('open-project'));
-    $('post-save').addEventListener('click', () => menu('save'));
-    $('post-export').addEventListener('click', () => menu('export'));
-    $('post-export-video').addEventListener('click', () => menu('export-video'));
     initExport();
     initVideoExport();
     initVideoFx();
     initStep6();
     initPackage();
     initStep4();
-    $('post-save-version').addEventListener('click', () => menu('save-version'));
-    $('post-add-files').addEventListener('click', () => menu('add-files'));
     $('post-hidden-btn').addEventListener('click', showHidden);
-    $('post-close').addEventListener('click', () => closeProject());
     $('post-start-btn').addEventListener('click', () => { setPlayhead(0); announce('Début.'); });
     $('post-back').addEventListener('click', () => moveHead(-5, false));
     $('post-fwd').addEventListener('click', () => moveHead(5, false));
@@ -4189,12 +4695,8 @@ const PostUI = (() => {
     $('post-zoom-fit').addEventListener('click', () => zoomFit('all'));
     $('post-cut').addEventListener('click', cutSelection);
     $('post-silence').addEventListener('click', () => silenceSelection('pure'));
-    $('post-silence-tone').addEventListener('click', () => silenceSelection('tone'));
-    $('post-unsilence').addEventListener('click', unsilenceSelection);
     $('post-marker').addEventListener('click', () => addMarker('edit'));
     $('post-chapter').addEventListener('click', chapter);
-    $('post-select-markers').addEventListener('click', selectBetweenMarkers);
-    $('post-select-all').addEventListener('click', () => setSelection(focusLane, 0, duration(), true));
     $('post-undo').addEventListener('click', undo);
     $('post-redo').addEventListener('click', redo);
     $('post-report-copy').addEventListener('click', async () => { await studio.post.copy($('post-report-text').value); announce('Rapport copié.'); });
@@ -4221,7 +4723,7 @@ const PostUI = (() => {
     init, menu, undo, redo, showTab, setOutput, SHORTCUTS, keymap, setKey, resetKeys, runKey, FIXED_KEYS,
     isActive: () => active,
     // Pour les tests automatiques.
-    _test: { addFiles, run: (a, id) => runAction(a, id), setPref: (k, v) => { prefs[k] = v; savePrefs(); } },
+    _test: { addFiles, run: (a, id) => runAction(a, id), setPref: (k, v) => { prefs[k] = v; savePrefs(); }, appendPick, setPlayhead: (t) => setPlayhead(t, false) },
     _state: () => ({ project, playhead, sel, focusLane, history: { index: history.index, labels: history.stack.map((s) => s.label) }, analyses: [...analyses.entries()].map(([k, a]) => [k, !!(a && a.meta)]) }),
   };
 })();

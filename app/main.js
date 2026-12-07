@@ -4,7 +4,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const {
   app, BrowserWindow, Menu, ipcMain, dialog, shell, clipboard, session, safeStorage, systemPreferences, nativeTheme,
-  powerSaveBlocker, powerMonitor,
+  powerSaveBlocker, powerMonitor, screen,
 } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -181,6 +181,7 @@ function buildMenu() {
       { label: 'Post-production : ouvrir un projet…', click: postAction('open-project') },
       { label: 'Post-production : projets récents…', click: postAction('recent') },
       { label: 'Post-production : ajouter des fichiers audio ou vidéo au projet…', click: postAction('add-files') },
+      { label: 'Post-production : ajouter une séance ou des fichiers à la suite…', accelerator: acc('post:append', 'CmdOrCtrl+Shift+I'), click: postAction('append') },
       { label: 'Post-production : enregistrer le projet', accelerator: acc('post:save', 'CmdOrCtrl+S'), click: postAction('save') },
       { label: 'Post-production : enregistrer une nouvelle version…', accelerator: acc('post:save-version', 'CmdOrCtrl+Shift+S'), click: postAction('save-version') },
       { label: 'Post-production : exporter le projet complet (pour un autre ordinateur)…', click: postAction('package') },
@@ -226,6 +227,10 @@ function buildMenu() {
       { label: 'Montage : poser un chapitre (Maj + M)', click: postAction('chapter') },
       { label: 'Montage : sélectionner entre les marqueurs (B)', click: postAction('select-markers') },
       { label: 'Montage : sélectionner toute la timeline (A)', click: postAction('select-all') },
+      { type: 'separator' },
+      { label: 'Liste des modifications (coupes, insertions)…', accelerator: acc('post:changes', 'CmdOrCtrl+Shift+L'), click: postAction('changes') },
+      { label: 'Aller à la modification suivante (] sur une timeline)', click: postAction('next-change') },
+      { label: 'Aller à la modification précédente ([ sur une timeline)', click: postAction('prev-change') },
     ],
   });
   template.push({
@@ -269,6 +274,12 @@ function buildMenu() {
       { label: 'Production', type: 'radio', checked: currentTab === 'production', accelerator: acc('tab:production', 'CmdOrCtrl+1'), click: menuAction('tab:production') },
       { label: 'Post-production', type: 'radio', checked: currentTab === 'post', accelerator: acc('tab:post', 'CmdOrCtrl+2'), click: menuAction('tab:post') },
       { type: 'separator' },
+      { label: 'Post-production : réglages (affichage, boutons, annonces)…', accelerator: acc('post:settings', 'CmdOrCtrl+Alt+,'), click: postAction('settings') },
+      { label: 'Post-production : afficher ou masquer la barre de lecture', accelerator: acc('post:toggle-transport', 'CmdOrCtrl+Alt+J'), click: postAction('toggle-transport') },
+      { label: 'Post-production : boutons en icônes seules ou icônes et texte', click: postAction('toggle-labels') },
+      { label: 'Post-production : ajuster toutes les timelines à la fenêtre', accelerator: acc('post:fit-heights', 'CmdOrCtrl+Alt+0'), click: postAction('fit-heights') },
+      { label: 'Post-production : timelines compactes (nom dans une colonne étroite)', click: postAction('toggle-compact') },
+      { type: 'separator' },
       { label: 'Petite fenêtre', click: () => setSize('small') },
       { label: 'Fenêtre moyenne', click: () => setSize('medium') },
       { label: 'Grande fenêtre', click: () => setSize('large') },
@@ -300,6 +311,17 @@ function buildMenu() {
       { role: 'minimize', label: 'Réduire' },
       ...(isMac ? [{ role: 'zoom', label: 'Agrandir' }] : []),
       { role: 'close', label: 'Fermer' },
+      { type: 'separator' },
+      { label: 'Panneau suivant', accelerator: acc('post:panel-next', 'F6'), click: postAction('panel-next') },
+      { label: 'Panneau précédent', accelerator: acc('post:panel-prev', 'Shift+F6'), click: postAction('panel-prev') },
+      { label: 'Aller au panneau', submenu: [['transport', 'Barre de lecture'], ['timelines', 'Timelines'], ['preview', 'Aperçu vidéo'], ['exports', 'Exports']].map(([id, l]) => ({ label: l, click: postAction('panel:' + id) })) },
+      { label: 'Détacher un panneau dans une fenêtre (autre écran)', submenu: [['transport', 'Barre de lecture'], ['timelines', 'Timelines'], ['preview', 'Aperçu vidéo'], ['exports', 'Exports']].map(([id, l]) => ({ label: l, click: postAction('detach:' + id) })) },
+      { label: 'Rattacher tous les panneaux à la fenêtre principale', click: postAction('attach-all') },
+      { type: 'separator' },
+      { label: 'Disposition : montage (d\'origine)', click: postAction('layout:montage') },
+      { label: 'Disposition : son (grandes timelines)', click: postAction('layout:son') },
+      { label: 'Disposition : vidéo (grand aperçu)', click: postAction('layout:video') },
+      { label: "Revenir à la disposition d'origine", click: postAction('layout:montage') },
     ],
   });
   template.push({
@@ -352,10 +374,57 @@ function setSize(preset) {
   win.center();
 }
 
+// ---------- Écrans : position de la fenêtre retenue par configuration d'écrans ----------
+function displayList() {
+  return screen.getAllDisplays().map((d) => ({ id: d.id, bounds: d.bounds, workArea: d.workArea, scaleFactor: d.scaleFactor, primary: d.id === screen.getPrimaryDisplay().id }));
+}
+function displayKey() {
+  const l = displayList();
+  return l.length <= 1 ? 'single' : 'multi:' + l.map((d) => `${d.bounds.width}x${d.bounds.height}@${d.bounds.x},${d.bounds.y}`).sort().join('|');
+}
+function onScreen(b) {
+  return screen.getAllDisplays().some((d) => {
+    const a = d.workArea;
+    const ix = Math.max(0, Math.min(b.x + b.width, a.x + a.width) - Math.max(b.x, a.x));
+    const iy = Math.max(0, Math.min(b.y + b.height, a.y + a.height) - Math.max(b.y, a.y));
+    return ix * iy >= b.width * b.height * 0.5 && b.y >= a.y - 10 && b.y < a.y + a.height - 40;
+  });
+}
+function savedBounds() {
+  const all = (config && config.get('windowBounds', {})) || {};
+  const b = all[displayKey()];
+  return b && onScreen(b) ? b : null;
+}
+let boundsTimer = null;
+function rememberBounds() {
+  clearTimeout(boundsTimer);
+  boundsTimer = setTimeout(() => {
+    if (!win || win.isDestroyed() || win.isMinimized() || win.isFullScreen()) return;
+    const all = { ...(config.get('windowBounds', {}) || {}) };
+    all[displayKey()] = { ...win.getNormalBounds(), maximized: win.isMaximized() };
+    config.set({ windowBounds: all });
+  }, 800);
+}
+// Écran débranché ou changé : la fenêtre principale revient toujours sur un écran présent,
+// et la fenêtre l'annonce aux panneaux détachés (ils reviennent si leur écran manque).
+function onDisplaysChanged() {
+  clearTimeout(onDisplaysChanged.t);
+  onDisplaysChanged.t = setTimeout(() => {
+    if (win && !win.isDestroyed()) {
+      const b = savedBounds();
+      if (b) { win.setBounds(b); if (b.maximized) win.maximize(); } else if (!onScreen(win.getBounds())) { win.setSize(SIZES.medium[0], SIZES.medium[1]); win.center(); }
+      log(`écrans : ${displayList().length} (${displayKey()})`);
+      send('displays-changed', displayList());
+    }
+  }, 600);
+}
+
 function createWindow() {
+  const sb = savedBounds();
   win = new BrowserWindow({
-    width: SIZES.medium[0],
-    height: SIZES.medium[1],
+    width: sb ? sb.width : SIZES.medium[0],
+    height: sb ? sb.height : SIZES.medium[1],
+    ...(sb ? { x: sb.x, y: sb.y } : {}),
     minWidth: 760,
     minHeight: 540,
     title: 'À contre clichés Studio',
@@ -370,11 +439,26 @@ function createWindow() {
       spellcheck: false,
     },
   });
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => { if (sb && sb.maximized) win.maximize(); win.show(); });
+  for (const ev of ['move', 'resize', 'maximize', 'unmaximize']) win.on(ev, rememberBounds);
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
-  win.webContents.setWindowOpenHandler(({ url }) => {
+  win.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    // Panneaux de la post-production détachés dans leur propre fenêtre (autre écran).
+    if (url === 'about:blank' && /^acc-panel-[a-z]+$/.test(frameName)) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          minWidth: 320, minHeight: 120, autoHideMenuBar: true, backgroundColor: '#161514', title: 'À contre clichés Studio',
+          webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false, spellcheck: false },
+        },
+      };
+    }
     if (/^https:\/\//.test(url)) shell.openExternal(url);
     return { action: 'deny' };
+  });
+  win.webContents.on('did-create-window', (child) => {
+    child.webContents.on('will-navigate', (e) => e.preventDefault());
+    child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.on('render-process-gone', (_e, details) => {
@@ -497,6 +581,8 @@ async function checkForUpdates(interactive) {
 // ---------- Échanges avec la fenêtre ----------
 function registerIpc() {
   ipcMain.handle('config:get', () => config.publicView());
+  ipcMain.handle('app:displays', () => displayList());
+  ipcMain.handle('app:focusMain', () => { if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.focus(); } return true; });
   ipcMain.handle('app:commands', () => menuCommands);
   ipcMain.handle('app:setShortcut', (_e, action, accel) => {
     const all = { ...config.get('shortcuts', {}) };
@@ -706,6 +792,7 @@ if (!app.requestSingleInstanceLock()) {
       onTab: (tab) => { if (tab !== currentTab) { currentTab = tab; buildMenu(); } },
     });
     createWindow();
+    for (const ev of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(ev, onDisplaysChanged);
     // Vérification discrète au démarrage (versions installées uniquement).
     if (app.isPackaged) setTimeout(() => checkForUpdates(false), 8000);
   });

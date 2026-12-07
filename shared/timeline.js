@@ -249,7 +249,7 @@ const Timeline = (() => {
 
   return {
     normalize, duration, toSource, toTimeline, segments, joins, addCut, addRanges, removeRanges, visibleRanges, say, clock,
-    gapsBefore, inGap, isAnchored, trackPieces, trackEnd, fileTime, shiftProject,
+    gapsBefore, inGap, isAnchored, trackPieces, trackEnd, fileTime, shiftProject, subtract,
   };
 })();
 

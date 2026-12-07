@@ -59,6 +59,7 @@ La mise en relation avec les invités passe par un petit service gratuit chez Cl
 - « Ouvrir une séance enregistrée… » (Cmd/Ctrl + O) : choisir le dossier d'une séance.
 - « Ouvrir des fichiers audio ou vidéo… » : n'importe quel format (WAV, MP3, M4A, FLAC, OGG, Opus, AIFF… et MP4, MOV, MKV, WebM, AVI, vidéos d'iPhone…).
 - « Ajouter des fichiers audio ou vidéo » : pour compléter un projet ouvert.
+- « Ajouter une séance ou des fichiers à la suite… » (Cmd/Ctrl + Maj + I, menu Fichier) : après un arrêt (plantage, coupure), la suite de l'enregistrement est ajoutée à la fin des timelines, à la tête de lecture ou au début. Choisissez la nouvelle séance ou les fichiers : chacun est rattaché à la timeline de la bonne personne d'après le prénom dans son nom (versions brute et filtrée, vidéo). Une liste permet de vérifier et de changer avant de valider (timeline, nouvelle timeline, ou ignorer). Les autres timelines reçoivent un silence (ou une image noire) de même durée : tout reste synchronisé. Les fichiers d'origine ne sont pas modifiés ; Annuler retire tout en une fois.
 - « Projets récents » : reprendre un montage là où il était.
 - Les pistes s'analysent (environ 15 à 20 secondes par piste pour 2 h), puis c'est gardé.
 
@@ -70,11 +71,27 @@ Pour continuer le montage sur un autre ordinateur (Mac ou Windows) : Fichier ›
 - Sur l'autre ordinateur : Post-production › Ouvrir un projet, puis « Post-production/projet.json » dans ce dossier. Les aperçus sont recréés automatiquement.
 - Rien n'est déplacé ni modifié chez vous ; un nouvel export crée un nouveau dossier sans rien écraser.
 
+## La fenêtre : panneaux et boutons {#post-fenetre}
+
+- Quatre panneaux : BARRE DE LECTURE (une ligne fine), TIMELINES, APERÇU VIDÉO, EXPORTS.
+- Boutons en ICÔNES : leur nom complet et leur raccourci sont lus par VoiceOver et NVDA, et apparaissent en info-bulle au survol de la souris ou au passage du clavier. Affichage › « boutons en icônes seules ou icônes et texte » (choix retenu).
+- Masquer ou afficher la barre de lecture : Affichage (Cmd/Ctrl + Alt + J) ; les raccourcis restent actifs.
+- DÉPLACER un panneau : le glisser par sa poignée (à gauche de son titre) sur un bord d'un autre panneau, ou au centre pour échanger les places ; ou bouton « ⋮ Disposition » du panneau (aussi au clavier) : placer à gauche, à droite, en haut, en bas, détacher, masquer.
+- REDIMENSIONNER : glisser la séparation entre deux panneaux, ou la sélectionner avec Tab et utiliser les flèches (Maj : plus vite).
+- PLUSIEURS ÉCRANS : « Détacher dans une fenêtre » place le panneau sur l'autre écran. La disposition est retenue à part pour un écran et pour plusieurs écrans, et reprise automatiquement selon les écrans branchés. Si un écran manque (au démarrage ou en cours de travail), les panneaux reviennent dans la fenêtre principale, sans fenêtre perdue hors de l'écran, et c'est annoncé. Fermer une fenêtre détachée remet son panneau.
+- Menu Fenêtre : F6 / Maj + F6 (panneau suivant / précédent), « Aller au panneau », « Détacher un panneau », « Rattacher tous les panneaux », dispositions toutes prêtes (montage, son, vidéo) et « Revenir à la disposition d'origine ».
+- Réglages (annonces, pas des flèches, hauteur, sons, magnétisme…) : Affichage › « Post-production : réglages… » (Cmd/Ctrl + Alt + virgule).
+
 ## Les timelines {#post-timelines}
 
 - En haut : la TIMELINE GÉNÉRALE (toutes les pistes incluses). En dessous : les vidéos, puis une piste audio par personne.
+- Le nom indique la version utilisée : « Justine — version filtrée » ou « — version brute ».
 - Tab ou flèches haut et bas pour passer de l'une à l'autre (NVDA passe en mode formulaire).
-- Au-dessus de chaque piste : Inclure dans le montage, Affichage (forme d'onde ou spectrogramme), Version (filtrée ou brute), Niveau de la piste (export), Zoom, Options…
+- Au-dessus de chaque piste, en icônes : Inclure, forme d'onde ou spectrogramme, version, niveau (export), traitements, zoom, hauteur, Options (tout est aussi dans le menu contextuel).
+- Une RÈGLE GRADUÉE en bas de chaque timeline donne le temps ; elle suit le zoom et le défilement.
+- HAUTEUR propre à chaque timeline : icônes de hauteur ou Alt + flèche bas / haut (indépendant du zoom, retenu). « Ajuster toutes les timelines à la fenêtre » (Cmd/Ctrl + Alt + 0) : toutes visibles sans faire défiler. « Timelines compactes » (Affichage) : le nom dans une colonne étroite à gauche.
+- MODIFICATIONS VISIBLES : jonctions des coupes (triangle rouge) et blocs d'insertion (orange, avec le nom ; plein sur les timelines qui reçoivent le fichier, plus pâle sur les autres, qui sont en silence) sur toutes les timelines.
+- « Liste des modifications » (Cmd/Ctrl + Maj + L, menu Édition) : coupes, insertions, superpositions et silences dans l'ordre. Entrée : y aller ; Suppr : retirer cette modification seulement (Annuler la remet).
 
 ## Clavier dans une timeline {#post-clavier}
 Raccourcis d'origine ; ceux des lettres et des menus peuvent être changés (Aide › Personnaliser les raccourcis).
@@ -88,6 +105,9 @@ Raccourcis d'origine ; ceux des lettres et des menus peuvent être changés (Aid
 - **M / Maj + M** : Marqueur de montage / chapitre (avec un titre)
 Page précédente/suivante . Marqueur précédent / suivant
 - **Maj + X** : Supprimer le marqueur le plus proche
+- **[ / ]** : Modification précédente / suivante (coupe, insertion…), annoncée
+- **Alt + flèche bas / haut** : Agrandir / réduire la hauteur de cette timeline
+- **F6 / Maj + F6** : Panneau suivant / précédent
 - **S / Maj + S** : Silence / ambiance de la pièce sur la sélection (ne décale rien)
 - **R** : Rétablir le son de la sélection
 - **Suppr** : Timeline générale : COUPER sur toutes les pistes ; piste : silence
@@ -109,16 +129,17 @@ Cmd + Maj + Z / Ctrl + Y . Rétablir
 - La première fois, chaque vidéo est préparée (aperçu allégé, vignettes, son) : cela prend quelques minutes par heure de vidéo, une seule fois. Le montage audio reste utilisable pendant ce temps.
 - Timeline vidéo en DOUBLE BLOC : les images en haut, le son en dessous (forme d'onde ou spectrogramme). Une coupe agit sur les deux ; un silence ne touche que le son.
 - « Son de la vidéo dans la timeline générale » : décoché par défaut pour les vidéos de la séance (leur son double les voix déjà enregistrées à part) ; coché pour une vidéo importée (c'est souvent son seul son). Disponible aussi dans le menu contextuel.
-- APERÇU VIDÉO : une carte « Aperçu vidéo » affiche l'image de la vidéo choisie ; elle suit la tête de lecture et les coupes. Bouton « Voir dans l'aperçu » sur chaque vidéo.
-- EXPORTER UNE VIDÉO : bouton « Exporter une vidéo… », Cmd/Ctrl + Alt + E, menu Fichier, ou menu contextuel d'une vidéo. Choix : . la vidéo, tout le montage ou la sélection ; . le son : son d'origine, piste fusionnée à la place, mélange des deux, ou aucun son (avec voies, volume final −14 LUFS pour YouTube et fondus) ; . le format : MP4 H.264 (YouTube, partout), MP4 H.265 (plus léger), MOV (Final Cut, iMovie), WebM ; la résolution (d'origine, 1080p, 720p, 480p) et la qualité ; . « Utiliser la puce vidéo » : bien plus rapide (puce Apple, carte NVIDIA, Intel ou AMD) ; si elle refuse, l'app recommence toute seule avec l'encodage classique ; . le titre, les chapitres dans la vidéo et la liste des chapitres pour YouTube. La vidéo d'origine est utilisée en pleine qualité (l'aperçu n'est qu'une copie allégée).
+- APERÇU VIDÉO : le panneau « Aperçu vidéo » affiche l'image de la vidéo choisie ; elle suit la tête de lecture et les coupes. Icône « Voir dans l'aperçu » sur chaque vidéo.
+- EXPORTER UNE VIDÉO : Cmd/Ctrl + Alt + E, menu Fichier, ou menu contextuel d'une vidéo. Choix : . la vidéo, tout le montage ou la sélection ; . le son : son d'origine, piste fusionnée à la place, mélange des deux, ou aucun son (avec voies, volume final −14 LUFS pour YouTube et fondus) ; . le format : MP4 H.264 (YouTube, partout), MP4 H.265 (plus léger), MOV (Final Cut, iMovie), WebM ; la résolution (d'origine, 1080p, 720p, 480p) et la qualité ; . « Utiliser la puce vidéo » : bien plus rapide (puce Apple, carte NVIDIA, Intel ou AMD) ; si elle refuse, l'app recommence toute seule avec l'encodage classique ; . le titre, les chapitres dans la vidéo et la liste des chapitres pour YouTube. La vidéo d'origine est utilisée en pleine qualité (l'aperçu n'est qu'une copie allégée).
 - Pour simplement CONVERTIR une vidéo MKV de la séance en MP4 : exporter cette vidéo sans aucune coupe, avec son son d'origine.
 
 ## Insérer, génériques, voix off {#post-inserer}
 
-INSÉRER UN FICHIER (bouton « Insérer un fichier… », Cmd/Ctrl + I, menu Fichier) :
+INSÉRER UN FICHIER (icône de la barre de lecture, Cmd/Ctrl + I, menu Fichier) :
 - n'importe quel son ou vidéo (copié dans le projet, l'original ne bouge pas) ;
 - OÙ : au début, à la tête de lecture, ou à la fin ;
 - COMMENT : . « Insérer » : tout ce qui suit est décalé, sur TOUTES les pistes (générique, jingle) ; . « Superposer » : ajouté par-dessus, rien ne bouge (musique de fond) ;
+- TIMELINES QUI REÇOIVENT le fichier inséré (mode Insérer) : depuis la timeline générale, toutes les timelines incluses sont cochées ; décochez celles qui n'en veulent pas. Une timeline VIDÉO reçoit l'image et le son du générique ; une timeline AUDIO seulement le son (l'image est retirée automatiquement). Dans l'export « pistes séparées », chaque piste contient le générique qu'elle a reçu. Tout reste aligné et s'annule en une fois ;
 - fondus d'entrée et de sortie, et « fondu enchaîné avec le montage » (le générique et la suite se chevauchent en douceur) ;
 - « Baisser ce son quand quelqu'un parle » : la musique baisse automatiquement sous les voix (−6 à −24 dB) ;
 - pour un SON inséré, l'image dans une vidéo exportée : noir, une couleur ou une image (logo) ;
@@ -127,11 +148,11 @@ Chaque fichier inséré a sa propre timeline (« — inséré » ou « — super
 réglages de l'insertion, baisser quand on parle, déplacer à la tête de lecture (superposé),
 supprimer (pour une insertion, la suite revient en place).
 
-BIBLIOTHÈQUE DE GÉNÉRIQUES (bouton ou menu Fichier) : vos génériques et jingles, gardés dans
+BIBLIOTHÈQUE DE GÉNÉRIQUES (menu Fichier ou menu contextuel) : vos génériques et jingles, gardés dans
 l'app pour tous les épisodes, chacun avec ses réglages. Un clic : « Insérer au début », « à la
 tête de lecture » ou « à la fin ». « Autres réglages… » pour changer une fois. « Retirer ».
 
-VOIX OFF (bouton « Enregistrer une voix off… », Cmd/Ctrl + Alt + R) : choix du micro,
+VOIX OFF (icône micro de la barre de lecture, Cmd/Ctrl + Alt + R) : choix du micro,
 superposer ou insérer à la tête de lecture, écoute du montage pendant l'enregistrement (au
 casque), version filtrée (anti-bruit, volume) créée automatiquement. « Commencer », puis
 « Arrêter et placer la voix off ».
@@ -139,9 +160,9 @@ casque), version filtrée (anti-bruit, volume) créée automatiquement. « Comme
 ## Synchroniser, traiter, comparer {#post-traiter}
 
 - SYNCHRONISER OU DÉCALER (menu contextuel d'une piste, ou menu Édition) : l'app cale automatiquement un enregistrement fait à part (téléphone d'un invité…) ou une vidéo décalée de son son, sur la timeline générale ou sur une piste choisie (précision d'environ 5 ms). Elle prévient si le résultat est incertain. On peut aussi entrer un décalage à la main.
-- TRAITEMENTS DE LA PISTE (bouton « Traitements… » de chaque piste) : voix plus chaude, plus claire ou « radio » ; réduction des sifflantes ; suppression du ronflement 50 Hz (Europe) ou 60 Hz ; suppression des clics. « Appliquer aussi à toutes les autres pistes de voix ».
-- INTENSITÉ DU FILTRE ANTI-BRUIT (bouton du Montage, sur une sélection) : de 0 % (son brut) à 100 % (filtre complet), seulement sur la zone choisie ; « Revenir au réglage d'origine ». Pour les pistes de séance et les voix off (qui ont une version brute et une filtrée).
-- ÉCOUTER SANS LES TRAITEMENTS (touche C ou bouton) : compare « avant » (son d'origine, sans traitements, silences ni filtre réglé) et « après ».
+- TRAITEMENTS DE LA PISTE (icône « Traitements » de chaque piste, ou menu contextuel) : voix plus chaude, plus claire ou « radio » ; réduction des sifflantes ; suppression du ronflement 50 Hz (Europe) ou 60 Hz ; suppression des clics. « Appliquer aussi à toutes les autres pistes de voix ».
+- INTENSITÉ DU FILTRE ANTI-BRUIT (menu Édition ou menu contextuel, sur une sélection) : de 0 % (son brut) à 100 % (filtre complet), seulement sur la zone choisie ; « Revenir au réglage d'origine ». Pour les pistes de séance et les voix off (qui ont une version brute et une filtrée).
+- ÉCOUTER SANS LES TRAITEMENTS (touche C ou icône oreille de la barre de lecture) : compare « avant » (son d'origine, sans traitements, silences ni filtre réglé) et « après ».
 Tout passe aussi dans les exports audio et vidéo (dans une vidéo, un générique vidéo inséré
 apparaît à l'image ; pour un son inséré, le fond choisi).
 

@@ -84,7 +84,7 @@ try {
     if (!page) await sleep(500);
   }
   const errors = [];
-  page.on('pageerror', (e) => { errors.push(e.message); console.log('[app] erreur :', e.message); });
+  page.on('pageerror', (e) => { errors.push(e.message); console.log('[app] erreur :', e.message, (e.stack || '').split('\n').slice(0, 4).join(' <- ')); });
   page.on('console', (m) => { if (m.type() === 'error') console.log('[app]', m.text()); });
   const wait = (fn, ...args) => page.waitForFunction(fn, { timeout: 30000, polling: 300 }, ...args);
   const state = () => page.evaluate(() => PostUI._state());
@@ -112,7 +112,7 @@ try {
   await page.waitForFunction(() => document.querySelector('#notes-dialog').open, { timeout: 15000, polling: 200 });
   check(/Post-production/.test(await page.$eval('#notes-content', (d) => d.textContent)), 'Nouveautés affichées au premier lancement');
   await page.$eval('#notes-dialog form button[value="close"]', (b) => b.click());
-  check(JSON.parse(fs.readFileSync(join(userData, 'reglages.json'), 'utf8')).notesSeen === 'post-production-2026-12', 'Nouveautés marquées comme vues (plus affichées ensuite)');
+  check(JSON.parse(fs.readFileSync(join(userData, 'reglages.json'), 'utf8')).notesSeen === 'post-production-2026-12-b', 'Nouveautés marquées comme vues (plus affichées ensuite)');
   await click('#tab-post');
   await wait(() => !document.querySelector('#post-panel').hidden);
   check(true, 'Onglet Post-production affiché');
@@ -128,8 +128,8 @@ try {
   const projFile = join(session, 'Post-production', 'projet.json');
   check(fs.existsSync(projFile), 'Projet créé dans le sous-dossier « Post-production » de la séance');
   const names = await page.$$eval('.lane-head h3', (hs) => hs.map((h) => h.textContent));
-  check(names.join('|') === "Timeline générale (toutes les pistes incluses)|Plan de l'orateur (vidéo et son)|Justine|Théo", `Ordre des timelines : ${names.join(', ')}`);
-  await wait(() => !document.querySelector('#post-preview-card').hidden);
+  check(names.join('|') === "Timeline générale (toutes les pistes incluses)|Plan de l'orateur (vidéo et son)|Justine — version filtrée|Théo — version filtrée", `Ordre des timelines : ${names.join(', ')}`);
+  await wait(() => !!document.querySelector('#post-dock #post-preview-card'));
   check(true, 'Vidéo préparée : aperçu vidéo proposé');
   const thumbsDrawn = await page.evaluate(async () => {
     await new Promise((r) => setTimeout(r, 800));
@@ -197,7 +197,7 @@ try {
   check(st.project.markers.some((m) => m.kind === 'chapter' && m.title === 'Introduction'), 'Maj + M : chapitre « Introduction » posé');
 
   // Annuler / Rétablir, avec le nom de l'action.
-  const undoLabel = await page.$eval('#post-undo', (b) => b.textContent);
+  const undoLabel = await page.$eval('#post-undo', (b) => b.getAttribute('aria-label'));
   check(/Annuler : Chapitre « Introduction »/.test(undoLabel), `Bouton « ${undoLabel} »`);
   await click('#post-undo');
   st = await state();
@@ -238,7 +238,7 @@ try {
   check(true, 'Piste réaffichée depuis « Pistes masquées »');
 
   // Spectrogramme.
-  await page.$eval('select[id^="view-"]', (s) => { s.value = 'spectro'; s.dispatchEvent(new Event('change')); });
+  await page.$eval('.lane:not(.master):not(.video) [data-icon="audio-waveform"]', (b) => b.click());
   st = await state();
   check(st.project.tracks.some((t) => t.view === 'spectro'), 'Affichage spectrogramme');
 
@@ -752,6 +752,144 @@ try {
   }
   check(/Projet complet créé/.test(pkgTxt) && allThere && fs.existsSync(join(pkgDir, 'LISEZ-MOI.txt')) && !fs.existsSync(join(pkgDir, 'Post-production', '.cache')), `Projet complet exporté, tous les fichiers présents (${pkgTxt.slice(0, 120)})`);
   await page.$eval('#pkg-form button[value="close"]', (b) => b.click());
+
+
+  // ===== Interface allégée : icônes, panneaux, timelines, modifications, suite, générique =====
+  const cfgNow = () => JSON.parse(fs.readFileSync(join(userData, 'reglages.json'), 'utf8')).post || {};
+  const unnamed = await page.$$eval('.ib', (bs) => bs.filter((b) => !b.getAttribute('aria-label') || !b.dataset.tip).map((b) => b.id || b.className));
+  check(unnamed.length === 0, `Boutons à icônes : nom complet et info-bulle sur chacun${unnamed.length ? ' → ' + unnamed.join(', ') : ''}`);
+  check(await page.evaluate(() => !document.querySelector('#post-dock').textContent.includes('Raccourcis')), "Plus de liste de raccourcis ni de barre de boutons en double dans la fenêtre");
+  await page.focus('#post-back');
+  await key('Tab');
+  const tip = await page.evaluate(() => { const t = document.getElementById('ui-tip'); return t && !t.hidden ? t.textContent : ''; });
+  check(tip === await page.$eval('#post-play', (b) => b.getAttribute('aria-label')), `Info-bulle au passage du clavier : « ${tip} »`);
+  await page.evaluate(() => PostUI.menu('toggle-labels'));
+  await sleep(500);
+  check(await page.evaluate(() => document.body.classList.contains('labels-text')) && cfgNow().labels === 'text', 'Affichage : icônes et texte (mémorisé)');
+  await page.evaluate(() => PostUI.menu('toggle-labels'));
+  await page.evaluate(() => PostUI.menu('toggle-transport'));
+  await sleep(500);
+  check(await page.evaluate(() => !document.querySelector('#post-dock [data-panel="transport"]')) && cfgNow().transport === false, 'Barre de lecture masquée (mémorisé)');
+  await page.evaluate(() => PostUI.menu('toggle-transport'));
+  await sleep(300);
+  const tH = await page.$eval('#post-dock .transport-panel', (e) => e.getBoundingClientRect().height);
+  check(tH > 0 && tH < 90, `Barre de lecture réaffichée, compacte (${Math.round(tH)} px)`);
+  // Réglages dans une fenêtre à part.
+  await page.evaluate(() => PostUI.menu('settings'));
+  await wait(() => document.querySelector('#post-settings-dialog').open);
+  const setViol = await page.evaluate(async () => {
+    const r = await window.axe.run(document.querySelector('#post-settings-dialog'), { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'best-practice'], rules: { region: { enabled: false } } });
+    return r.violations.map((v) => `${v.id} : ${v.help} → ${v.nodes[0].target}`);
+  });
+  check(setViol.length === 0, `Réglages de la post-production (fenêtre)${setViol.length ? ' → ' + setViol.join(' | ') : ''}`);
+  await page.$eval('#post-settings-dialog button[value="close"]', (b) => b.click());
+  // Panneaux : clavier (F6), séparations au clavier, déplacement, mémorisation, retour d'origine.
+  await focusLane('master');
+  await page.evaluate(() => PostUI.menu('panel-next'));
+  await sleep(200);
+  const inPanel = await page.evaluate(() => { const p = document.activeElement.closest('.panel'); return p ? p.dataset.panel : ''; });
+  check(inPanel && inPanel !== 'timelines', `F6 : panneau suivant (${inPanel})`);
+  const spl = await page.$('.dock-splitter');
+  await spl.focus();
+  const v0 = await spl.evaluate((e) => +e.getAttribute('aria-valuenow'));
+  await key('ArrowRight');
+  const v1 = await spl.evaluate((e) => +e.getAttribute('aria-valuenow'));
+  check(v1 === v0 + 5, `Séparation réglée au clavier (${v0} % → ${v1} %)`);
+  await page.evaluate(() => Layout.movePanel('exports', { edge: 'left' }));
+  await sleep(1000);
+  const lay = cfgNow().layouts || {};
+  check(lay.single && JSON.stringify(lay.single.tree).includes('exports') && (await page.evaluate(() => document.querySelector('#post-dock .dock-split').firstElementChild.dataset.panel)) === 'exports', 'Panneau déplacé à gauche, disposition « un écran » mémorisée');
+  await page.evaluate(() => PostUI.menu('layout:montage'));
+  await sleep(300);
+  check(await page.evaluate(() => document.querySelector('#post-dock .dock-split').firstElementChild.dataset.panel) === 'transport', "Retour à la disposition d'origine");
+  // Panneau détaché dans sa propre fenêtre, puis écran « débranché » : il revient tout seul.
+  await page.evaluate(() => PostUI.menu('detach:exports'));
+  await sleep(1500);
+  const detached = await page.evaluate(() => Layout.windows().length === 1 && !!Layout.windows()[0].document.getElementById('post-exports') && !document.querySelector('#post-dock #post-exports'));
+  check(detached, 'Panneau « Exports » détaché dans sa propre fenêtre');
+  await page.evaluate(() => Layout._displays([{ bounds: { x: 0, y: 0, width: 300, height: 300 }, workArea: { x: 0, y: 0, width: 300, height: 300 } }]));
+  await sleep(800);
+  check(await page.evaluate(() => Layout.windows().length === 0 && !!document.querySelector('#post-dock #post-exports')) && /remis dans la fenêtre principale/.test(await announcedAll()), "Écran absent : le panneau revient dans la fenêtre principale (pas de fenêtre fantôme), annoncé");
+  await page.evaluate(() => Layout._displays([{ bounds: { x: 0, y: 0, width: 1600, height: 1000 }, workArea: { x: 0, y: 0, width: 1600, height: 1000 } }]));
+  // Timelines : hauteur propre à chacune, ajustement à la fenêtre, règle graduée.
+  await focusLane('master');
+  const hm0 = await page.$eval('.lane-body[data-lane="master"]', (b) => b.clientHeight);
+  await key('ArrowDown', ['Alt']);
+  const hm1 = await page.$eval('.lane-body[data-lane="master"]', (b) => b.clientHeight);
+  const ho = await page.$$eval('.lane:not(.master) .lane-body', (bs) => bs.map((b) => b.clientHeight).join(','));
+  check(hm1 > hm0, `Alt + flèche bas : seule la timeline générale grandit (${hm0} → ${hm1} px ; autres : ${ho})`);
+  const rulerDrawn = await page.evaluate(() => {
+    const c = document.querySelector('.lane-body[data-lane="master"] canvas');
+    const g = c.getContext('2d');
+    const y = c.height - 3;
+    let dark = 0;
+    for (let x = 0; x < c.width; x += 1) { const d = g.getImageData(x, y, 1, 1).data; if (d[0] + d[1] + d[2] < 300) dark++; }
+    return dark;
+  });
+  check(rulerDrawn >= 3, `Règle graduée dessinée en bas de la timeline (${rulerDrawn} graduations/pixels)`);
+  await page.evaluate(() => PostUI.menu('toggle-compact'));
+  await page.evaluate(() => PostUI.menu('fit-heights'));
+  await sleep(500);
+  const nLanes = await page.$$eval('.lane', (l) => l.length);
+  const fitOk = await page.$eval('#post-lanes', (b) => b.scrollHeight <= b.clientHeight + 2);
+  check(fitOk || /au minimum de hauteur/.test(await announced()), `Ajuster toutes les timelines à la fenêtre (${nLanes} timelines, mode compact) : ${fitOk ? 'tout est visible sans défiler' : 'minimum atteint, annoncé'}`);
+  await page.evaluate(() => PostUI.menu('toggle-compact'));
+  // Générique inséré depuis la timeline générale : appliqué aux timelines incluses.
+  let p9 = (await state()).project;
+  const gen9 = p9.tracks.find((t) => t.name === 'Générique de début');
+  const recIds = p9.tracks.filter((t) => ['Justine', 'Théo', "Plan de l'orateur"].includes(t.name)).map((t) => t.id);
+  check(gen9 && Array.isArray(gen9.targets) && recIds.every((id) => gen9.targets.includes(id)), 'Générique : appliqué à toutes les timelines incluses (vidéo : image et son ; audio : son)');
+  // Liste des modifications, navigation entre modifications, retrait d'une seule.
+  await page.evaluate(() => PostUI._test.setPlayhead(0));
+  await focusLane('master');
+  await key(']');
+  check(/Insertion|Coupe|Silence|Superposition/.test(await announced()), `] : modification suivante annoncée (${(await announced()).slice(0, 90)})`);
+  await page.evaluate(() => PostUI.menu('changes'));
+  await wait(() => document.querySelector('#post-changes-dialog').open && document.querySelectorAll('#post-changes-list option').length > 0);
+  const chViol = await page.evaluate(async () => {
+    const r = await window.axe.run(document.querySelector('#post-changes-dialog'), { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'best-practice'], rules: { region: { enabled: false } } });
+    return r.violations.map((v) => `${v.id} : ${v.help} → ${v.nodes[0].target}`);
+  });
+  check(chViol.length === 0, `Accessibilité de la liste des modifications${chViol.length ? ' → ' + chViol.join(' | ') : ''}`);
+  const nGaps9 = p9.gaps.length;
+  await page.$eval('#post-changes-list', (s) => { const o = [...s.options].find((x) => /Insertion de « Générique de début »/.test(x.textContent)); s.value = o.value; s.focus(); });
+  await key('Delete');
+  p9 = (await state()).project;
+  check(p9.gaps.length === nGaps9 - 1 && !p9.tracks.some((t) => t.name === 'Générique de début'), 'Suppr : seule cette insertion est retirée, la suite revient en place');
+  await page.$eval('#post-changes-dialog button[value="close"]', (b) => b.click());
+  await page.$eval('#post-undo', (b) => b.click());
+  await sleep(300);
+  p9 = (await state()).project;
+  check(p9.gaps.length === nGaps9 && p9.tracks.some((t) => t.name === 'Générique de début'), 'Annuler remet l’insertion');
+  // Ajouter une séance à la suite (après un arrêt) : rattachement par le prénom, vérification, ajout.
+  const s2 = join(recDir, '2026-12-03_10h20_AContreCliches');
+  fs.mkdirSync(s2, { recursive: true });
+  for (const [nm, vars] of [['Justine', ['brut', 'filtre']], ['Théo', ['filtre']], ['Inès', ['filtre']]]) {
+    for (const v of vars) { const w = new WavWriter(join(s2, `2026-12-03_AContreCliches_${nm}_${v}.wav`), 48000); w.write(0, va.subarray(0, 48000)); w.close(); }
+  }
+  const durA = (await state()).project ? await page.evaluate(() => document.querySelector('#post-duration').textContent) : '';
+  await page.evaluate(() => PostUI.menu('append'));
+  await wait(() => document.querySelector('#post-append-dialog').open);
+  await page.evaluate((files) => PostUI._test.appendPick('files', files), fs.readdirSync(s2).map((f) => join(s2, f)));
+  await wait(() => !document.querySelector('#post-append-review').hidden);
+  const targets = await page.$$eval('#post-append-list select', (ss) => ss.map((x) => x.selectedOptions[0].textContent).join(' | '));
+  check(/Timeline « Justine »/.test(targets) && /Timeline « Théo »/.test(targets) && /Nouvelle timeline/.test(targets), `Fichiers rattachés par prénom : ${targets}`);
+  const apViol = await page.evaluate(async () => {
+    const r = await window.axe.run(document.querySelector('#post-append-dialog'), { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'best-practice'], rules: { region: { enabled: false } } });
+    return r.violations.map((v) => `${v.id} : ${v.help} → ${v.nodes[0].target}`);
+  });
+  check(apViol.length === 0, `Accessibilité de « Ajouter à la suite »${apViol.length ? ' → ' + apViol.join(' | ') : ''}`);
+  await page.$eval('#post-append-go', (b) => b.click());
+  await page.waitForFunction(() => !document.querySelector('#post-append-dialog').open, { timeout: 120000, polling: 500 });
+  const p10 = (await state()).project;
+  const jt = p10.tracks.find((t) => t.name === 'Justine');
+  check(/suite/.test(jt.file) && /suite/.test(jt.variants.brut) && p10.tracks.some((t) => t.name === 'Inès'), `Suite ajoutée : Justine prolongée (versions brute et filtrée), Inès en nouvelle timeline`);
+  await wait(() => PostUI._state().analyses.every(([, ok]) => ok));
+  const durB = await page.evaluate(() => document.querySelector('#post-duration').textContent);
+  check(durB !== durA, `Durée du montage prolongée (${durA} → ${durB})`);
+  await page.$eval('#post-undo', (b) => b.click());
+  await sleep(400);
+  check(!(await state()).project.tracks.some((t) => t.name === 'Inès'), 'Annuler retire la suite en une fois');
 
   // Rapport de diagnostic.
   await page.evaluate(() => PostUI.menu('diagnostic'));
