@@ -675,7 +675,7 @@
         </div>
         <p id="vx-subs-help" class="help"></p>
         <p id="vx-effects-summary" class="help"></p>
-        <div class="actions"><button type="button" id="vx-preview">Aperçu de 5 secondes à la tête de lecture…</button></div>
+        <div class="actions"><button type="button" id="vx-preview">Aperçu avec les effets à la tête de lecture…</button></div>
       </fieldset>
       <fieldset>
         <legend>Son de la vidéo</legend>
@@ -1045,13 +1045,15 @@
   <dialog id="vfx-dialog" aria-labelledby="vfx-title" class="wide">
     <form id="vfx-form" method="dialog">
       <h2 id="vfx-title">Effets de la vidéo</h2>
-      <p class="help">Tous facultatifs et réversibles : la vidéo d'origine n'est jamais modifiée. L'aperçu de 5 secondes montre le résultat avant l'export.</p>
+      <p class="help">Tous facultatifs et réversibles : la vidéo d'origine n'est jamais modifiée. « Aperçu avec les effets » (5 à 30 secondes, au choix) montre le résultat avant l'export.</p>
       <fieldset>
         <legend>Arrière-plan (détection de la personne par l'IA, sur l'ordinateur, sans Internet)</legend>
         <div class="field"><label for="vfx-bg">Arrière-plan</label>
           <select id="vfx-bg"><option value="none">Inchangé</option><option value="blur">Flouter l'arrière-plan</option><option value="image">Remplacer par une image</option><option value="color">Remplacer par une couleur unie</option></select>
         </div>
         <div class="field" id="vfx-strength-wrap"><label for="vfx-strength">Intensité du flou</label><input id="vfx-strength" type="range" min="20" max="100" step="10" value="60" aria-valuetext="60 %"></div>
+        <div class="field" id="vfx-soft-wrap"><label for="vfx-soft">Douceur du bord autour de la personne</label><input id="vfx-soft" type="range" min="0" max="100" step="10" value="40" aria-valuetext="40 %"></div>
+        <div class="field" id="vfx-edge-wrap"><label for="vfx-edge">Bord autour de la personne</label><select id="vfx-edge"><option value="-2">Beaucoup plus serré</option><option value="-1">Plus serré</option><option value="0">Normal</option><option value="1">Plus large</option><option value="2">Beaucoup plus large</option></select></div>
         <div class="field" id="vfx-color-wrap"><label for="vfx-color">Couleur du fond</label><input id="vfx-color" type="color" value="#1e3a5f"></div>
         <div class="field" id="vfx-image-wrap"><p id="vfx-image-name" class="help">Aucune image.</p><div class="actions"><button type="button" id="vfx-image-pick">Choisir une image de fond…</button></div></div>
         <div id="vfx-zone-wrap">
@@ -1086,7 +1088,7 @@
       <div class="field check"><input id="vfx-all" type="checkbox"><label for="vfx-all">Appliquer aussi aux autres vidéos du projet</label></div>
       <div class="actions">
         <button type="submit" value="ok" class="primary">Appliquer</button>
-        <button type="button" id="vfx-preview">Aperçu de 5 secondes…</button>
+        <button type="button" id="vfx-preview">Aperçu avec les effets…</button>
         <button type="submit" value="reset">Tout remettre d'origine</button>
         <button type="submit" value="cancel" formnovalidate>Annuler</button>
       </div>
@@ -1158,7 +1160,7 @@
       </fieldset>
       <div class="actions">
         <button type="submit" value="ok" class="primary">Appliquer</button>
-        <button type="button" id="dress-preview">Aperçu de 5 secondes…</button>
+        <button type="button" id="dress-preview">Aperçu avec les effets…</button>
         <button type="submit" value="cancel" formnovalidate>Annuler</button>
       </div>
     </form>
@@ -1276,7 +1278,7 @@
       <p id="ag-summary" class="help"></p>
       <div class="actions">
         <button type="submit" value="ok" class="primary" id="ag-go">Créer l'audiogramme</button>
-        <button type="button" id="ag-preview">Aperçu de 5 secondes…</button>
+        <button type="button" id="ag-preview">Aperçu avec les effets…</button>
         <button type="submit" value="cancel" formnovalidate>Annuler</button>
       </div>
     </form>
@@ -1287,7 +1289,8 @@
       <h2 id="vprev-title">Aperçu</h2>
       <p id="vprev-help" class="help"></p>
       <video id="vprev-video" class="preview" controls loop playsinline></video>
-      <div class="actions"><button type="submit" value="close" class="primary">Fermer</button></div>
+      <div class="field"><label for="vprev-dur">Durée de l'aperçu avec les effets (retenue)</label><select id="vprev-dur"><option value="5">5 secondes</option><option value="10">10 secondes</option><option value="15">15 secondes</option><option value="30">30 secondes</option></select></div>
+      <div class="actions"><button type="button" id="vprev-redo">Refaire l'aperçu avec cette durée</button><button type="submit" value="close" class="primary">Fermer</button></div>
     </form>
   </dialog>
 

@@ -251,7 +251,9 @@ select.compact { width: auto; padding: .1rem .3rem; font-size: .9rem; }
 /* Barre de lecture : une seule ligne fine. */
 .transport-panel .panel-head { flex-wrap: wrap; border-bottom: 0; padding: .1rem .3rem; gap: .15rem .35rem; }
 .transport-panel .ib { min-height: 1.85rem; min-width: 1.85rem; padding: .12rem .22rem; }
-.tb-group { display: inline-flex; align-items: center; gap: .1rem; flex: 0 0 auto; padding-right: .3rem; border-right: 1px solid color-mix(in srgb, var(--border) 35%, transparent); }
+.tb-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .1rem; flex: 0 1 auto; min-width: 0; max-width: 100%; padding-right: .3rem; border-right: 1px solid color-mix(in srgb, var(--border) 35%, transparent); }
+/* Panneau très étroit : les icônes d'un même groupe passent elles aussi à la ligne (rien ne dépasse). */
+.transport-panel .panel-head { min-width: 0; max-width: 100%; }
 .tb-group.listen { border-right: 0; }
 .tb-group.listen input { width: 6rem; }
 .transport-panel .position { margin: 0; font-size: 1rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; flex: 0 0 auto; }

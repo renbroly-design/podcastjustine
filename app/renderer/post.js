@@ -1730,7 +1730,7 @@ const PostUI = (() => {
       { id: 'credits', label: 'Insérer un générique de fin…' },
       { id: 'speed', label: 'Ralenti ou accéléré sur la sélection…', enabled: !!r && has },
       { type: 'separator' },
-      { id: 'video-preview', label: "Aperçu de l'image (5 s) à la tête de lecture…", enabled: has },
+      { id: 'video-preview', label: `Aperçu avec les effets (${previewDur()} s) à la tête de lecture…`, enabled: has },
       { id: 'thumbnail', label: 'Miniature YouTube à la tête de lecture…', enabled: has },
       { id: 'audiogram', label: 'Créer un audiogramme…' },
     );
@@ -4098,18 +4098,24 @@ const PostUI = (() => {
   }
 
   // Aperçu de quelques secondes (sans son) avec tous les effets.
+  // Durée choisie par l'utilisatrice (5, 10, 15 ou 30 s ; 30 par défaut), retenue.
+  const previewDur = () => [5, 10, 15, 30].includes(+prefs.previewDur) ? +prefs.previewDur : 30;
+  let lastPreview = null;
   async function previewFive(spec, opts = {}) {
     if (!project) return;
+    lastPreview = { spec, opts };
     if (!(await ensureMasks(masksNeeded(spec)))) return;
+    const D = previewDur();
     const t0 = Math.max(0, Math.min(playhead, duration() - 0.5));
-    const t1 = Math.min(duration(), t0 + 5);
-    announce("Préparation de l'aperçu de 5 secondes…");
+    const t1 = Math.min(duration(), t0 + D);
+    announce(`Préparation de l'aperçu avec les effets (${D} secondes) : comptez environ ${Math.max(5, Math.round(D * 0.8))} secondes d'attente…`);
     const res = await studio.post.videoPreview({ video: spec, t0, t1, cuts: project.cuts, gaps: gaps(), height: 480, ...opts });
     if (!res.ok) { announce("Aperçu impossible : " + res.message, null, true); return; }
     const vid = $('vprev-video');
     vid.src = res.url;
     $('vprev-help').textContent = `De ${T.clock(t0)} à ${T.clock(t1)}${opts.audioRel ? '' : ', sans le son'}. Le fichier exporté sera en pleine qualité.`;
-    $('vprev-dialog').showModal();
+    $('vprev-dur').value = String(D);
+    if (!$('vprev-dialog').open) $('vprev-dialog').showModal();
     vid.play().catch(() => {});
     announce(`Aperçu prêt, de ${T.say(t0)} à ${T.say(t1)}. Il se répète ; Échap pour fermer.`, 'Aperçu prêt.');
   }
@@ -4129,6 +4135,9 @@ const PostUI = (() => {
     $('vfx-color-wrap').hidden = bg !== 'color';
     $('vfx-image-wrap').hidden = bg !== 'image';
     $('vfx-zone-wrap').hidden = bg === 'none';
+    $('vfx-soft-wrap').hidden = bg === 'none';
+    $('vfx-edge-wrap').hidden = bg === 'none';
+    $('vfx-soft').setAttribute('aria-valuetext', `${$('vfx-soft').value} %`);
     $('vfx-manual-wrap').hidden = $('vfx-color-mode').value !== 'manual';
     $('vfx-image-name').textContent = vfxImage ? `Image : ${vfxImage.split(/[\\/]/).pop()}` : 'Aucune image.';
     $('vfx-strength').setAttribute('aria-valuetext', `${$('vfx-strength').value} %`);
@@ -4145,6 +4154,8 @@ const PostUI = (() => {
     $('vfx-title').textContent = `Effets de la vidéo « ${t.name} »`;
     $('vfx-bg').value = bg.mode || 'none';
     $('vfx-strength').value = String(bg.strength || 60);
+    $('vfx-soft').value = String(bg.soft === undefined ? (last.soft ?? 40) : bg.soft);
+    $('vfx-edge').value = String(bg.edge === undefined ? (last.edge || 0) : bg.edge);
     $('vfx-color').value = bg.color || '#1e3a5f';
     vfxImage = bg.image || last.image || '';
     const r = selectionRange();
@@ -4177,7 +4188,7 @@ const PostUI = (() => {
       zones = T.normalize(prev.concat(selParts()));
     }
     return {
-      bg: mode === 'none' ? undefined : { mode, strength: +$('vfx-strength').value, color: $('vfx-color').value, image: vfxImage, zones },
+      bg: mode === 'none' ? undefined : { mode, strength: +$('vfx-strength').value, soft: +$('vfx-soft').value, edge: +$('vfx-edge').value, color: $('vfx-color').value, image: vfxImage, zones },
       adj: {
         rotate: +$('vfx-rotate').value, flip: $('vfx-flip').checked, stabilize: $('vfx-stab').checked,
         crop: { l: Math.min(45, Math.max(0, n('vfx-crop-l'))), r: Math.min(45, Math.max(0, n('vfx-crop-r'))), t: Math.min(45, Math.max(0, n('vfx-crop-t'))), b: Math.min(45, Math.max(0, n('vfx-crop-b'))) },
@@ -4190,7 +4201,7 @@ const PostUI = (() => {
     const ids = $('vfx-all').checked ? camList().map((x) => x.id) : [vfxTarget];
     const val = reset ? null : readVfx(camSet(vfxTarget).bg);
     if (val && val.bg && val.bg.mode === 'image' && !val.bg.image) { announce("Choisissez d'abord une image de fond.", null, true); return; }
-    if (val) { prefs.vfxLast = { strength: val.bg ? val.bg.strength : 60, color: val.bg ? val.bg.color : '#1e3a5f', image: vfxImage }; savePrefs(); }
+    if (val) { prefs.vfxLast = { strength: val.bg ? val.bg.strength : 60, soft: val.bg ? val.bg.soft : 40, edge: val.bg ? val.bg.edge : 0, color: val.bg ? val.bg.color : '#1e3a5f', image: vfxImage }; savePrefs(); }
     const what = reset ? `Effets de « ${t.name} » remis d'origine` : `Effets de la vidéo ${ids.length > 1 ? 'appliqués à toutes les vidéos' : `« ${t.name} »`}${val.bg ? ' : ' + bgText[val.bg.mode] : ''}`;
     commit(what, (p) => {
       p.vfx = p.vfx || {};
@@ -4734,6 +4745,9 @@ const PostUI = (() => {
     // Effets d'une vidéo.
     for (const id of ['vfx-bg', 'vfx-color-mode']) $(id).addEventListener('change', updateVfxUi);
     $('vfx-strength').addEventListener('input', updateVfxUi);
+    $('vfx-soft').addEventListener('input', updateVfxUi);
+    $('vprev-dur').addEventListener('change', () => { prefs.previewDur = +$('vprev-dur').value; savePrefs(); announce(`Durée de l'aperçu : ${prefs.previewDur} secondes (retenue).`); });
+    $('vprev-redo').addEventListener('click', () => { prefs.previewDur = +$('vprev-dur').value; savePrefs(); if (lastPreview) previewFive(lastPreview.spec, lastPreview.opts); });
     $('vfx-image-pick').addEventListener('click', async () => { const r = await studio.post.pickImage('Image de fond'); if (r) { vfxImage = r.rel; updateVfxUi(); announce('Image choisie : ' + r.name); } });
     $('vfx-preview').addEventListener('click', async () => {
       const val = readVfx(camSet(vfxTarget).bg);

@@ -9,8 +9,8 @@ const { spawn } = require('node:child_process');
 const { BrowserWindow, ipcMain, protocol } = require('electron');
 const { ffmpegPath } = require('./ffmpeg');
 
-const MASK_W = 256;
-const MASK_FPS = 15;
+const MASK_W = 384; // plus fin qu'avant (256) : contour moins « en escalier »
+const MASK_FPS = 25; // plus fréquent qu'avant (15) : moins de saccades sur le bord
 const ROOT = path.join(__dirname, '..', '..', '..');
 const ALLOWED = ['app/segment/', 'node_modules/@mediapipe/selfie_segmentation/'];
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.tflite': 'application/octet-stream', '.binarypb': 'application/octet-stream', '.data': 'application/octet-stream' };
@@ -45,8 +45,9 @@ function createMask(video, outDir, info, onProgress, job = {}) {
 }
 
 async function doCreate(video, outDir, info, onProgress, job) {
-  const jsonFile = path.join(outDir, 'masque.json');
-  const maskFile = path.join(outDir, 'masque.mkv');
+  // « v2 » : masque plus fin et plus fréquent (décembre 2026) ; les anciens sont recalculés.
+  const jsonFile = path.join(outDir, 'masque-v2.json');
+  const maskFile = path.join(outDir, 'masque-v2.mkv');
   if (fs.existsSync(jsonFile) && fs.existsSync(maskFile)) return { file: maskFile, json: jsonFile, cached: true };
   fs.mkdirSync(outDir, { recursive: true });
   const W = MASK_W;

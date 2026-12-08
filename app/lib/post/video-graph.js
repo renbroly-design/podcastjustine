@@ -162,21 +162,34 @@ function camChain(G, v, cam, p, W, H, fps) {
     const bg = cam.bg;
     const fg = G.label(), b0 = G.label(), bgv = G.label(), mk = G.label(), out = G.label();
     const prep = `scale=${cw}:${ch},setsar=1,fps=${fps},format=gbrp`;
+    // L'image nette sert aussi de guide pour affiner le bord du masque sur les vrais contours.
+    const fg0 = G.label(), gd = G.label();
     if (bg.mode === 'blur') {
       const r = Math.max(4, Math.round(((+bg.strength || 60) / 100) * ch / 18));
-      G.add(`[${cur}]${prep},split=2[${fg}][${b0}]`);
+      G.add(`[${cur}]${prep},split=3[${fg0}][${b0}][${gd}]`);
       G.add(`[${b0}]boxblur=luma_radius=${r}:luma_power=2:chroma_radius=${r}:chroma_power=2[${bgv}]`);
     } else if (bg.mode === 'image' && bg.path) {
       const ii = G.input('IMG:' + bg.path);
-      G.add(`[${cur}]${prep}[${fg}]`);
+      G.add(`[${cur}]${prep},split=2[${fg0}][${gd}]`);
       G.add(`[${ii}:v]scale=${cw}:${ch}:force_original_aspect_ratio=increase,crop=${cw}:${ch},setsar=1,fps=${fps},trim=duration=${num(len + 0.1)},setpts=PTS-STARTPTS,format=gbrp[${bgv}]`);
     } else {
-      G.add(`[${cur}]${prep}[${fg}]`);
+      G.add(`[${cur}]${prep},split=2[${fg0}][${gd}]`);
       G.add(`color=c=${ffColor(bg.color || '#1e3a5f')}:s=${cw}x${ch}:r=${fps}:d=${num(len + 0.1)},format=gbrp[${bgv}]`);
     }
+    G.add(`[${fg0}]null[${fg}]`);
     const mi = G.input(cam.mask);
     const mstart = Math.max(0, p.f0 - extL * k);
-    G.add(`[${mi}:v]trim=start=${num(mstart)}:duration=${num(len * k + 0.1)},setpts=${pts}${padStart ? `,tpad=start_mode=clone:start_duration=${num(padStart)}` : ''},scale=${cw}:${ch},gblur=sigma=${Math.max(1, Math.round(ch / 240))},fps=${fps},format=gbrp[${mk}]`);
+    // Bord : lissé dans le temps (moins de scintillement), resserré ou élargi, puis affiné par le
+    // filtre « guidé » sur l'image en pleine taille (suit les cheveux et l'épaule), puis adouci.
+    const soft = Math.max(0, Math.min(100, bg.soft === undefined ? 40 : +bg.soft));
+    const edge = Math.max(-2, Math.min(2, +bg.edge || 0));
+    const radius = Math.max(2, Math.min(20, Math.round((ch / 720) * (3 + soft / 12))));
+    const sigma = Math.max(0.5, (ch / 720) * (0.6 + soft / 40));
+    const thr = 128 - edge * 22;
+    const g1 = G.label(), m0 = G.label();
+    G.add(`[${gd}]format=gray[${g1}]`);
+    G.add(`[${mi}:v]trim=start=${num(mstart)}:duration=${num(len * k + 0.1)},setpts=${pts}${padStart ? `,tpad=start_mode=clone:start_duration=${num(padStart)}` : ''},scale=${cw}:${ch}:flags=bicubic,fps=${fps},format=gray,tmix=frames=3:weights='1 2 1',lut=y='clip((val-${thr})*1.6+128\\,0\\,255)'[${m0}]`);
+    G.add(`[${m0}][${g1}]guided=radius=${radius}:eps=0.0009:mode=fast:sub=4:guidance=on,gblur=sigma=${num(sigma)},format=gbrp[${mk}]`);
     G.add(`[${bgv}][${fg}][${mk}]maskedmerge,format=yuv420p[${out}]`);
     cur = out;
   }
