@@ -44,7 +44,38 @@ function probe(file) {
   const rot = /rotation of (-?[\d.]+) degrees/.exec(txt) || /rotate\s*:\s*(-?\d+)/.exec(txt);
   if (video && rot) video.rotate = Math.round(+rot[1]);
   if (!dur && !video && !audio) throw new Error("Ce fichier n'est pas un fichier audio ou vidéo lisible.");
-  return { duration: dur ? parseClock(dur[1]) : 0, video, audio };
+  let duration = dur ? parseClock(dur[1]) : 0;
+  // Fichier écrit en direct (MKV ou WebM enregistré par l'app, par un navigateur…) : la durée
+  // n'est pas inscrite dans l'en-tête (« Duration: N/A »). On la mesure en lisant le fichier.
+  if (!(duration > 0)) duration = measureDuration(file);
+  return { duration, video, audio, measured: !dur };
+}
+
+// Durée réelle d'un fichier sans durée dans son en-tête : lecture complète sans décodage
+// (quelques secondes, même pour une longue vidéo) ; 0 si elle reste introuvable.
+function measureDuration(file) {
+  const r = spawnSync(ffmpegPath(), ['-hide_banner', '-nostdin', '-i', file, '-map', '0', '-c', 'copy', '-f', 'null', '-'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const txt = r.stderr || '';
+  let last = 0;
+  const re = /time=(\d+:\d+:\d+(?:\.\d+)?)/g;
+  let m;
+  while ((m = re.exec(txt))) last = parseClock(m[1]);
+  return last > 0 ? last : 0;
+}
+
+// Réécrit un fichier sans durée dans son en-tête (MKV écrit en direct) pour que tous les
+// logiciels la lisent : copie sans réencodage, puis remplacement. Sans effet si la durée est déjà là.
+function fixDuration(file) {
+  try {
+    const head = spawnSync(ffmpegPath(), ['-hide_banner', '-nostdin', '-i', file], { encoding: 'utf8' }).stderr || '';
+    if (/Duration: \d+:\d+:\d+/.test(head)) return false;
+    const ext = path.extname(file);
+    const tmp = file.slice(0, -ext.length) + '.reecriture' + ext;
+    const r = spawnSync(ffmpegPath(), ['-hide_banner', '-nostdin', '-y', '-i', file, '-map', '0', '-c', 'copy', tmp], { encoding: 'utf8' });
+    if (r.status !== 0 || !fs.existsSync(tmp) || fs.statSync(tmp).size < 1024) { try { fs.unlinkSync(tmp); } catch (e) { /* rien */ } return false; }
+    fs.renameSync(tmp, file);
+    return true;
+  } catch (e) { return false; }
 }
 
 function isVideoFile(file) {
@@ -149,4 +180,25 @@ function detectEncoders() {
   return ok;
 }
 
-module.exports = { probe, isVideoFile, prepareVideo, readThumb, convertAudio, detectEncoders, runFfmpeg, VIDEO_EXT, THUMB_INTERVAL };
+// Même chose sans bloquer l'app (vidéos longues, juste après un enregistrement).
+function fixDurationAsync(file) {
+  return new Promise((resolve) => {
+    try {
+      const head = spawnSync(ffmpegPath(), ['-hide_banner', '-nostdin', '-i', file], { encoding: 'utf8' }).stderr || '';
+      if (/Duration: \d+:\d+:\d+/.test(head)) { resolve(false); return; }
+      const ext = path.extname(file);
+      const tmp = file.slice(0, -ext.length) + '.reecriture' + ext;
+      const p = spawn(ffmpegPath(), ['-hide_banner', '-nostdin', '-y', '-i', file, '-map', '0', '-c', 'copy', tmp], { stdio: 'ignore' });
+      p.on('error', () => resolve(false));
+      p.on('close', (code) => {
+        try {
+          if (code === 0 && fs.existsSync(tmp) && fs.statSync(tmp).size > 1024) { fs.renameSync(tmp, file); resolve(true); return; }
+          fs.unlinkSync(tmp);
+        } catch (e) { /* rien */ }
+        resolve(false);
+      });
+    } catch (e) { resolve(false); }
+  });
+}
+
+module.exports = { probe, measureDuration, fixDuration, fixDurationAsync, isVideoFile, prepareVideo, readThumb, convertAudio, detectEncoders, runFfmpeg, VIDEO_EXT, THUMB_INTERVAL };

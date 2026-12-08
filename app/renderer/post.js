@@ -306,10 +306,14 @@ const PostUI = (() => {
       a.preparing = true;
       a.progress = 0;
       renderLaneStatus(t);
+      // Annoncé seulement si la préparation dure (pas pour une vidéo déjà prête dans le cache).
+      const slow = t.clip ? setTimeout(() => { if (a.preparing) { a.slowAnnounced = true; announce(`« ${t.name} » : image et son en préparation… Attendez l'annonce « prêt » avant d'écouter ce passage.`, 'Préparation…'); } }, 1500) : null;
       const res = await studio.post.prepare({ id: t.id, kind: t.kind, name: t.name, file: t.file, video: t.video, convertFrom: t.convertFrom });
       a.preparing = false;
       if (!res.ok) throw new Error(res.message);
-      if (res.media) { videoMedia.set(t.id, res.media); refreshPreviewChoices(); }
+      if (res.media) { videoMedia.set(t.id, res.media); refreshPreviewChoices(); reconcileClip(t.id, res.media.duration); }
+      clearTimeout(slow);
+      if (t.clip && a.slowAnnounced) announce(`« ${t.name} » prêt : vous pouvez l'écouter.`, 'Prêt.');
       if (t.convertFrom) {
         // La conversion fait partie de l'ouverture : pas d'entrée dans l'historique.
         for (const st of history.stack) { const x = JSON.parse(st.state); for (const y of x.tracks) if (y.id === t.id) delete y.convertFrom; st.state = JSON.stringify(x); }
@@ -319,6 +323,27 @@ const PostUI = (() => {
     });
     prepareChain = job.catch(() => {});
     return job;
+  }
+
+  // Un passage inséré doit durer exactement comme son fichier. Si la durée connue à l'insertion
+  // était fausse (fichier écrit en direct, sans durée dans son en-tête), on recale le passage
+  // dès que la vraie durée est connue : la suite du montage (coupes comprises) suit.
+  function reconcileClip(id, real) {
+    if (!project || !(real > 0)) return;
+    const g = (project.gaps || []).find((x) => x.clipId === id);
+    const tr = trackById(id);
+    if (!g || !tr || tr.included === false) return;
+    const used = (g.e - g.s) + (g.fadeOut || 0) + (g.fadeIn || 0);
+    const delta = real - used;
+    if (Math.abs(delta) < 0.25) return;
+    commit(`Durée de « ${tr.name} » corrigée : ${T.say(real)} (la suite du montage suit)`, (p) => {
+      const gg = p.gaps.find((x) => x.clipId === id);
+      const end = gg.e;
+      T.shiftProject(p, end, delta);
+      gg.e = end + delta;
+      p.gaps.sort((a, b) => a.s - b.s);
+    }, { brief: 'Durée corrigée.' });
+    rebuildLanes();
   }
 
   async function ensureAnalyses() {
@@ -1103,7 +1128,8 @@ const PostUI = (() => {
 
   function selectionRange() {
     if (!sel) return null;
-    const a = Math.min(sel.a, sel.b), b = Math.max(sel.a, sel.b);
+    // Jamais avant le début ni après la fin du montage (une coupe annoncée « à -2,5 s »).
+    const a = Math.max(0, Math.min(sel.a, sel.b)), b = Math.min(duration(), Math.max(sel.a, sel.b));
     return b - a > 1e-3 ? { lane: sel.lane, a, b } : null;
   }
 
@@ -1626,8 +1652,25 @@ const PostUI = (() => {
           { id: 'clip-settings', label: "Réglages de l'insertion (fondus, baisse, fond vidéo)…" },
           { id: 'clip-duck', label: "Baisser ce son quand quelqu'un parle", checked: !!(t.duck && t.duck.on) },
           ...(clipKind(t) === 'superposé' ? [{ id: 'clip-move', label: 'Déplacer le début à la tête de lecture' }] : []),
+          ...(clipKind(t) === 'inséré' ? [{ label: 'Déplacer ce passage', submenu: [
+            { id: 'clip-to:start', label: 'Tout au début' },
+            { id: 'clip-to:end', label: 'À la fin' },
+            { id: 'clip-to:head', label: `À la tête de lecture (${T.say(playhead)})` },
+            ...gaps().filter((g) => g.clipId && g.clipId !== t.id).flatMap((g) => [
+              { id: 'clip-to:before:' + g.clipId, label: `Juste avant « ${gapName(g)} »` },
+              { id: 'clip-to:after:' + g.clipId, label: `Juste après « ${gapName(g)} »` },
+            ]),
+          ] }] : []),
+          { id: 'clip-mode', label: clipKind(t) === 'inséré' ? 'Passer en superposé (par-dessus, ne décale plus la suite)' : 'Passer en inséré (placé avant, décale la suite)' },
           { id: 'clip-remove', label: `Supprimer « ${t.name} » du montage${clipKind(t) === 'inséré' ? ' (la suite revient en place)' : ''}` },
-        ] : []),
+        ] : [
+          { label: 'Transformer en passage inséré (intro, générique…)', submenu: [
+            { id: 'to-insert:start', label: 'Au début (la suite est décalée)' },
+            { id: 'to-insert:head', label: `À la tête de lecture (${T.say(playhead)})` },
+            { id: 'to-insert:end', label: 'À la fin' },
+          ] },
+          { id: 'track-remove', label: `Retirer « ${t.name} » du projet (le fichier reste sur le disque)` },
+        ]),
         ...(t.kind === 'video' ? [
           { id: 'preview', label: "Voir cette vidéo dans l'aperçu" },
           { id: 'mix-audio', label: 'Son de la vidéo dans la timeline générale', checked: !!t.mixAudio },
@@ -1698,6 +1741,8 @@ const PostUI = (() => {
     const t = trackById(id);
     if (a.startsWith('show:')) { setIncluded(a.slice(5), true); return; }
     if (a.startsWith('shot:')) { addShot(a.slice(5)); return; }
+    if (a.startsWith('clip-to:')) { moveInsertion(id, a.slice(8)); return; }
+    if (a.startsWith('to-insert:')) { transformToInsertion(id, a.slice(10)); return; }
     switch (a) {
       case 'play': togglePlay(); break;
       case 'start': setPlayhead(0); announce('Début.'); break;
@@ -1727,7 +1772,7 @@ const PostUI = (() => {
       case 'gain-down': if (t) setGain(id, Math.max(-24, (t.gainDb || 0) - 1)); break;
       case 'gain-reset': setGain(id, 0); break;
       case 'exclude': setIncluded(id, false); break;
-      case 'add-files': addFiles(); break;
+      case 'add-files': askAddKind(); break;
       case 'export': openExport(); break;
       case 'export-selection': openExport({ selection: true }); break;
       case 'export-track': { const tr = trackById(id); if (tr && tr.kind === 'video') openVideoExport({ track: id }); else openExport({ track: id }); break; }
@@ -1749,6 +1794,8 @@ const PostUI = (() => {
       case 'sync': openSync(id); break;
       case 'clip-settings': openInsert({ edit: id }); break;
       case 'clip-remove': removeInsertion(id); break;
+      case 'clip-mode': toggleClipMode(id); break;
+      case 'track-remove': removeTrack(id); break;
       case 'clip-move': moveClipToHead(id); break;
       case 'clip-duck': { const tr = trackById(id); if (tr) commit(tr.duck && tr.duck.on ? `« ${tr.name} » ne baisse plus quand on parle` : `« ${tr.name} » baisse quand quelqu'un parle`, (p) => { const x = p.tracks.find((y) => y.id === id); x.duck = x.duck && x.duck.on ? undefined : { on: true, db: -12 }; }); break; }
       case 'preview': setPreviewSource(id, true); break;
@@ -1828,6 +1875,9 @@ const PostUI = (() => {
   // ---------- Réglages ----------
   function initPrefs(saved) {
     prefs = { ...DEFAULT_PREFS, ...(saved || {}) };
+    // Mise à jour de décembre 2026 : un extrait vertical avait pu rester comme format par défaut
+    // de l'export normal ; on repart une fois sur l'horizontal.
+    if (!prefs.vxFixed1) { if (prefs.videoExport && prefs.videoExport.aspect && prefs.videoExport.aspect !== '16:9') prefs.videoExport.aspect = '16:9'; prefs.vxFixed1 = true; savePrefs(); }
     const bindSelect = (id, key, after) => {
       const s = $(id);
       s.value = String(prefs[key]);
@@ -2997,13 +3047,17 @@ const PostUI = (() => {
   let vxDir = '';
   let encodersInfo = null;
 
-  function videoPrefs() { return { ...DEFAULT_VIDEO, ...(prefs.videoExport || {}) }; }
+  // Les extraits pour les réseaux (vertical, sous-titres incrustés) ont leurs propres réglages :
+  // ils ne changent jamais ceux de l'export normal (un export complet sorti en vertical).
+  let vxClip = false;
+  function videoPrefs() { return { ...DEFAULT_VIDEO, ...(prefs.videoExport || {}), ...(vxClip ? (prefs.clipExport || {}) : {}) }; }
 
   function vxRange() {
     const r = selectionRange();
     return $('vx-range-sel').checked && r ? { t0: r.a, t1: r.b, part: true } : { t0: 0, t1: duration(), part: false };
   }
 
+  let vxConfirm = false;
   function updateVideoSummary() {
     const sound = $('vx-sound').value;
     $('vx-tracks-wrap').hidden = !(sound === 'mix' || sound === 'both');
@@ -3023,11 +3077,17 @@ const PostUI = (() => {
     const needMix = (sound === 'mix' || sound === 'both') && !mixIds.length;
     $('vx-go').disabled = !t || needMix;
     $('vx-summary').textContent = !t ? 'Aucune vidéo prête.' : needMix ? 'Cochez au moins une piste pour la piste fusionnée.'
-      : `${mcSel ? 'Montage multicaméra' : `Vidéo « ${t.name} »`}${asp !== '16:9' ? `, format ${asp === '9:16' ? 'vertical' : 'carré'}` : ''}, ${$('vx-format').selectedOptions[0].textContent.split(' (')[0]}, durée ${T.say(t1 - t0)}.`;
+      : `${mcSel ? 'Montage multicaméra' : `Vidéo « ${t.name} »`}, ${{ '16:9': 'HORIZONTALE 16:9 (YouTube)', '9:16': 'VERTICALE 9:16 (Shorts, Reels, TikTok)', '1:1': 'CARRÉE 1:1' }[asp]}, ${$('vx-format').selectedOptions[0].textContent.split(' (')[0]}, durée ${T.say(t1 - t0)}.`;
+    // Tout un épisode en vertical ou en carré : on demande de confirmer (un oubli coûte un long export).
+    const risky = t && asp !== '16:9' && !vxRange().part && duration() > 180;
+    $('vx-go').textContent = risky && !vxConfirm ? `Exporter tout le montage en ${asp === '9:16' ? 'vertical' : 'carré'}…` : 'Exporter la vidéo';
+    if (risky) $('vx-summary').textContent += ` Attention : tout le montage sera ${asp === '9:16' ? 'VERTICAL' : 'CARRÉ'}. Pour YouTube, choisissez « Format de l'image : Horizontal ».`;
   }
 
   async function openVideoExport(opts = {}) {
     if (!project) { announce("Ouvrez d'abord un projet."); return; }
+    vxClip = !!opts.clip;
+    vxConfirm = false;
     const vids = videoTracks().filter((t) => videoMedia.has(t.id));
     if (!vids.length) { announce(videoTracks().length ? 'Les vidéos sont encore en préparation : réessayez dans un moment.' : 'Ce projet ne contient pas de vidéo. Ajoutez-en une avec « Ajouter des fichiers audio ou vidéo ».', null, true); return; }
     const vp = videoPrefs();
@@ -3117,13 +3177,15 @@ const PostUI = (() => {
     const [container, codec] = $('vx-format').value.split('-');
     const settings = { channels: $('vx-channels').value, loudness: $('vx-loudness').value, fadeIn: $('vx-fadein').value, fadeOut: $('vx-fadeout').value };
     const defaultDir = await studio.post.exportDefaultDir();
-    prefs.videoExport = {
+    const saved = {
       ...videoPrefs(), sound, ...settings, format: $('vx-format').value, res: $('vx-res').value, quality: $('vx-quality').value,
       hw: $('vx-hw').checked, chapters: $('vx-chapters').checked, youtube: $('vx-youtube').checked, lastSourceName: mcSel ? '__mc' : t.name,
       aspect: $('vx-aspect').value, reframe: $('vx-reframe').value, reframeX: +$('vx-reframe-x').value || 50,
       subs: transcripts.size ? $('vx-subs').value : (videoPrefs().subs || 'file'), subNames: $('vx-sub-names').checked, adExtra: $('vx-ad-extra').disabled ? videoPrefs().adExtra : $('vx-ad-extra').checked,
       dirMode: vxDir && vxDir !== defaultDir ? 'custom' : 'project', dir: vxDir,
     };
+    if (vxClip) prefs.clipExport = { aspect: saved.aspect, reframe: saved.reframe, reframeX: saved.reframeX, subs: saved.subs };
+    else prefs.videoExport = saved;
     savePrefs();
     const title = $('vx-title-input').value.trim() || defaultTitle();
     project.exportMeta = { ...(project.exportMeta || {}), title };
@@ -3186,6 +3248,17 @@ const PostUI = (() => {
     $('vx-dir-pick').addEventListener('click', async () => { const d = await studio.post.pickExportDir(vxDir); if (d) { vxDir = d; $('vx-dir').value = d; announce('Dossier choisi.'); } });
     $('vx-dir-reset').addEventListener('click', async () => { vxDir = await studio.post.exportDefaultDir(); $('vx-dir').value = vxDir; announce('Dossier « Exports » du projet.'); });
     const dlg = $('post-video-dialog');
+    // Premier clic sur un export complet vertical ou carré : demande de confirmation.
+    $('vx-go').addEventListener('click', (e) => {
+      const asp = $('vx-aspect').value;
+      if (asp !== '16:9' && !vxRange().part && duration() > 180 && !vxConfirm) {
+        e.preventDefault();
+        vxConfirm = true;
+        $('vx-go').textContent = `Confirmer : tout le montage en ${asp === '9:16' ? 'vertical' : 'carré'}`;
+        announce(`Vous allez exporter tout le montage en ${asp === '9:16' ? 'vertical' : 'carré'} (${T.say(duration())}). Activez à nouveau le bouton pour confirmer, ou changez « Format de l'image ».`, null, true);
+      }
+    });
+    $('vx-aspect').addEventListener('change', () => { vxConfirm = false; });
     dlg.addEventListener('close', () => { if (dlg.returnValue === 'ok') startVideoExport(); focusBody(focusLane); });
   }
 
@@ -3252,7 +3325,7 @@ const PostUI = (() => {
     $('ins-file-name').textContent = ins.editId ? `Réglages de « ${trackById(ins.editId).name} »` : what ? `Fichier : ${what}` : 'Aucun fichier choisi.';
     $('ins-go').disabled = !ins.editId && !what;
     $('ins-summary').textContent = ins.editId ? '' : what
-      ? `${st.mode === 'insert' ? 'Insertion' : 'Superposition'} ${{ start: 'au début', head: `à ${T.say(playhead)}`, end: 'à la fin' }[st.pos]}${st.mode === 'insert' ? ' : la suite du montage sera décalée' : ''}.`
+      ? `${st.mode === 'insert' ? 'Insertion' : 'Superposition'} ${{ start: 'au début', head: `à ${T.say(playhead)}`, end: 'à la fin' }[st.pos]}${st.mode === 'insert' ? ' : la suite du montage sera décalée' : ' : joué PAR-DESSUS le montage, rien n\'est décalé'}.${st.mode === 'insert' && +st.xfade && st.pos !== 'end' ? ` Avec le fondu enchaîné, la fin du fichier chevauchera ${T.say(+st.xfade)} du montage.` : ''}`
       : '';
   }
 
@@ -3284,6 +3357,8 @@ const PostUI = (() => {
     $('ins-go').textContent = ins.editId ? 'Appliquer' : 'Insérer';
     $('ins-save-lib').checked = false;
     $('ins-lib-name').value = '';
+    ins.modeTouched = !!opts.libId;
+    if (opts.prepared) { ins.prepared = opts.prepared; ins.libItem = null; }
     updateInsertUi();
     $('ins-dialog').showModal();
     (ins.editId ? $('ins-fadein') : $('ins-pick')).focus();
@@ -3292,6 +3367,7 @@ const PostUI = (() => {
   // Insère (ou superpose) un fichier déjà préparé. st.at : position imposée (temps du projet).
   function doInsert(prep, st) {
     const D = prep.duration;
+    if (!(D > 0.05)) { announce(`« ${prep.track.name} » : durée du fichier introuvable, insertion annulée pour ne rien abîmer dans le montage. Réessayez dans un moment ; si le problème continue, envoyez le rapport de diagnostic.`, 'Durée introuvable : rien inséré.', true); return; }
     const end = sourceDuration();
     const X = st.at !== undefined ? st.at : st.pos === 'start' ? 0 : st.pos === 'end' ? end : T.toSource(playhead, project.cuts);
     const name = prep.track.name;
@@ -3379,6 +3455,130 @@ const PostUI = (() => {
     focusBody('master');
   }
 
+  // ---------- Passages insérés : déplacer, changer de mode, transformer une piste ----------
+  // Retire le passage d'un fichier inséré (la suite revient en place) sans retirer la piste.
+  function liftGapIn(p, id) {
+    const g = (p.gaps || []).find((x) => x.clipId === id);
+    if (!g) return null;
+    const L = g.e - g.s;
+    p.gaps = p.gaps.filter((x) => x !== g);
+    p.cuts = T.normalize(T.subtract(p.cuts || [], g.s, g.e));
+    p.markers = (p.markers || []).map((m) => (m.src > g.s && m.src < g.e ? { ...m, src: g.s } : m));
+    T.shiftProject(p, g.e, -L);
+    return { len: L, cs: g.fadeOut || 0, ce: g.fadeIn || 0, at: g.s };
+  }
+  // Place un passage inséré de durée totale D en X (temps du projet) : tout ce qui suit est décalé.
+  function dropGapIn(p, tr, X, D, cs, ce) {
+    const c0 = X <= 1e-6 ? 0 : cs;
+    const len = Math.max(0.01, D - c0 - ce);
+    T.shiftProject(p, X, len);
+    p.gaps = [...(p.gaps || []), { id: 'g' + tr.id + Date.now().toString(36), s: X, e: X + len, fadeOut: c0, fadeIn: ce, clipId: tr.id }].sort((a, b) => a.s - b.s);
+    tr.anchor = X - c0;
+    if (!tr.targets) tr.targets = p.tracks.filter((x) => !T.isAnchored(x) && x.included !== false && x.id !== tr.id).map((x) => x.id);
+  }
+  const clipFullDur = (t) => { const m = videoMedia.get(t.id); return (m && m.duration) || fileDur(t); };
+  const gapName = (g) => { const t = g && trackById(g.clipId); return t ? t.name : 'passage inséré'; };
+
+  // Déplace un passage inséré : 'start', 'end', 'head', 'before:<id>' ou 'after:<id>'.
+  function moveInsertion(id, where) {
+    const t = trackById(id);
+    if (!t || clipKind(t) !== 'inséré') return;
+    const D = clipFullDur(t);
+    if (!(D > 0.05)) { announce(`Durée de « ${t.name} » encore inconnue : réessayez dans un moment.`, null, true); return; }
+    const headSrc = T.toSource(playhead, project.cuts);
+    const other = where.includes(':') ? trackById(where.split(':')[1]) : null;
+    const said = { start: 'tout au début', end: 'à la fin', head: `à ${T.say(playhead)}` }[where] || (where.startsWith('before:') ? `juste avant « ${other ? other.name : '?'} »` : `juste après « ${other ? other.name : '?'} »`);
+    stopPlayback(true);
+    commit(`« ${t.name} » déplacé ${said}`, (p) => {
+      const tr = p.tracks.find((x) => x.id === id);
+      const old = liftGapIn(p, id);
+      let X;
+      if (where === 'start') X = 0;
+      else if (where === 'end') X = sourceDuration();
+      else if (where === 'head') X = Math.max(0, headSrc - (headSrc > old.at ? old.len : 0));
+      else {
+        const g = (p.gaps || []).find((x) => x.clipId === where.split(':')[1]);
+        X = g ? (where.startsWith('before:') ? g.s : g.e) : 0;
+      }
+      dropGapIn(p, tr, X, D, old.cs, old.ce);
+    }, { brief: 'Déplacé.' });
+    rebuildLanes();
+  }
+
+  // Inséré (décale la suite) ↔ superposé (par-dessus, sans rien décaler), sans supprimer.
+  function toggleClipMode(id) {
+    const t = trackById(id);
+    if (!t || !T.isAnchored(t)) return;
+    const D = clipFullDur(t);
+    if (clipKind(t) === 'inséré') {
+      stopPlayback(true);
+      commit(`« ${t.name} » passe en superposé : la suite revient en place`, (p) => {
+        const tr = p.tracks.find((x) => x.id === id);
+        const old = liftGapIn(p, id);
+        tr.anchor = old.at - old.cs;
+      }, { brief: 'Superposé.' });
+    } else {
+      if (!(D > 0.05)) { announce(`Durée de « ${t.name} » encore inconnue : réessayez dans un moment.`, null, true); return; }
+      stopPlayback(true);
+      commit(`« ${t.name} » passe en inséré : la suite est décalée de ${T.say(D)}`, (p) => {
+        const tr = p.tracks.find((x) => x.id === id);
+        dropGapIn(p, tr, Math.max(0, tr.anchor), D, 0, 0);
+      }, { brief: 'Inséré.' });
+    }
+    rebuildLanes();
+  }
+
+  // Une piste ajoutée comme « enregistrement de la séance » (intro ajoutée par erreur avec
+  // « Ajouter des fichiers ») devient un passage inséré, au début, à la fin ou à la tête de lecture.
+  function transformToInsertion(id, where) {
+    const t = trackById(id);
+    if (!t || T.isAnchored(t)) return;
+    const D = clipFullDur(t);
+    if (!(D > 0.05)) { announce(`Durée de « ${t.name} » encore inconnue : réessayez quand la piste est prête.`, null, true); return; }
+    const X0 = where === 'start' ? 0 : where === 'end' ? null : T.toSource(playhead, project.cuts);
+    stopPlayback(true);
+    commit(`« ${t.name} » transformée en passage inséré ${{ start: 'au début', end: 'à la fin' }[where] || `à ${T.say(playhead)}`} (la suite est décalée)`, (p) => {
+      const tr = p.tracks.find((x) => x.id === id);
+      delete tr.offset;
+      tr.silences = [];
+      delete tr.denoise;
+      tr.clip = true;
+      tr.included = true;
+      if (tr.kind === 'video') tr.mixAudio = true;
+      tr.fadeIn = tr.fadeIn || 0; tr.fadeOut = tr.fadeOut || 0;
+      tr.videoFill = tr.videoFill || { kind: 'black' };
+      tr.targets = p.tracks.filter((x) => !T.isAnchored(x) && x.included !== false && x.id !== id).map((x) => x.id);
+      tr.anchor = -1e9; // provisoire : hors du calcul de la fin et du décalage
+      const X = X0 === null ? sourceDuration() : X0;
+      dropGapIn(p, tr, X, D, 0, 0);
+    }, { brief: 'Transformée en insertion.' });
+    rebuildLanes();
+  }
+
+  // Retire une piste du projet (le fichier reste sur le disque) ; annulable.
+  function removeTrack(id) {
+    const t = trackById(id);
+    if (!t) return;
+    if (clipKind(t) === 'inséré') { removeInsertion(id); return; }
+    stopPlayback(true);
+    commit(`Piste « ${t.name} » retirée du projet (le fichier reste sur le disque)`, (p) => {
+      p.tracks = p.tracks.filter((x) => x.id !== id);
+      for (const x of p.tracks) if (x.targets) x.targets = x.targets.filter((y) => y !== id);
+      if (p.previewTrack === id) delete p.previewTrack;
+    }, { brief: 'Piste retirée.' });
+    if (sel && sel.lane === id) sel = null;
+    rebuildLanes();
+    focusBody('master');
+  }
+
+  // « Ajouter des fichiers » : on demande d'abord ce que c'est, pour ne pas confondre un
+  // enregistrement de la séance (qui démarre avec les autres pistes) et une vidéo à placer.
+  function askAddKind() {
+    if (!project) { announce("Ouvrez d'abord un projet."); return; }
+    $('addkind-dialog').showModal();
+    $('addkind-insert').focus();
+  }
+
   function moveClipToHead(id) {
     const t = trackById(id);
     if (!t || clipKind(t) !== 'superposé') return;
@@ -3401,9 +3601,17 @@ const PostUI = (() => {
       const s0 = { ...DEFAULT_INSERT, ...(g.settings || {}) };
       const desc = `${T.say(g.duration || 0)}, ${g.isVideo ? 'vidéo' : 'son'}, ${s0.mode === 'insert' ? 'inséré (décale la suite)' : 'superposé'}${+s0.xfade ? `, fondu enchaîné ${s0.xfade.replace('.', ',')} s` : ''}${s0.duck ? ', baisse quand on parle' : ''}`;
       const quick = (pos, text) => el('button', { type: 'button', text, 'aria-label': `${text} : ${g.name}`, on: { click: () => quickInsert(g, pos) } });
+      const modeId = `lib-mode-${g.id}`;
+      const modeSel = el('select', { id: modeId, on: { change: async () => {
+        const settings = { ...(g.settings || {}), mode: modeSel.value };
+        renderLibrary(await studio.post.libUpdate(g.id, { settings }));
+        announce(`« ${g.name} » : ${modeSel.value === 'insert' ? 'inséré (placé avant, décale la suite)' : 'superposé (par-dessus, sans rien décaler)'}.`);
+      } } }, el('option', { value: 'insert', text: 'Insérer : placé avant, décale la suite (intro, générique)' }), el('option', { value: 'overlay', text: 'Superposer : par-dessus, sans rien décaler (musique de fond)' }));
+      modeSel.value = s0.mode === 'overlay' ? 'overlay' : 'insert';
       ul.appendChild(el('li', {},
         el('h3', { text: g.name }),
         el('p', { class: 'help', text: desc }),
+        el('div', { class: 'field' }, el('label', { for: modeId, text: `Comment insérer « ${g.name} »` }), modeSel),
         el('div', { class: 'actions' },
           quick('start', 'Insérer au début'), quick('head', 'Insérer à la tête de lecture'), quick('end', 'Insérer à la fin'),
           el('button', { type: 'button', text: 'Autres réglages…', 'aria-label': `Insérer ${g.name} avec d'autres réglages`, on: { click: () => { $('lib-dialog').close(); openInsert({ libId: g.id }); } } }),
@@ -3422,11 +3630,11 @@ const PostUI = (() => {
 
   async function addToLibrary() {
     const name = $('lib-new-name').value.trim();
-    const res = await studio.post.libAdd(name, { mode: 'insert', fadeIn: '0', fadeOut: '1', xfade: '1' });
+    const res = await studio.post.libAdd(name, { mode: 'insert', fadeIn: '0', fadeOut: '0', xfade: '0' });
     if (!res.ok) { if (!res.canceled) announce('Ajout impossible : ' + res.message, null, true); return; }
     $('lib-new-name').value = '';
     renderLibrary(res.list);
-    announce(`« ${res.item.name} » ajouté à la bibliothèque. Réglages par défaut : inséré, fondu enchaîné d'une seconde ; modifiables avec « Autres réglages ».`);
+    announce(`« ${res.item.name} » ajouté à la bibliothèque. Réglages par défaut : inséré (placé avant, décale la suite), sans fondu ; modifiables ci-dessous ou avec « Autres réglages ».`);
   }
 
   // ---------- Voix off ----------
@@ -3712,7 +3920,16 @@ const PostUI = (() => {
     });
     $('ins-lib').addEventListener('change', () => {
       ins.libItem = ins.lib.find((g) => g.id === $('ins-lib').value) || null;
-      if (ins.libItem) { ins.prepared = null; writeInsertForm({ ...readInsertForm(), ...ins.libItem.settings }); }
+      if (ins.libItem) {
+        ins.prepared = null;
+        const before = readInsertForm();
+        writeInsertForm({ ...before, ...ins.libItem.settings, pos: before.pos });
+        const after = readInsertForm();
+        const said = { insert: 'Insérer (placé avant, décale la suite)', overlay: 'Superposer (par-dessus, sans rien décaler)' };
+        if (after.mode !== before.mode) announce(`Réglages de « ${ins.libItem.name} » repris. Attention : « Comment » est maintenant « ${said[after.mode]} ».`, null, true);
+        else announce(`Réglages de « ${ins.libItem.name} » repris : ${said[after.mode]}.`);
+        ins.modeTouched = true;
+      }
       updateInsertUi();
     });
     $('ins-image-pick').addEventListener('click', async () => {
@@ -3722,6 +3939,22 @@ const PostUI = (() => {
     for (const elx of document.querySelectorAll('#ins-form input, #ins-form select')) elx.addEventListener('change', updateInsertUi);
     $('ins-dialog').addEventListener('close', () => { if ($('ins-dialog').returnValue === 'ok') confirmInsert(); else focusBody(focusLane); });
     $('lib-add').addEventListener('click', addToLibrary);
+    $('addkind-dialog').addEventListener('close', () => {
+      const rv = $('addkind-dialog').returnValue;
+      if (rv === 'insert') openInsert();
+      else if (rv === 'session') addFiles();
+      else focusBody(focusLane);
+    });
+    for (const rb of document.querySelectorAll('input[name="ins-mode"]')) rb.addEventListener('change', () => { ins.modeTouched = true; });
+    for (const rb of document.querySelectorAll('input[name="ins-pos"]')) rb.addEventListener('change', () => {
+      // Au début ou à la fin, on place AVANT ou APRÈS : « Insérer » est proposé, sauf choix fait ici.
+      const pos = (document.querySelector('input[name="ins-pos"]:checked') || {}).value;
+      if ((pos === 'start' || pos === 'end') && !ins.modeTouched && !ins.editId && $('ins-mode-overlay').checked) {
+        $('ins-mode-insert').checked = true;
+        announce('« Comment » passe sur « Insérer » : le fichier sera placé ' + (pos === 'start' ? 'avant' : 'après') + ' le montage. Choisissez « Superposer » pour une musique de fond.');
+        updateInsertUi();
+      }
+    });
     $('vo-start').addEventListener('click', startVoice);
     $('vo-stop').addEventListener('click', () => stopVoice(true));
     $('vo-cancel').addEventListener('click', () => { if (vo) stopVoice(false); $('vo-dialog').close(); });
@@ -5056,7 +5289,7 @@ const PostUI = (() => {
       case 'open-files': await beforeSwitch(); loadResult(await studio.post.openFiles()); break;
       case 'open-project': await beforeSwitch(); loadResult(await studio.post.openProject()); break;
       case 'recent': if (project) await closeProject(true); refreshStart(); $('post-start-title').focus(); announce('Séances et projets récents.'); break;
-      case 'add-files': if (project) addFiles(); else announce("Ouvrez d'abord un projet."); break;
+      case 'add-files': askAddKind(); break;
       case 'save': if (project) { const r = await saveNow(); if (r && r.ok) { beep('done'); announce('Projet enregistré.'); } } break;
       case 'save-version': if (project) await saveVersion(); break;
       case 'package': await openPackage(); break;

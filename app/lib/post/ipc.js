@@ -268,6 +268,7 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
       }
       const info = media.probe(src);
       if (!info.audio && !info.video) throw new Error('Ce fichier ne contient ni son ni image.');
+      if (!(info.duration > 0.05)) throw new Error("la durée de ce fichier est introuvable (fichier incomplet ou encore en cours d'écriture ?) : rien n'a été inséré.");
       const dir = path.join(path.dirname(current), 'insertions');
       fs.mkdirSync(dir, { recursive: true });
       const ext = path.extname(src);
@@ -277,7 +278,7 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
       while (fs.existsSync(dest)) dest = path.join(dir, `${base} ${i++}${ext}`);
       fs.copyFileSync(src, dest);
       const [track] = importTracks(current, [dest]);
-      plog(`fichier à insérer : ${path.basename(src)} (${Math.round(info.duration * 10) / 10} s, ${info.video ? 'vidéo' : 'audio'})`);
+      plog(`fichier à insérer : ${path.basename(src)} (${Math.round(info.duration * 10) / 10} s${info.measured ? ', durée mesurée' : ''}, ${info.video ? 'vidéo' : 'audio'})`);
       return { ok: true, track: { ...track, name: base }, duration: info.duration, isVideo: !!info.video, source: src };
     } catch (err) { return fail(err, 'insertion'); }
   });

@@ -481,7 +481,9 @@ function buildGraph(v, range, opts = {}) {
   const fin = [];
   if (v.fade && +v.fade.start) fin.push(`fade=t=in:st=0:d=${num(+v.fade.start)}`);
   if (v.fade && +v.fade.end) fin.push(`fade=t=out:st=${num(Math.max(0, total - v.fade.end))}:d=${num(+v.fade.end)}`);
-  fin.push(`trim=duration=${num(total)}`, 'format=yuv420p');
+  // Plage de couleurs « limitée » (tv) imposée : une vidéo en plage complète (ProRes, certaines
+  // caméras) faisait refuser l'image par l'encodeur matériel du Mac (h264_videotoolbox).
+  fin.push(`trim=duration=${num(total)}`, 'scale=out_range=tv', 'format=yuv420p', 'setrange=tv');
   G.add(`[${base}]${fin.join(',')}[vout]`);
   return { inputs: G.inputs, graph: G.lines.join(';\n'), W, H, FW, FH, total, pieces, cmdFiles: G.cmdFiles, audioFromGraph: !!v.audiogram, fps };
 }

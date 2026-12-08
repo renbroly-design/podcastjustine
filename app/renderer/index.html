@@ -752,6 +752,18 @@
     </form>
   </dialog>
 
+  <dialog id="addkind-dialog" aria-labelledby="addkind-title">
+    <form method="dialog">
+      <h2 id="addkind-title">Que voulez-vous ajouter ?</h2>
+      <p class="help">Un enregistrement de la séance démarre en même temps que les autres pistes et reçoit les mêmes coupes. Une intro, un générique ou un jingle se place AVANT, APRÈS ou au milieu du montage : choisissez « À placer dans le montage ».</p>
+      <div class="actions">
+        <button type="submit" value="insert" id="addkind-insert" class="primary">Une vidéo ou un son à placer dans le montage (intro, générique, jingle…)</button>
+        <button type="submit" value="session" id="addkind-session">Un enregistrement de cette séance (autre micro, autre caméra, à synchroniser)</button>
+        <button type="submit" value="cancel" formnovalidate>Annuler</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="lib-dialog" aria-labelledby="lib-title" class="wide">
     <h2 id="lib-title">Bibliothèque de génériques</h2>
     <p class="help">Vos génériques et jingles, gardés dans l'app pour tous les épisodes, chacun avec ses réglages (insérer ou superposer, fondus…).</p>

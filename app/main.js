@@ -728,6 +728,10 @@ function registerIpc() {
     const s = recSession;
     const raw = s.finish(totalFrames);
     recordingEnded('normal');
+    // Vidéos écrites en direct (MKV) : la durée est inscrite après coup, sans réencodage,
+    // pour que le montage et tous les logiciels la connaissent.
+    const vids = [...s.files.values()].map((f) => f.path).filter((f) => /\.(mkv|webm)$/i.test(f));
+    (async () => { const media = require('./lib/post/media'); for (const f of vids) { const ok = await media.fixDurationAsync(f); if (ok) log(`durée inscrite dans ${path.basename(f)}`); } })();
     recSession = null;
     isRecording = false;
     return { dir: s.dir, raw };
