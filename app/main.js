@@ -245,6 +245,7 @@ function buildMenu() {
       { label: "Coupes adoucies (saut d'image presque invisible) : activer ou désactiver", click: postAction('smooth-cuts') },
       { label: 'Bibliothèque de transitions…', accelerator: acc('post:transitions', 'CmdOrCtrl+Alt+Shift+T'), click: postAction('transitions') },
       { label: 'Insérer des photos…', accelerator: acc('post:photos', 'CmdOrCtrl+Alt+I'), click: postAction('photos') },
+      { label: 'Bibliothèque de bruitages…', accelerator: acc('post:sfx', 'CmdOrCtrl+Alt+U'), click: postAction('sfx') },
       { type: 'separator' },
       { label: 'Habillage (bandeaux, logo, transitions, fondus)…', accelerator: acc('post:dress', 'CmdOrCtrl+Alt+H'), click: postAction('dress') },
       { label: 'Ajouter un bandeau de nom…', accelerator: acc('post:add-banner', 'CmdOrCtrl+Alt+B'), click: postAction('add-banner') },

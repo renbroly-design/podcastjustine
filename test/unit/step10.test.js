@@ -63,3 +63,24 @@ test('petit fondu du son sur une coupe marquée (af)', () => {
   assert.ok(faded[Math.round(0.105 * 48000)] < 0.2, `après la coupe : ${faded[Math.round(0.105 * 48000)]}`);
   assert.ok(Math.abs(faded[Math.round(0.03 * 48000)] - 0.5) < 0.01, 'loin de la coupe : inchangé');
 });
+
+test('bruitages : catalogue BigSoundBank lu dans la page, recherche en français, import', () => {
+  const SFX = require('../../app/lib/sfx');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acc-sfx-'));
+  const lib = SFX.create({ userDir: dir, bundledDir: path.join(dir, 'aucun') });
+  const html = '<li><a href="https://bigsoundbank.com/whoosh-4-s1796.html" class="x">Whoosh #4</a></li><a href=\'/applause-s0012.html\'><span>img</span></a><a href="/whoosh-4-s1796.html">doublon</a>';
+  const found = lib.parseSearch(html);
+  assert.deepStrictEqual(found.map((x) => x.id), ['1796', '0012']);
+  assert.strictEqual(found[0].name, 'Whoosh #4');
+  assert.strictEqual(found[1].name, 'Applause');
+  const f = path.join(dir, 'Clap.wav');
+  fs.writeFileSync(f, Buffer.alloc(100));
+  assert.strictEqual(lib.importFiles([f]), 1);
+  fs.mkdirSync(path.join(dir, 'bruitages', 'CRWD'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'bruitages', 'CRWD', '0012.mp3'), Buffer.alloc(100));
+  const cat = JSON.parse(fs.readFileSync(path.join(dir, 'bruitages', 'catalogue.json'), 'utf8'));
+  cat.sounds.push({ id: '0012', name: 'Applause in a room', cat: 'CRWD', file: path.join('CRWD', '0012.mp3') });
+  fs.writeFileSync(path.join(dir, 'bruitages', 'catalogue.json'), JSON.stringify(cat));
+  assert.strictEqual(lib.search('applaudissements')[0].id, '0012');
+  assert.strictEqual(lib.search('clap', 'MINE')[0].name, 'Clap');
+});

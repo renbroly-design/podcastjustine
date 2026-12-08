@@ -862,6 +862,42 @@
     </form>
   </dialog>
 
+  <dialog id="sfx-dialog" aria-labelledby="sfx-title" class="wide">
+    <form method="dialog" id="sfx-form">
+      <h2 id="sfx-title">Bibliothèque de bruitages</h2>
+      <p class="help">Sons libres (CC0, domaine public) de BigSoundBank (Joseph Sardin), livrés avec l'app : sans Internet, sans compte, sans crédit obligatoire. D'autres sons se téléchargent par catégorie, et vos propres sons libres s'importent dans « Mes sons ».</p>
+      <div class="settings-grid">
+        <div class="field"><label for="sfx-q">Rechercher (en français ou en anglais)</label><input id="sfx-q" type="search" placeholder="applaudissements, porte, whoosh…" autocomplete="off"></div>
+        <div class="field"><label for="sfx-cat">Catégorie</label><select id="sfx-cat"></select></div>
+      </div>
+      <div class="field"><label for="sfx-list" id="sfx-list-label">Sons</label><select id="sfx-list" size="10"></select></div>
+      <p id="sfx-count" class="help" aria-live="polite"></p>
+      <audio id="sfx-audio" preload="none"></audio>
+      <div class="actions">
+        <button type="button" class="ib" id="sfx-play" data-icon="play" aria-label="Écouter (Espace dans la liste)" data-tip="Écouter (Espace dans la liste)"><span class="lbl">Écouter</span></button>
+        <button type="button" class="ib" id="sfx-fav" data-icon="star" aria-label="Ajouter aux favoris" data-tip="Ajouter aux favoris" aria-pressed="false"><span class="lbl">Favori</span></button>
+        <button type="button" class="ib" id="sfx-download" data-icon="upload" aria-label="Télécharger plus de sons de cette catégorie (sans compte)" data-tip="Télécharger plus de sons de cette catégorie"><span class="lbl">Télécharger plus de sons</span></button>
+        <button type="button" class="ib" id="sfx-import" data-icon="folder-plus" aria-label="Importer mes sons (libres de droits)" data-tip="Importer mes sons"><span class="lbl">Importer mes sons</span></button>
+      </div>
+      <progress id="sfx-progress" max="1" value="0" hidden aria-label="Téléchargement des sons"></progress>
+      <fieldset>
+        <legend>Placement (toujours par-dessus : rien n'est décalé)</legend>
+        <div class="field check"><input type="radio" name="sfx-where" id="sfx-where-head" value="head"><label for="sfx-where-head" id="sfx-where-head-label">À la tête de lecture, durée naturelle du son</label></div>
+        <div class="field check"><input type="radio" name="sfx-where" id="sfx-where-fit" value="fit"><label for="sfx-where-fit" id="sfx-where-fit-label">Sur la sélection : répété ou raccourci pour la remplir</label></div>
+        <div class="field check"><input type="radio" name="sfx-where" id="sfx-where-sel" value="sel"><label for="sfx-where-sel">Au début de la sélection, durée naturelle</label></div>
+      </fieldset>
+      <div class="settings-grid">
+        <div class="field"><label for="sfx-vol">Volume du bruitage</label><select id="sfx-vol"><option value="6">Plus fort (+6 dB)</option><option value="0">Normal</option><option value="-6">Moins fort (−6 dB)</option><option value="-12">Discret (−12 dB)</option><option value="-18">Très discret (−18 dB)</option></select></div>
+        <div class="field"><label for="sfx-fadein">Fondu d'entrée</label><select id="sfx-fadein"><option value="0">Aucun</option><option value="0.2">0,2 seconde</option><option value="0.5">0,5 seconde</option><option value="1">1 seconde</option></select></div>
+        <div class="field"><label for="sfx-fadeout">Fondu de sortie</label><select id="sfx-fadeout"><option value="0">Aucun</option><option value="0.2">0,2 seconde</option><option value="0.5">0,5 seconde</option><option value="1">1 seconde</option><option value="2">2 secondes</option></select></div>
+      </div>
+      <div class="field check"><input id="sfx-duck" type="checkbox"><label for="sfx-duck">Baisser le bruitage quand quelqu'un parle</label></div>
+      <div class="field check"><input id="sfx-credit" type="checkbox"><label for="sfx-credit">Proposer « Sons additionnels : Joseph Sardin – BigSoundBank.com » dans la description YouTube (facultatif)</label></div>
+      <p id="sfx-summary" class="summary" aria-live="polite"></p>
+      <div class="actions"><button type="submit" value="ok" class="primary" id="sfx-go">Insérer le bruitage</button><button type="submit" value="cancel" formnovalidate>Fermer</button></div>
+    </form>
+  </dialog>
+
   <dialog id="addkind-dialog" aria-labelledby="addkind-title">
     <form method="dialog">
       <h2 id="addkind-title">Que voulez-vous ajouter ?</h2>

@@ -349,6 +349,51 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
   ipcMain.handle('post:ytConnect', async () => {
     try { const r = await YT.connect(); return { ok: true, ...r, ...YT.status() }; } catch (err) { return fail(err, 'connexion à YouTube'); }
   });
+  // ---------- Bibliothèque de bruitages (sons CC0 livrés, téléchargés ou importés) ----------
+  const SFX = require('../sfx');
+  const sfx = SFX.create({
+    userDir: app.getPath('userData'),
+    bundledDir: app.isPackaged ? path.join(process.resourcesPath, 'bruitages') : path.join(__dirname, '..', '..', '..', 'vendor', 'bruitages'),
+    log: plog,
+  });
+  const sfxOut = (x) => ({ id: x.id, name: x.name, cat: x.cat, catName: x.catName, file: x.file, url: pathToFileURL(x.file).href, bundled: x.bundled, source: x.source || 'BigSoundBank' });
+  ipcMain.handle('post:sfxCategories', () => {
+    const all = sfx.list();
+    return [...SFX.CATEGORIES, ['MINE', 'Mes sons']].map(([code, name]) => ({ code, name, count: all.filter((x) => x.cat === code).length }));
+  });
+  ipcMain.handle('post:sfxSearch', (_e, q, cat) => sfx.search(q, cat).slice(0, 400).map(sfxOut));
+  ipcMain.handle('post:sfxDownload', async (e, cat) => {
+    try {
+      const r = await sfx.downloadCategory(cat, { max: 60, onProgress: (x) => { if (!e.sender.isDestroyed()) e.sender.send('post:progress', 'sfx', x, ''); } });
+      return { ok: true, ...r };
+    } catch (err) { return fail(err, 'téléchargement de bruitages'); }
+  });
+  ipcMain.handle('post:sfxImport', async () => {
+    const files = await pickAudio('Importer mes sons (libres de droits)');
+    if (!files.length) return { ok: false, canceled: true };
+    return { ok: true, added: sfx.importFiles(files) };
+  });
+  // Prépare le son pour le montage : tel quel, ou ajusté à une durée (répété s'il est plus court,
+  // raccourci avec un petit fondu s'il est plus long). Copie dans « insertions » du projet.
+  ipcMain.handle('post:sfxPrepare', async (_e, o) => {
+    try {
+      if (!current) throw new Error('Aucun projet ouvert.');
+      const dir = path.join(path.dirname(current), 'insertions');
+      fs.mkdirSync(dir, { recursive: true });
+      const base = String(o.name || 'Bruitage').replace(/[\\/:*?"<>|#]/g, '-').slice(0, 50);
+      const out = path.join(dir, `Bruitage - ${base} - ${Date.now().toString(36)}.wav`);
+      const args = ['-hide_banner', '-nostdin', '-y'];
+      if (o.fill && +o.dur > 0) {
+        const d = Math.max(0.1, +o.dur);
+        args.push('-stream_loop', '-1', '-i', o.file, '-t', d.toFixed(3), '-af', `afade=t=out:st=${Math.max(0, d - Math.min(0.3, d / 4)).toFixed(3)}:d=${Math.min(0.3, d / 4).toFixed(3)}`);
+      } else args.push('-i', o.file);
+      args.push('-ar', '48000', '-ac', '2', '-c:a', 'pcm_s24le', out);
+      const r = require('node:child_process').spawnSync(require('./ffmpeg').ffmpegPath(), args, { encoding: 'utf8' });
+      if (r.status !== 0) throw new Error('son illisible.');
+      return { ok: true, file: out };
+    } catch (err) { return fail(err, 'bruitage'); }
+  });
+
   // ---------- Bibliothèque de transitions ----------
   // Transitions reconnues par le FFmpeg de cet ordinateur (les plus récentes peuvent manquer).
   let xfadeNames = null;

@@ -89,6 +89,13 @@
         "filter": [
           "**/*"
         ]
+      },
+      {
+        "from": "vendor/bruitages",
+        "to": "bruitages",
+        "filter": [
+          "**/*"
+        ]
       }
     ]
   }

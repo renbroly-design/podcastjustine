@@ -1687,6 +1687,8 @@ const PostUI = (() => {
         { id: 'package', label: 'Exporter le projet complet (pour un autre ordinateur)…' },
         { id: 'insert', label: `Insérer un fichier… (${mod} + I)` },
         { id: 'library', label: 'Bibliothèque de génériques…' },
+        { id: 'sfx', label: `Bibliothèque de bruitages… (${mod} + Alt + U)` },
+        { id: 'photos', label: `Insérer des photos… (${mod} + Alt + I)` },
         { id: 'templates', label: "Modèles d'épisode (habillage habituel)…" },
         { id: 'voiceover', label: 'Enregistrer une voix off…' },
         { id: 'export', label: `Exporter le son… (${mod} + E)` },
@@ -1812,6 +1814,7 @@ const PostUI = (() => {
       case 'dress': openDress(); break;
       case 'transitions': openTransitions(); break;
       case 'photos': openPhotos(); break;
+      case 'sfx': openSfx(); break;
       case 'add-banner': openOverlay('banner', null, true); break;
       case 'add-image': openOverlay('image', null, true); break;
       case 'add-pip': openOverlay('pip', null, true); break;
@@ -2115,6 +2118,8 @@ const PostUI = (() => {
     const meta = project.exportMeta || {};
     const ch = exportChapters(0, duration());
     let d = meta.description || '';
+    // Crédit facultatif pour les bruitages BigSoundBank (CC0 : non obligatoire).
+    if (project.credits && project.credits.bigsoundbank && prefs.sfxCredit && !/BigSoundBank/i.test(d)) d += `${d ? '\n\n' : ''}Sons additionnels : Joseph Sardin – BigSoundBank.com`;
     if (ch.length) {
       const list = ch.slice().sort((a, b) => a.t - b.t);
       if (list[0].t > 0.5) list.unshift({ t: 0, title: 'Début' });
@@ -3402,6 +3407,8 @@ const PostUI = (() => {
       const tr = {
         ...prep.track, id, clip: true, included: true, fadeIn: +st.fadeIn || 0, fadeOut: +st.fadeOut || 0,
         duck: st.duck ? { on: true, db: +st.duckDb } : undefined,
+        ...(st.gainDb !== undefined ? { gainDb: +st.gainDb || 0 } : {}),
+        ...(st.sfx ? { sfx: st.sfx } : {}),
         videoFill: { kind: st.fill || 'black', color: st.color, image: st.image, imageRel: st.imageRel, zoom: st.zoom || 'none' },
       };
       if (st.mode === 'insert') tr.targets = (st.targets || p.tracks.filter((x) => !T.isAnchored(x) && x.included !== false).map((x) => x.id)).slice();
@@ -4038,6 +4045,127 @@ const PostUI = (() => {
     };
     delete extra.multicam;
     return { ...out, ...extra };
+  }
+
+  // ---------- Bibliothèque de bruitages ----------
+  const sfx = { list: [], cats: [] };
+  const sfxCur = () => sfx.list.find((x) => (x.id || x.file) === $('sfx-list').value) || null;
+  async function sfxRefresh(keep) {
+    const q = $('sfx-q').value.trim(), cat = $('sfx-cat').value;
+    let list = await studio.post.sfxSearch(q, cat === '__fav' ? '' : cat);
+    const fav = prefs.sfxFav || [];
+    if (cat === '__fav') list = list.filter((x) => fav.includes(x.id || x.file));
+    else if (!q) list.sort((a, b) => (fav.includes(b.id || b.file) - fav.includes(a.id || a.file)));
+    sfx.list = list;
+    const sel = $('sfx-list');
+    sel.textContent = '';
+    for (const x of list) sel.appendChild(el('option', { value: x.id || x.file, text: `${fav.includes(x.id || x.file) ? '★ ' : ''}${x.name} — ${x.catName}` }));
+    if (keep && list.some((x) => (x.id || x.file) === keep)) sel.value = keep; else if (list.length) sel.selectedIndex = 0;
+    $('sfx-count').textContent = list.length ? `${list.length} son${list.length > 1 ? 's' : ''}.` : (q ? 'Aucun son ne correspond. Essayez un autre mot, ou « Télécharger plus de sons » dans une catégorie.' : 'Aucun son dans cette catégorie : « Télécharger plus de sons » (Internet, sans compte).');
+    sfxShow();
+  }
+  function sfxShow() {
+    const x = sfxCur();
+    const fav = (prefs.sfxFav || []).includes(x && (x.id || x.file));
+    setIb($('sfx-fav'), fav ? 'Retirer des favoris' : 'Ajouter aux favoris');
+    $('sfx-fav').setAttribute('aria-pressed', String(!!fav));
+    $('sfx-download').disabled = ['__fav', '', 'MINE'].includes($('sfx-cat').value);
+    $('sfx-go').disabled = !x;
+    const r = selectionRange();
+    const where = (document.querySelector('input[name="sfx-where"]:checked') || {}).value || 'head';
+    $('sfx-summary').textContent = !x ? 'Choisissez un son.' : `« ${x.name} » ${where === 'head' ? `à ${T.say(playhead)}` : r ? `${where === 'fit' ? 'sur' : 'au début de'} la sélection (${T.say(r.a)} – ${T.say(r.b)})` : '(aucune sélection)'}, par-dessus le montage.`;
+  }
+  function sfxPlay() {
+    const x = sfxCur();
+    if (!x) return;
+    const a = $('sfx-audio');
+    if (!a.paused && a.dataset.id === (x.id || x.file)) { a.pause(); announce('Arrêt.'); return; }
+    a.src = x.url; a.dataset.id = x.id || x.file;
+    a.play().then(() => announce(`Écoute : ${x.name}.`, 'Écoute.')).catch(() => announce('Lecture impossible.', null, true));
+  }
+  async function openSfx() {
+    if (!project) { announce("Ouvrez d'abord un projet."); return; }
+    sfx.cats = await studio.post.sfxCategories();
+    const cs = $('sfx-cat');
+    cs.textContent = '';
+    cs.appendChild(el('option', { value: '', text: 'Toutes les catégories' }));
+    cs.appendChild(el('option', { value: '__fav', text: `Favoris (${(prefs.sfxFav || []).length})` }));
+    for (const c of sfx.cats) cs.appendChild(el('option', { value: c.code, text: `${c.name} (${c.count})` }));
+    const sp = prefs.sfx || {};
+    cs.value = sp.cat && [...cs.options].some((o) => o.value === sp.cat) ? sp.cat : '';
+    $('sfx-vol').value = String(sp.vol ?? -6); $('sfx-fadein').value = String(sp.fadeIn ?? 0); $('sfx-fadeout').value = String(sp.fadeOut ?? 0.2);
+    $('sfx-duck').checked = !!sp.duck; $('sfx-credit').checked = !!prefs.sfxCredit;
+    const r = selectionRange();
+    $('sfx-where-fit').disabled = !r; $('sfx-where-sel').disabled = !r;
+    $('sfx-where-head-label').textContent = `À la tête de lecture (${T.say(playhead)}), durée naturelle du son`;
+    const w = r ? (sp.where && sp.where !== 'head' ? sp.where : 'fit') : 'head';
+    for (const rb of document.querySelectorAll('input[name="sfx-where"]')) rb.checked = rb.value === w;
+    await sfxRefresh();
+    $('sfx-dialog').showModal();
+    $('sfx-q').focus();
+    const total = sfx.cats.reduce((n, c) => n + c.count, 0);
+    announce(`Bibliothèque de bruitages : ${total} son${total > 1 ? 's' : ''}.`, 'Bruitages.');
+  }
+  async function insertSfx() {
+    const x = sfxCur();
+    if (!x) return;
+    const where = (document.querySelector('input[name="sfx-where"]:checked') || {}).value || 'head';
+    const r = selectionRange();
+    prefs.sfx = { cat: $('sfx-cat').value, where, vol: +$('sfx-vol').value, fadeIn: +$('sfx-fadein').value, fadeOut: +$('sfx-fadeout').value, duck: $('sfx-duck').checked };
+    prefs.sfxCredit = $('sfx-credit').checked;
+    prefs.sfxRecent = [x.id || x.file, ...(prefs.sfxRecent || []).filter((y) => y !== (x.id || x.file))].slice(0, 20);
+    savePrefs();
+    const fill = where === 'fit' && r;
+    const prepRes = await studio.post.sfxPrepare({ file: x.file, name: x.name, fill: !!fill, dur: fill ? r.b - r.a : 0 });
+    if (!prepRes.ok) { announce('Bruitage impossible : ' + prepRes.message, null, true); return; }
+    const prep = await studio.post.insertPrepare(prepRes.file);
+    if (!prep.ok) { announce('Bruitage impossible : ' + prep.message, null, true); return; }
+    prep.track.name = `Bruitage : ${x.name}`;
+    const at = where === 'head' || !r ? T.toSource(playhead, project.cuts) : T.toSource(r.a, project.cuts);
+    doInsert(prep, { ...DEFAULT_INSERT, mode: 'overlay', at, fadeIn: String(prefs.sfx.fadeIn), fadeOut: String(prefs.sfx.fadeOut), duck: prefs.sfx.duck, duckDb: '-12', gainDb: prefs.sfx.vol, sfx: { id: x.id, source: x.source, bundled: x.bundled } });
+    if (x.source === 'BigSoundBank') { project.credits = { ...(project.credits || {}), bigsoundbank: true }; saveSoon(); }
+  }
+  function initSfx() {
+    let timer = null;
+    $('sfx-q').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => sfxRefresh(), 250); });
+    $('sfx-cat').addEventListener('change', () => sfxRefresh());
+    $('sfx-list').addEventListener('change', sfxShow);
+    $('sfx-list').addEventListener('keydown', (e) => { if (e.key === ' ') { e.preventDefault(); sfxPlay(); } else if (e.key === 'Enter') { e.preventDefault(); $('sfx-dialog').close('ok'); } });
+    $('sfx-list').addEventListener('dblclick', sfxPlay);
+    for (const rb of document.querySelectorAll('input[name="sfx-where"]')) rb.addEventListener('change', sfxShow);
+    $('sfx-play').addEventListener('click', sfxPlay);
+    $('sfx-fav').addEventListener('click', () => {
+      const x = sfxCur(); if (!x) return;
+      const k = x.id || x.file, f = prefs.sfxFav || [];
+      prefs.sfxFav = f.includes(k) ? f.filter((y) => y !== k) : [k, ...f];
+      savePrefs();
+      announce(prefs.sfxFav.includes(k) ? `« ${x.name} » ajouté aux favoris.` : `« ${x.name} » retiré des favoris.`);
+      sfxRefresh(k);
+    });
+    $('sfx-download').addEventListener('click', async () => {
+      const cat = $('sfx-cat').value;
+      if (['__fav', '', 'MINE'].includes(cat)) return;
+      $('sfx-progress').hidden = false; $('sfx-progress').value = 0;
+      announce('Téléchargement des sons de cette catégorie (sans compte)…');
+      const r = await studio.post.sfxDownload(cat);
+      $('sfx-progress').hidden = true;
+      if (!r.ok) { announce('Téléchargement impossible : ' + r.message, null, true); return; }
+      announce(r.added ? `${r.added} son${r.added > 1 ? 's' : ''} ajouté${r.added > 1 ? 's' : ''} à la bibliothèque.` : 'Tous les sons de cette catégorie sont déjà là.');
+      sfx.cats = await studio.post.sfxCategories();
+      const o = [...$('sfx-cat').options].find((y) => y.value === cat); const c = sfx.cats.find((y) => y.code === cat);
+      if (o && c) o.textContent = `${c.name} (${c.count})`;
+      sfxRefresh();
+    });
+    $('sfx-import').addEventListener('click', async () => {
+      const r = await studio.post.sfxImport();
+      if (!r.ok) return;
+      announce(`${r.added} son${r.added > 1 ? 's' : ''} importé${r.added > 1 ? 's' : ''} dans « Mes sons ».`);
+      $('sfx-cat').value = 'MINE';
+      sfx.cats = await studio.post.sfxCategories();
+      sfxRefresh();
+    });
+    studio.post.onProgress((id, ratio) => { if (id === 'sfx') { $('sfx-progress').value = ratio; } if (id === 'photos') { $('photos-progress').value = ratio; } });
+    $('sfx-dialog').addEventListener('close', () => { $('sfx-audio').pause(); if ($('sfx-dialog').returnValue === 'ok') insertSfx(); focusBody(focusLane); });
   }
 
   // ---------- Insérer des photos (diaporama ou par-dessus la vidéo) ----------
@@ -5724,6 +5852,7 @@ const PostUI = (() => {
     initYouTube();
     initTransitions();
     initPhotos();
+    initSfx();
     window.__postOutputId = config.outputId || '';
     window.__postMicId = config.micId || '';
     initTabs();

@@ -53,6 +53,12 @@ jobs:
       - run: npm ci
         env:
           PUPPETEER_SKIP_DOWNLOAD: '1'
+      # Bruitages CC0 (BigSoundBank, Joseph Sardin) livrés avec l'app ; un échec n'arrête rien.
+      - name: Bruitages livrés avec l'app
+        run: |
+          mkdir -p vendor/bruitages
+          node tools/fetch-sounds.mjs || true
+          ls vendor/bruitages | head
       # FFmpeg (export audio, et vidéo plus tard) : le binaire doit correspondre aux Mac à puce Apple,
       # alors que la machine de fabrication est un Mac Intel.
       - name: FFmpeg pour Mac à puce Apple
