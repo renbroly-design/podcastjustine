@@ -168,22 +168,73 @@ INSÉRER UN FICHIER (icône de la barre de lecture, Cmd/Ctrl + I, menu Fichier) 
 - OÙ : au début, à la tête de lecture, ou à la fin ;
 - COMMENT : . « Insérer » : tout ce qui suit est décalé, sur TOUTES les pistes (générique, jingle) ; . « Superposer » : ajouté par-dessus, rien ne bouge (musique de fond) ;
 - TIMELINES QUI REÇOIVENT le fichier inséré (mode Insérer) : depuis la timeline générale, toutes les timelines incluses sont cochées ; décochez celles qui n'en veulent pas. Une timeline VIDÉO reçoit l'image et le son du générique ; une timeline AUDIO seulement le son (l'image est retirée automatiquement). Dans l'export « pistes séparées », chaque piste contient le générique qu'elle a reçu. Tout reste aligné et s'annule en une fois ;
-- fondus d'entrée et de sortie, et « fondu enchaîné avec le montage » (le générique et la suite se chevauchent en douceur) ;
+- fondus d'entrée et de sortie, et « fondu enchaîné avec le montage » (le générique et la suite se chevauchent en douceur ; « Aucun » par défaut, le résumé prévient du chevauchement) ;
 - « Baisser ce son quand quelqu'un parle » : la musique baisse automatiquement sous les voix (−6 à −24 dB) ;
 - pour un SON inséré, l'image dans une vidéo exportée : noir, une couleur ou une image (logo) ;
 - « Ajouter à la bibliothèque de génériques » avec ces réglages.
+- « Au début » et « À la fin » proposent « Insérer » ; choisir un générique de la bibliothèque reprend ses réglages et annonce si « Comment » change. Le résumé, lu avant de valider, dit si le fichier sera placé AVANT (la suite est décalée) ou PAR-DESSUS (rien n'est décalé).
+- Une vidéo enregistrée avec l'app (onglet Production) s'insère avec sa vraie durée ; si un fichier n'a pas de durée lisible, rien n'est inséré (message clair). Pendant la préparation d'une longue vidéo insérée, l'app annonce « en préparation », puis « prêt ».
 Chaque fichier inséré a sa propre timeline (« — inséré » ou « — superposé »). Menu contextuel :
 réglages de l'insertion, baisser quand on parle, déplacer à la tête de lecture (superposé),
+« Déplacer ce passage » (tout au début, à la fin, à la tête de lecture, juste avant ou juste après un autre passage inséré : pour mettre l'intro avant ou après le générique), « Passer en superposé » ou « Passer en inséré » (sans le supprimer),
 supprimer (pour une insertion, la suite revient en place).
+
+AJOUTER DES FICHIERS (menu Fichier) : l'app demande d'abord ce que c'est. « Une vidéo ou un son à placer dans le montage (intro, générique, jingle…) » ouvre « Insérer un fichier ». « Un enregistrement de cette séance » (autre micro, autre caméra) l'ajoute comme une piste de plus, qui démarre avec les autres et reçoit les mêmes coupes.
+Sur une piste ajoutée ainsi par erreur : menu contextuel › « Transformer en passage inséré » (au début, à la tête de lecture, à la fin). « Retirer … du projet » enlève une piste du montage (le fichier reste sur le disque ; Annuler la remet).
 
 BIBLIOTHÈQUE DE GÉNÉRIQUES (menu Fichier ou menu contextuel) : vos génériques et jingles, gardés dans
 l'app pour tous les épisodes, chacun avec ses réglages. Un clic : « Insérer au début », « à la
-tête de lecture » ou « à la fin ». « Autres réglages… » pour changer une fois. « Retirer ».
+tête de lecture » ou « à la fin ». Pour chacun : « Comment l'insérer » (Insérer : placé avant, décale la suite ; Superposer : par-dessus), « Autres réglages… » pour changer une fois, « Modifier dans le Studio de générique » (génériques créés dans le studio), « Retirer ». « Créer un générique dans le Studio… » ouvre le Studio de générique.
 
 VOIX OFF (icône micro de la barre de lecture, Cmd/Ctrl + Alt + R) : choix du micro,
 superposer ou insérer à la tête de lecture, écoute du montage pendant l'enregistrement (au
 casque), version filtrée (anti-bruit, volume) créée automatiquement. « Commencer », puis
 « Arrêter et placer la voix off ».
+
+## Bibliothèque de transitions {#transitions}
+Menu Vidéo › « Bibliothèque de transitions… » (Cmd/Ctrl + Alt + Maj + T), menu contextuel › Vidéo.
+- Une cinquantaine de transitions classées par familles, comme dans Premiere Pro : fondus (enchaîné, au noir, au blanc, en noir et blanc, dissolution), balayages, glissements, recouvrements et dévoilements, formes (cercle, iris, rideaux, diagonales), volets, zoom et mouvement, effets (pixelisation, flou, coups de vent). Chacune a un nom clair et une description lue par le lecteur d'écran ; seules celles que l'ordinateur sait faire sont proposées.
+- Aperçu animé de la transition choisie (deux images de test A et B), et « Aperçu sur la vraie jonction » (avec les effets).
+- Durée : 0,25 à 2 secondes. La durée du son ne change jamais.
+- Où : à la jonction la plus proche de la tête de lecture, aux jonctions de la sélection, à toutes les coupes, autour de tous les passages insérés (génériques, photos), ou partout (transition par défaut du projet). Une transition propre à une jonction l'emporte sur celle par défaut. « Retirer (coupe franche) à cet endroit ».
+- Option « Petit fondu du son sur les coupes concernées » : évite un « clic » à la coupe.
+- Favorites (étoile) et récentes en haut de la liste. Les modèles d'épisode reprennent la transition par défaut.
+- Si un morceau entre deux jonctions est plus court que la transition, celle-ci est sautée (coupe franche).
+
+## Insérer des photos {#photos}
+Menu Vidéo › « Insérer des photos… » (Cmd/Ctrl + Alt + I), menu contextuel.
+- « Ajouter des photos » (plusieurs d'un coup), dans l'ordre voulu (boutons Monter et Descendre), chacune avec une description (pour l'audiodescription ; elle figure aussi dans le texte de l'épisode exporté) et une légende facultative à l'écran.
+- Comment : « Insérer » = diaporama placé dans le montage (la suite est décalée), silencieux ou avec une musique, sur les timelines choisies ; « Superposer » = par-dessus la vidéo pendant qu'on parle (le son continue), plein écran ou dans un coin.
+- Où : au début, à la tête de lecture ou à la fin. Durée de chaque photo (2 à 10 s, retenue).
+- Cadrage : remplir l'écran, ou photo entière sur fond flouté (photos en hauteur). Mouvement (diaporama) : fixe, zoom avant ou arrière lent, alterné, glissement doux. Transition entre les photos.
+- Tout est annulable et visible dans la Liste des modifications.
+
+## Bibliothèque de bruitages {#bruitages}
+Menu Vidéo › « Bibliothèque de bruitages… » (Cmd/Ctrl + Alt + U), menu contextuel.
+- Des sons libres (CC0, domaine public) de BigSoundBank (Joseph Sardin) sont livrés avec l'app : sans Internet, sans compte, sans crédit obligatoire.
+- Recherche en français ou en anglais (« applaudissements », « porte », « whoosh »…), catégories, favoris (étoile). Dans la liste : Espace = écouter, Entrée = insérer.
+- « Télécharger plus de sons » : d'autres sons libres de la catégorie choisie, depuis l'app, sans compte (Internet nécessaire). « Importer mes sons » : vos sons libres de droits (Mixkit, Pixabay…) dans « Mes sons ».
+- Placement, toujours par-dessus (rien n'est décalé) : à la tête de lecture (durée naturelle), sur la sélection (répété ou raccourci pour la remplir), ou au début de la sélection. Volume, fondus, « Baisser le bruitage quand quelqu'un parle ». Inclus dans les exports son et vidéo.
+- Option « Proposer “Sons additionnels : Joseph Sardin – BigSoundBank.com” dans la description YouTube » (facultatif).
+
+## Studio de miniature {#studio-miniature}
+Menu Vidéo › « Studio de miniature… » (Cmd/Ctrl + Alt + N).
+- Réseau : YouTube (16:9), YouTube Shorts (9:16), podcast YouTube (carré), TikTok (couverture 9:16), Instagram Reels (9:16). Une création, tous les formats : chaque élément garde sa place relative ; un format modifié garde ses propres réglages.
+- Zones de la plateforme affichées (jaune : recadrée, rouge : masquée, par exemple la durée sur YouTube) ; un texte qui y entre est signalé.
+- Éléments : textes (police libre incluse, taille, gras, italique, couleur, dégradé, contour simple ou double, ombre, lueur, mot mis en valeur d'une autre couleur, bandeau derrière), photos, logo et images (recadrage, forme, bordure, ombre, contour façon autocollant, miroir, retouches, « Détourer la personne »), formes (rectangle, cercle, cercle d'attention, flèche), émojis.
+- Fond : couleur, dégradé, image choisie, ou image de la vidéo à la tête de lecture (avec vos effets) ; bouton « Personne de la vidéo détourée » (IA sur l'ordinateur) ; retouches du fond (luminosité, contraste, couleurs, flou, bords assombris).
+- Liste des éléments (du premier plan à l'arrière-plan) et formulaire de réglages de l'élément choisi. Zone de dessin : clic pour choisir, glisser pour déplacer (aimanté au centre et aux autres éléments), carré bleu pour la taille ; au clavier, flèches pour déplacer (Maj : plus vite), Alt + flèches pour la taille, Suppr pour retirer, Cmd/Ctrl + Z pour annuler. Aligner, avancer ou reculer d'un plan, grouper, verrouiller, masquer, dupliquer.
+- Aperçu comme sur la plateforme (en petit, fond clair et sombre, avec la durée) et contrôle de lisibilité (contraste et zones), lu à chaque modification.
+- 3 versions à comparer (A, B, C) pour le test de miniatures de YouTube Studio ; charte du podcast (couleurs, police, logo) enregistrée une fois et appliquée partout ; modèles de miniature.
+- « Exporter pour ce réseau », « Exporter pour tous les réseaux » (JPG sous la limite de chaque réseau, dans « Exports »), « Utiliser pour YouTube » (proposée dans « Publier sur YouTube »). « Miniature YouTube rapide » reste disponible.
+
+## Studio de générique {#studio-generique}
+Menu Vidéo › « Studio de générique… » (Cmd/Ctrl + Alt + G), ou bibliothèque de génériques › « Créer un générique dans le Studio… ». Une fenêtre séparée du Studio de miniature, avec les mêmes outils.
+- Durée, format (horizontal 16:9 ou vertical 9:16), nom dans la bibliothèque.
+- Fond : couleur, dégradé, image, ou extrait de l'épisode à la tête de lecture (flouté ou net).
+- Chaque élément a un moment d'apparition et de disparition et une animation d'entrée (fondu, glissement, zoom, rebond, mot par mot) et de sortie. « Générique qui défile » : une ligne par mention, « # » devant pour un titre.
+- Musique (fondus d'entrée et de sortie, « Durée du générique = durée de la musique ») et bruitages de la bibliothèque placés au moment affiché (curseur « Moment affiché »).
+- « Aperçu animé » (sans le son), puis « Enregistrer dans la bibliothèque de génériques » : la vidéo se dessine en temps réel, puis la musique et les bruitages sont ajoutés. Le générique se rouvre ensuite depuis la bibliothèque (« Modifier dans le Studio de générique »).
 
 ## Synchroniser, traiter, comparer {#post-traiter}
 
@@ -257,7 +308,7 @@ Chaque fonction est dans le menu Vidéo de la barre de menus ET dans le clic dro
 - Carton de titre (Ctrl/Cmd + Alt + T) et générique de fin : texte sur une couleur ou une image, zoom lent possible, au début, à la tête de lecture ou à la fin, silencieux ou avec une musique. Il s'insère comme un générique : la suite est décalée.
 - Ralenti ou accéléré sur la sélection : seule l'image change de vitesse (plan de réaction), le son reste intact.
 - Images fixes insérées : dans « Insérer… », choix « Mouvement de l'image » (zoom avant ou arrière lent).
-- Export vidéo : « Format de l'image » : horizontal, VERTICAL 9:16 (Shorts, Reels, TikTok) ou CARRÉ 1:1. Le cadre suit la personne automatiquement (ou centre, ou position fixe). Les cartons, images et la grille sont adaptés au format au lieu d'être coupés. Un résumé des effets actifs est lu dans la fenêtre.
+- Export vidéo : « Format de l'image » : horizontal, VERTICAL 9:16 (Shorts, Reels, TikTok) ou CARRÉ 1:1. Le résumé lu avant d'exporter rappelle le format ; exporter TOUT le montage en vertical ou en carré demande une confirmation. Les extraits pour les réseaux ont leurs propres réglages : ils ne changent pas ceux de l'export normal. Le cadre suit la personne automatiquement (ou centre, ou position fixe). Les cartons, images et la grille sont adaptés au format au lieu d'être coupés. Un résumé des effets actifs est lu dans la fenêtre.
 - Miniature YouTube : image 1280 × 720 à la tête de lecture, avec vos effets, texte facultatif sur un bandeau, moins de 2 Mo. Enregistrée dans « Exports ».
 - Audiogramme : vidéo pour les réseaux à partir du son seul (fond couleur ou image, onde ou barres qui bougent avec la voix, titre), carré, vertical ou horizontal, pour la sélection ou tout le montage, volume adapté aux réseaux.
 

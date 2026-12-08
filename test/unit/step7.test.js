@@ -37,7 +37,8 @@ test('Aide contextuelle : chaque fenêtre renvoie vers une section qui existe', 
   const map = /const DIALOG_HELP = \{([\s\S]*?)\};/.exec(help)[1];
   for (const [, dlg, sec] of map.matchAll(/'([\w-]+)': '([\w-]+)'/g)) {
     assert.ok(M.some((s) => s.id === sec), `${dlg} → ${sec} absent du manuel`);
-    if (dlg !== 'setup-dialog') assert.ok(html.includes(`id="${dlg}"`), `fenêtre ${dlg} absente`);
+    // Les fenêtres des studios sont créées par studios.js (« ts » et « gs »).
+    if (dlg !== 'setup-dialog' && !['ts-dialog', 'gs-dialog'].includes(dlg)) assert.ok(html.includes(`id="${dlg}"`), `fenêtre ${dlg} absente`);
   }
   // Toutes les fenêtres de la post-production ont une aide.
   for (const [, id] of html.matchAll(/<dialog id="([\w-]+)"/g)) {

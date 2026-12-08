@@ -677,7 +677,7 @@ try {
   await wait(() => document.querySelector('#find-dialog').open);
   await page.evaluate(() => window.AppMenu('help-context'));
   await wait(() => document.querySelector('#manual-dialog').open);
-  check(/Menu Texte/.test(await page.$eval('#man-section-title', (h) => h.textContent)), 'F1 dans « Repérer » : page du menu Texte');
+  check(/Menu Texte/.test(await page.$eval('#man-section-title', (h) => h.textContent)), `F1 dans « Repérer » : page du menu Texte (${await page.$eval('#man-section-title', (h) => h.textContent)} ; ouvertes : ${await page.evaluate(() => [...document.querySelectorAll('dialog[open]')].map((d) => d.id).join(', '))})`);
   await page.$eval('#manual-dialog form button[value="close"]', (b) => b.click());
   await page.$eval('#find-form button[value="close"]', (b) => b.click());
   // Rechercher une fonction.
@@ -982,7 +982,7 @@ try {
   await sleep(200);
   check(/apps\.googleusercontent\.com/.test(await announced()), 'Identifiant client vérifié');
   await page.$eval('#yt-client-id', (i) => { i.value = '123-test.apps.googleusercontent.com'; });
-  await page.$eval('#yt-client-secret', (i) => { i.value = 'valeur-de-test'; });
+  await page.$eval('#yt-client-secret', (i) => { i.value = 'GOCSPX-valeur-de-test-0123456789'; });
   await page.$eval('#yt-save-setup', (b) => b.click());
   await sleep(300);
   const ytCfg = fs.readFileSync(join(userData, 'reglages.json'), 'utf8');

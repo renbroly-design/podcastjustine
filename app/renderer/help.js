@@ -75,6 +75,7 @@ const Help = (() => {
     'vo-dialog': 'post-inserer', 'fx-dialog': 'post-traiter', 'dn-dialog': 'post-traiter', 'sync-dialog': 'post-traiter',
     'kick-dialog': 'invitation', 'pkg-dialog': 'post-ouvrir', 'cmd-dialog': 'aide', 'keys-dialog': 'aide', 'notes-dialog': 'aide', 'shortcuts-dialog': 'aide', 'setup-dialog': 'installation',
     'chef-dialog': 'assistant', 'tpl-dialog': 'post-modeles', 'yt-dialog': 'post-youtube',
+    'ts-dialog': 'studio-miniature', 'gs-dialog': 'studio-generique', 'trl-dialog': 'transitions', 'photos-dialog': 'photos', 'sfx-dialog': 'bruitages', 'addkind-dialog': 'post-inserer',
     'post-settings-dialog': 'post-fenetre', 'post-changes-dialog': 'post-timelines', 'post-append-dialog': 'post-ouvrir',
   };
   function contextSection() {
@@ -220,6 +221,15 @@ const Help = (() => {
   // ---------- Nouveautés ----------
   const NOTES_HTML = `
     <h3>Nouveau dans cette version</h3>
+    <ul><li><strong>Studio de miniature</strong> (menu Vidéo, Cmd/Ctrl + Alt + N) : une miniature pour YouTube, Shorts, le podcast YouTube, TikTok et Instagram, créée une fois et déclinée dans chaque format. Textes avec effets, photos et logo incrustés, personne détourée avec contour façon autocollant, formes, flèches, émojis, retouches, zones à respecter, aperçu comme sur la plateforme, contrôle de lisibilité, 3 versions à comparer, charte du podcast, modèles.</li>
+    <li><strong>Studio de générique</strong> (Cmd/Ctrl + Alt + G, ou dans la bibliothèque de génériques) : générique animé (apparition de chaque élément, mot par mot, logo, générique qui défile), fond couleur, image ou extrait de l'épisode, musique et bruitages ; enregistré dans la bibliothèque et modifiable ensuite.</li>
+    <li><strong>Bibliothèque de transitions</strong> (Cmd/Ctrl + Alt + Maj + T) : une cinquantaine de transitions classées par familles, une par jonction, avec aperçu animé, favorites et petit fondu du son.</li>
+    <li><strong>Insérer des photos</strong> (Cmd/Ctrl + Alt + I) : diaporama inséré ou photos par-dessus la vidéo, avec mouvement, cadrage, légende et description.</li>
+    <li><strong>Bibliothèque de bruitages</strong> (Cmd/Ctrl + Alt + U) : sons libres livrés avec l'app, sans compte ; recherche en français, favoris, téléchargement d'autres sons, import de vos sons.</li>
+    <li><strong>Publier sur YouTube</strong> : assistant de première connexion en 5 étapes, avec les noms actuels des pages de Google et des messages d'erreur expliqués.</li>
+    <li><strong>Passages insérés</strong> : déplacer une intro avant ou après le générique, passer d'inséré à superposé, transformer en intro un fichier ajouté par erreur comme enregistrement de la séance, retirer une piste.</li>
+    <li><strong>Corrigé</strong> : une vidéo enregistrée avec l'app s'insère maintenant avec sa vraie durée (elle ne se pose plus par-dessus le début, hachée par les coupes) ; un extrait vertical ne rend plus vertical l'export suivant ; bord du flou plus net et aperçu avec les effets de 5 à 30 secondes ; barre de lecture qui ne déborde plus.</li></ul>
+    <h3>Version précédente</h3>
     <ul><li><strong>Chef assistant</strong> : le bouton avec le logo, en haut de la fenêtre (Cmd/Ctrl + Maj + A). Posez une question avec vos mots ; il montre la partie du manuel et les raccourcis qui correspondent, et peut lancer la fonction.</li>
     <li><strong>Montage par le texte</strong> (option) : dans le texte de l'épisode, sélectionnez des mots et Suppr les coupe sur toutes les pistes, son et image. « Couper toutes les hésitations » en une fois.</li>
     <li><strong>Extraits pour les réseaux</strong> : une phrase sélectionnée devient une vidéo verticale sous-titrée (Cmd/Ctrl + Alt + X).</li>

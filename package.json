@@ -16,7 +16,7 @@
     "dist:mac": "npm run build:worker && electron-builder --mac dmg --arm64 --publish never",
     "dist:win": "npm run build:worker && electron-builder --win nsis --x64 --publish never",
     "test:electron": "npm run build:worker && node test/e2e/electron.mjs",
-    "test:post": "node test/e2e/post.mjs",
+    "test:post": "node test/e2e/post.mjs && node test/e2e/insert-cuts.mjs && node test/e2e/studios.mjs",
     "build:manual": "node scripts/build-manual.mjs"
   },
   "dependencies": {
