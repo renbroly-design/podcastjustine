@@ -83,6 +83,7 @@ contextBridge.exposeInMainWorld('studio', {
     ytStatus: () => ipcRenderer.invoke('post:ytStatus'),
     ytSetup: (id, secret) => ipcRenderer.invoke('post:ytSetup', id, secret),
     ytConnect: () => ipcRenderer.invoke('post:ytConnect'),
+    ytConnectCancel: () => ipcRenderer.invoke('post:ytConnectCancel'),
     ytDisconnect: () => ipcRenderer.invoke('post:ytDisconnect'),
     ytPickVideo: () => ipcRenderer.invoke('post:ytPickVideo'),
     ytPickImage: () => ipcRenderer.invoke('post:ytPickImage'),

@@ -2,7 +2,7 @@
 // annuler / rétablir, menus contextuels, réglages mémorisés. Tout est utilisable au clavier
 // et au lecteur d'écran (VoiceOver, NVDA) ; chaque action existe en bouton, en menu et en
 // menu contextuel.
-/* global studio, Timeline, AutoSync, Layout, icon, Changes, Keys */
+/* global studio, Timeline, AutoSync, Layout, icon, Changes, Keys, Help */
 /* exported PostUI */
 
 const PostUI = (() => {
@@ -2165,20 +2165,40 @@ const PostUI = (() => {
     announce($('yt-result').textContent);
     $('yt-open').focus();
   }
+  // Assistant de première connexion : une étape à la fois, étape retenue d'une fois sur l'autre.
+  function ytShowStep(n, focus) {
+    const steps = QA('#yt-setup .yt-step');
+    const k = Math.max(1, Math.min(steps.length, n || 1));
+    for (const sec of steps) sec.hidden = +sec.dataset.step !== k;
+    $('yt-step-pos').textContent = `Étape ${k} sur ${steps.length}.`;
+    $('yt-step-prev').disabled = k === 1;
+    $('yt-step-next').disabled = k === steps.length;
+    if (prefs.ytStep !== k) { prefs.ytStep = k; savePrefs(); }
+    if (focus) { const h = Q(`#yt-setup .yt-step[data-step="${k}"] h3`); if (h) { h.tabIndex = -1; h.focus(); } announce(h ? h.textContent : `Étape ${k}.`); }
+  }
   function initYouTube() {
-    for (const b of document.querySelectorAll('[data-yt-link]')) b.addEventListener('click', () => studio.post.openUrl(b.dataset.ytLink));
+    for (const b of document.querySelectorAll('[data-yt-link]')) b.addEventListener('click', () => { studio.post.openUrl(b.dataset.ytLink); announce('Page ouverte dans le navigateur. Revenez ici pour l\'étape suivante.'); });
+    ytShowStep(prefs.ytStep || 1, false);
+    $('yt-step-prev').addEventListener('click', () => ytShowStep((prefs.ytStep || 1) - 1, true));
+    $('yt-step-next').addEventListener('click', () => ytShowStep((prefs.ytStep || 1) + 1, true));
+    $('yt-guide').addEventListener('click', () => { $('yt-dialog').close(); Help.openManual('post-youtube'); });
+    $('yt-setup').addEventListener('toggle', () => { if ($('yt-setup').open) ytShowStep(prefs.ytStep || 1, false); });
+    $('yt-connect-cancel').addEventListener('click', () => { studio.post.ytConnectCancel(); });
     $('yt-save-setup').addEventListener('click', async () => {
       const r = await studio.post.ytSetup($('yt-client-id').value, $('yt-client-secret').value);
       if (!r.ok) { announce(r.message, null, true); return; }
+      $('yt-client-id').value = String($('yt-client-id').value).replace(/\s+/g, '');
+      $('yt-client-secret').value = '';
       await ytRefresh();
-      announce('Enregistré. Maintenant : « Se connecter à YouTube ».');
+      announce('Enregistré. Maintenant : « Se connecter à YouTube », en haut de la fenêtre.');
       $('yt-connect').focus();
     });
     $('yt-connect').addEventListener('click', async () => {
       yt.busy = true; await ytRefresh();
-      announce('Le navigateur s\'ouvre : connectez-vous à votre compte Google et autorisez l\'app, puis revenez ici.');
+      $('yt-connect-cancel').hidden = false;
+      announce("Le navigateur s'ouvre. Choisissez le compte de la chaîne ; sur « Google n'a pas validé cette application », cliquez « Continuer » ; cochez toutes les autorisations ; puis revenez ici. L'app attend jusqu'à 15 minutes.");
       const r = await studio.post.ytConnect();
-      yt.busy = false; await ytRefresh();
+      yt.busy = false; $('yt-connect-cancel').hidden = true; await ytRefresh();
       if (!r.ok) { announce('Connexion impossible : ' + r.message, null, true); return; }
       beep('done');
       announce(`Connectée à YouTube${r.channel ? ` : chaîne « ${r.channel} »` : ''}.`);

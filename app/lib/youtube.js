@@ -31,12 +31,25 @@ function create({ store, fetch, openExternal, log = () => {} }) {
   async function tokenRequest(params) {
     const r = await fetch(TOKEN, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(params).toString() });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error_description || j.error || `Google a refusé (${r.status}).`);
+    if (!r.ok) throw new Error(explain(j.error, j.error_description || `Google a refusé (${r.status}).`));
     return j;
   }
 
+  // Messages de Google traduits en ce qu'il faut faire (guide pas à pas, étapes 1 à 5).
+  function explain(code, fallback) {
+    const c = String(code || '');
+    if (/access_denied/.test(c)) return "Google a refusé l'accès. Le plus souvent, le compte utilisé n'est pas dans « Utilisateurs test » : étape 3 de l'assistant (Google Auth Platform › Cible › Utilisateurs test › Add users), puis réessayez.";
+    if (/invalid_client|unauthorized_client/.test(c)) return "Google ne reconnaît pas l'ID client ou le code secret : recopiez-les (étape 4), sans espace, puis « Enregistrer ».";
+    if (/redirect_uri_mismatch/.test(c)) return "Le client Google n'est pas du bon type : créez-en un de type « Application de bureau » (étape 4).";
+    if (/invalid_grant/.test(c)) return "L'autorisation n'est plus valable : reconnectez-vous (« Se connecter à YouTube »).";
+    if (/accessNotConfigured|SERVICE_DISABLED|has not been used|is disabled/.test(c)) return "« YouTube Data API v3 » n'est pas activée dans ce projet Google Cloud : étape 2 de l'assistant.";
+    return fallback || c;
+  }
+
   // Ouvre la page de connexion Google dans le navigateur et attend le retour.
-  function connect({ timeoutMs = 5 * 60 * 1000 } = {}) {
+  let pending = null; // connexion en attente (pour pouvoir l'annuler depuis l'app)
+  function cancelConnect() { if (pending) pending(new Error('Connexion annulée.')); }
+  function connect({ timeoutMs = 15 * 60 * 1000 } = {}) {
     const s = store.get();
     if (!s.clientId || !s.clientSecret) return Promise.reject(new Error("Renseignez d'abord l'identifiant client et le code secret du client (projet Google Cloud)."));
     const verifier = b64url(crypto.randomBytes(48));
@@ -47,9 +60,15 @@ function create({ store, fetch, openExternal, log = () => {} }) {
       const server = http.createServer(async (req, res) => {
         const u = new URL(req.url, 'http://127.0.0.1');
         if (u.pathname !== '/oauth') { res.writeHead(404); res.end(); return; }
-        const page = (msg) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(`<!doctype html><html lang="fr"><meta charset="utf-8"><title>À contre clichés Studio</title><body style="font-family:system-ui;padding:2rem"><h1>${msg}</h1><p>Vous pouvez fermer cet onglet et revenir dans l'app.</p></body></html>`); };
-        if (u.searchParams.get('state') !== state) { page('Réponse inattendue : recommencez depuis l’app.'); return; }
-        if (u.searchParams.get('error')) { page('Connexion refusée.'); finish(new Error('Connexion refusée dans le navigateur.')); return; }
+        const esc = (x) => String(x).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
+        const page = (msg, detail) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(`<!doctype html><html lang="fr"><meta charset="utf-8"><title>À contre clichés Studio</title><body style="font-family:system-ui;padding:2rem;max-width:40rem"><h1>${esc(msg)}</h1>${detail ? `<p>${esc(detail)}</p>` : ''}<p>Vous pouvez fermer cet onglet et revenir dans l'app À contre clichés Studio.</p></body></html>`); };
+        if (u.searchParams.get('state') !== state) { page('Réponse inattendue', 'Recommencez depuis l’app : « Se connecter à YouTube ».'); return; }
+        if (u.searchParams.get('error')) { const m = explain(u.searchParams.get('error'), 'Connexion refusée dans le navigateur.'); page('Connexion refusée', m); finish(new Error(m)); return; }
+        const granted = String(u.searchParams.get('scope') || '');
+        if (granted && !SCOPES.every((sc) => granted.includes(sc))) {
+          const m = "Toutes les autorisations n'ont pas été cochées : recommencez et cochez TOUTES les cases proposées par Google (gérer et envoyer des vidéos YouTube).";
+          page('Autorisations incomplètes', m); finish(new Error(m)); return;
+        }
         const code = u.searchParams.get('code');
         try {
           const j = await tokenRequest({ code, client_id: s.clientId, client_secret: s.clientSecret, code_verifier: verifier, grant_type: 'authorization_code', redirect_uri: redirect });
@@ -59,15 +78,17 @@ function create({ store, fetch, openExternal, log = () => {} }) {
           let channel = '';
           try { channel = await channelName(); } catch (e) { channel = ''; }
           store.set({ channel });
-          page('Connecté à YouTube.');
+          page('Connecté à YouTube', channel ? `Chaîne : ${channel}.` : '');
           finish(null, { channel });
-        } catch (err) { page('La connexion a échoué.'); finish(err); }
+        } catch (err) { page('La connexion a échoué', err.message); finish(err); }
       });
       let redirect = '';
-      const timer = setTimeout(() => finish(new Error('Temps dépassé : la connexion dans le navigateur n’a pas été terminée.')), timeoutMs);
+      const timer = setTimeout(() => finish(new Error('Temps dépassé (15 minutes) : la connexion dans le navigateur n’a pas été terminée. Recommencez l’étape 5 jusqu’à la page « Connecté à YouTube ».')), timeoutMs);
+      pending = (err) => finish(err);
       function finish(err, val) {
         if (done) return;
         done = true;
+        pending = null;
         clearTimeout(timer);
         setTimeout(() => server.close(), 500);
         if (err) reject(err); else resolve(val);
@@ -102,7 +123,9 @@ function create({ store, fetch, openExternal, log = () => {} }) {
     if (!r.ok) {
       const j = await r.json().catch(() => ({}));
       const msg = j.error && (j.error.errors && j.error.errors[0] ? `${j.error.message} (${j.error.errors[0].reason})` : j.error.message);
-      throw new Error(`YouTube : ${msg || r.status}`);
+      const reason = j.error && j.error.errors && j.error.errors[0] ? j.error.errors[0].reason : '';
+      const ex = explain(`${reason} ${msg || ''}`, '');
+      throw new Error(ex && ex !== `${reason} ${msg || ''}` ? ex : `YouTube : ${msg || r.status}`);
     }
     return r;
   }
@@ -178,7 +201,7 @@ function create({ store, fetch, openExternal, log = () => {} }) {
     await api(`${UPLOAD}/thumbnails/set?videoId=${encodeURIComponent(videoId)}`, { method: 'POST', headers: { 'content-type': type }, body: fs.readFileSync(file) });
   }
 
-  return { status, connect, disconnect, upload, channelName, _token: token };
+  return { status, connect, cancelConnect, disconnect, upload, channelName, explain, _token: token };
 }
 
 module.exports = { create, SCOPES };

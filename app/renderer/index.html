@@ -407,20 +407,70 @@
     <form method="dialog" id="yt-form">
       <h2 id="yt-title-h">Publier sur YouTube</h2>
       <p id="yt-conn" class="summary" aria-live="polite"></p>
-      <div class="actions"><button type="button" id="yt-connect">Se connecter à YouTube (ouvre le navigateur)</button><button type="button" id="yt-disconnect">Se déconnecter</button></div>
+      <div class="actions"><button type="button" id="yt-connect">Se connecter à YouTube (ouvre le navigateur)</button><button type="button" id="yt-connect-cancel" hidden>Annuler la connexion</button><button type="button" id="yt-disconnect">Se déconnecter</button></div>
       <details id="yt-setup">
-        <summary>Première fois : relier l'app à YouTube (gratuit, une seule fois, environ 10 minutes)</summary>
-        <ol class="steps">
-          <li>Créez un projet Google Cloud gratuit (aucune carte bancaire) : <button type="button" data-yt-link="https://console.cloud.google.com/projectcreate">Ouvrir « Nouveau projet »</button></li>
-          <li>Activez « YouTube Data API v3 » dans ce projet : <button type="button" data-yt-link="https://console.cloud.google.com/apis/library/youtube.googleapis.com">Ouvrir la page de l'API</button></li>
-          <li>Écran de consentement OAuth : type « Externe », nom de l'app au choix, puis ajoutez votre adresse Gmail dans « Utilisateurs test » : <button type="button" data-yt-link="https://console.cloud.google.com/apis/credentials/consent">Ouvrir l'écran de consentement</button></li>
-          <li>Identifiants › « Créer des identifiants » › « ID client OAuth » › type « Application de bureau » : <button type="button" data-yt-link="https://console.cloud.google.com/apis/credentials">Ouvrir les identifiants</button></li>
-          <li>Copiez ici l'« ID client » et le « Code secret du client » affichés, puis « Enregistrer », puis « Se connecter à YouTube ». Ne les envoyez à personne.</li>
-        </ol>
-        <div class="field"><label for="yt-client-id">ID client (se termine par .apps.googleusercontent.com)</label><input id="yt-client-id" type="text" autocomplete="off" spellcheck="false"></div>
-        <div class="field"><label for="yt-client-secret">Code secret du client</label><input id="yt-client-secret" type="password" autocomplete="off" spellcheck="false"></div>
-        <div class="actions"><button type="button" id="yt-save-setup">Enregistrer</button></div>
-        <p class="help">Tant que l'app Google reste en mode « test », Google demande de se reconnecter tous les 7 jours : l'app le signale le moment venu.</p>
+        <summary>Première fois : relier l'app à YouTube — assistant en 5 étapes (gratuit, sans carte bancaire, 10 à 15 minutes)</summary>
+        <p class="help">Gardez cette fenêtre et le navigateur côte à côte. Google change parfois le nom de ses pages : les anciens noms sont donnés entre parenthèses. Ne transmettez jamais l'ID client ni le code secret, ni en message ni en capture d'écran.</p>
+        <p id="yt-step-pos" class="summary" aria-live="polite"></p>
+        <section class="yt-step" data-step="1" aria-labelledby="yt-s1">
+          <h3 id="yt-s1">Étape 1 sur 5 — Créer le projet Google Cloud (2 minutes)</h3>
+          <ol class="steps">
+            <li>Cliquez « Ouvrir « Nouveau projet » » ci-dessous ; connectez-vous avec le compte Google de la chaîne YouTube si Google le demande.</li>
+            <li>La toute première fois : choisissez le pays, cochez l'acceptation des conditions, « Accepter et continuer ».</li>
+            <li>« Nom du projet » : A contre cliches Studio. Laissez « Emplacement » sur « Aucune organisation ». Cliquez « Créer ».</li>
+            <li>Attendez la notification « Projet créé ». En haut de la page, à côté du logo Google Cloud, vérifiez que ce projet est bien sélectionné ; sinon, cliquez sur le nom affiché et choisissez-le. Toutes les étapes suivantes se font dans ce projet.</li>
+          </ol>
+          <div class="actions"><button type="button" data-yt-link="https://console.cloud.google.com/projectcreate">Ouvrir « Nouveau projet »</button></div>
+        </section>
+        <section class="yt-step" data-step="2" aria-labelledby="yt-s2" hidden>
+          <h3 id="yt-s2">Étape 2 sur 5 — Activer « YouTube Data API v3 » (1 minute)</h3>
+          <ol class="steps">
+            <li>Cliquez « Ouvrir la page de l'API ». Vérifiez en haut que le projet « A contre cliches Studio » est sélectionné.</li>
+            <li>Cliquez le bouton bleu « Activer » (Enable). C'est réussi quand il devient « Gérer » (Manage).</li>
+            <li>Ne cliquez pas « Créer des identifiants » sur cette page : c'est l'étape 4.</li>
+          </ol>
+          <div class="actions"><button type="button" data-yt-link="https://console.cloud.google.com/apis/library/youtube.googleapis.com">Ouvrir la page de l'API</button></div>
+        </section>
+        <section class="yt-step" data-step="3" aria-labelledby="yt-s3" hidden>
+          <h3 id="yt-s3">Étape 3 sur 5 — Présenter l'app à Google et vous ajouter comme « utilisateur test » (4 minutes)</h3>
+          <p class="help">Google appelle cette partie « Google Auth Platform » (anciennement « Écran de consentement OAuth »).</p>
+          <ol class="steps">
+            <li>Cliquez « Ouvrir Google Auth Platform ». Si Google affiche « pas encore configuré », cliquez « Commencer » (Get started).</li>
+            <li>Informations sur l'application : nom « A contre cliches Studio » (sans les mots YouTube ni Google, refusés) ; adresse d'assistance : la vôtre ; « Suivant ».</li>
+            <li>Cible (Audience) : « Externe » (External) ; « Suivant ». Coordonnées : votre adresse ; « Suivant ». Cochez l'acceptation du règlement, « Continuer », « Créer ».</li>
+            <li>LE PLUS IMPORTANT : menu de gauche « Cible » (Audience) › « Utilisateurs test » (Test users) › « + Add users » › tapez l'adresse Gmail du compte de la chaîne › « Enregistrer ». L'adresse doit apparaître dans la liste.</li>
+            <li>Laissez « État de publication » sur « Test » : rien à faire valider par Google.</li>
+          </ol>
+          <div class="actions"><button type="button" data-yt-link="https://console.cloud.google.com/auth/overview">Ouvrir Google Auth Platform</button><button type="button" data-yt-link="https://console.cloud.google.com/auth/audience">Ouvrir « Cible » (utilisateurs test)</button></div>
+        </section>
+        <section class="yt-step" data-step="4" aria-labelledby="yt-s4" hidden>
+          <h3 id="yt-s4">Étape 4 sur 5 — Créer la clé de l'app : l'« ID client » (2 minutes)</h3>
+          <ol class="steps">
+            <li>Cliquez « Ouvrir « Clients » », puis « + Créer un client » (Create client). Ancienne page : « + Créer des identifiants » › « ID client OAuth ».</li>
+            <li>Type d'application : « Application de bureau » (Desktop app). Pas « Application Web » : la connexion échouerait.</li>
+            <li>Nom : laissez celui proposé. Cliquez « Créer ».</li>
+            <li>Une fenêtre montre l'« ID client » (se termine par .apps.googleusercontent.com) et le « Code secret du client » (commence en général par GOCSPX-). Copiez-les tout de suite, ou « Télécharger le fichier JSON » dans un dossier à vous : Google n'affichera plus le code secret. Fenêtre fermée trop vite : ouvrez le client, « + Ajouter un code secret » (Add secret).</li>
+          </ol>
+          <div class="actions"><button type="button" data-yt-link="https://console.cloud.google.com/auth/clients">Ouvrir « Clients »</button></div>
+        </section>
+        <section class="yt-step" data-step="5" aria-labelledby="yt-s5" hidden>
+          <h3 id="yt-s5">Étape 5 sur 5 — Coller la clé et se connecter (3 minutes)</h3>
+          <ol class="steps">
+            <li>Collez l'ID client et le code secret ci-dessous (les espaces sont retirés tout seuls), puis « Enregistrer ».</li>
+            <li>« Se connecter à YouTube » (en haut) : le navigateur s'ouvre. Choisissez le compte de la chaîne (celui ajouté en utilisateur test), puis la chaîne À contre clichés si Google le demande.</li>
+            <li>« Google n'a pas validé cette application » : c'est normal (votre app, en mode test). Cliquez « Continuer » ; si seul « Retour à la sécurité » apparaît : « Paramètres avancés » › « Accéder à A contre cliches Studio (non sécurisé) ».</li>
+            <li>Autorisations : cochez TOUTES les cases (ou « Tout sélectionner »), puis « Continuer ». Le navigateur affiche « Connecté à YouTube » : revenez ici. L'app attend jusqu'à 15 minutes ; « Annuler la connexion » pour recommencer.</li>
+          </ol>
+          <div class="field"><label for="yt-client-id">ID client (se termine par .apps.googleusercontent.com)</label><input id="yt-client-id" type="text" autocomplete="off" spellcheck="false"></div>
+          <div class="field"><label for="yt-client-secret">Code secret du client</label><input id="yt-client-secret" type="password" autocomplete="off" spellcheck="false"></div>
+          <div class="actions"><button type="button" id="yt-save-setup">Enregistrer</button></div>
+          <p class="help">Tant que l'app Google reste en mode « Test », Google demande de se reconnecter tous les 7 jours : l'app le signale le moment venu.</p>
+        </section>
+        <div class="actions">
+          <button type="button" class="ib" id="yt-step-prev" data-icon="chevron-left" aria-label="Étape précédente" data-tip="Étape précédente"><span class="lbl">Étape précédente</span></button>
+          <button type="button" class="ib" id="yt-step-next" data-icon="chevron-right" aria-label="Étape suivante" data-tip="Étape suivante"><span class="lbl">Étape suivante</span></button>
+          <button type="button" class="ib" id="yt-guide" data-icon="book-open" aria-label="Guide complet et problèmes fréquents (manuel)" data-tip="Guide complet et problèmes fréquents"><span class="lbl">Guide complet</span></button>
+        </div>
       </details>
       <fieldset id="yt-video-set">
         <legend>Vidéo</legend>

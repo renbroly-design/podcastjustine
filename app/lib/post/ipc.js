@@ -337,8 +337,10 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
   let ytJob = null;
   ipcMain.handle('post:ytStatus', () => ({ ...YT.status(), clientId: config.get('ytClientId', '') }));
   ipcMain.handle('post:ytSetup', (_e, clientId, clientSecret) => {
-    const id = String(clientId || '').trim(), sec = String(clientSecret || '').trim();
-    if (!/\.apps\.googleusercontent\.com$/.test(id)) return { ok: false, message: "L'identifiant client doit se terminer par « .apps.googleusercontent.com »." };
+    const id = String(clientId || '').replace(/\s+/g, ''), sec = String(clientSecret || '').replace(/\s+/g, '');
+    if (!id) return { ok: false, message: "L'ID client est vide : copiez-le depuis Google (étape 4)." };
+    if (!/^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(id)) return { ok: false, message: "Cet ID client ne ressemble pas à celui de Google : il commence par des chiffres et se termine par « .apps.googleusercontent.com ». Recopiez-le en entier (étape 4)." };
+    if (sec && sec.length < 20) return { ok: false, message: 'Le code secret semble incomplet (il commence en général par « GOCSPX- ») : recopiez-le en entier.' };
     if (!sec && !config.get('ytClientSecret', '')) return { ok: false, message: 'Le code secret du client est vide.' };
     config.set({ ytClientId: id, ...(sec ? { ytClientSecret: sec } : {}) });
     plog('youtube : projet Google Cloud renseigné');
@@ -347,6 +349,7 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
   ipcMain.handle('post:ytConnect', async () => {
     try { const r = await YT.connect(); return { ok: true, ...r, ...YT.status() }; } catch (err) { return fail(err, 'connexion à YouTube'); }
   });
+  ipcMain.handle('post:ytConnectCancel', () => { YT.cancelConnect(); return true; });
   ipcMain.handle('post:ytDisconnect', () => { YT.disconnect(); plog('youtube : déconnecté'); return YT.status(); });
   ipcMain.handle('post:ytPickVideo', async () => {
     const r = await dialog.showOpenDialog(win(), { title: 'Vidéo à publier sur YouTube', defaultPath: current ? path.join(path.dirname(current), 'Exports') : undefined, properties: ['openFile'], filters: [{ name: 'Vidéos', extensions: ['mp4', 'mov', 'mkv', 'webm', 'm4v'] }] });
