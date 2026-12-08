@@ -802,6 +802,66 @@
     </form>
   </dialog>
 
+  <dialog id="trl-dialog" aria-labelledby="trl-title" class="wide">
+    <form method="dialog" id="trl-form">
+      <h2 id="trl-title">Bibliothèque de transitions</h2>
+      <p class="help">Une transition par jonction (coupe, générique, photo insérée), ou une transition par défaut pour tout le reste. La durée du son ne change jamais.</p>
+      <div class="trl-grid">
+        <div class="field"><label for="trl-name">Transition (favorites et récentes en haut)</label><select id="trl-name" size="12"></select></div>
+        <div>
+          <video id="trl-anim" class="trl-anim" muted loop playsinline aria-hidden="true"></video>
+          <p id="trl-desc" class="summary" aria-live="polite"></p>
+          <div class="actions">
+            <button type="button" class="ib" id="trl-fav" data-icon="star" aria-label="Ajouter aux favorites" data-tip="Ajouter aux favorites" aria-pressed="false"><span class="lbl">Favorite</span></button>
+            <button type="button" class="ib" id="trl-real" data-icon="monitor-play" aria-label="Aperçu sur la vraie jonction (avec les effets)" data-tip="Aperçu sur la vraie jonction"><span class="lbl">Aperçu sur la vraie jonction</span></button>
+          </div>
+        </div>
+      </div>
+      <div class="settings-grid">
+        <div class="field"><label for="trl-dur">Durée</label><select id="trl-dur"><option value="0.25">0,25 seconde</option><option value="0.5">0,5 seconde</option><option value="0.75">0,75 seconde</option><option value="1">1 seconde</option><option value="1.5">1,5 seconde</option><option value="2">2 secondes</option></select></div>
+      </div>
+      <fieldset>
+        <legend>Où l'appliquer</legend>
+        <div class="field check"><input type="radio" name="trl-where" id="trl-where-here" value="here"><label for="trl-where-here" id="trl-where-here-label">À la jonction la plus proche de la tête de lecture</label></div>
+        <div class="field check"><input type="radio" name="trl-where" id="trl-where-sel" value="sel"><label for="trl-where-sel" id="trl-where-sel-label">Aux jonctions de la sélection</label></div>
+        <div class="field check"><input type="radio" name="trl-where" id="trl-where-cuts" value="cuts"><label for="trl-where-cuts">À toutes les coupes</label></div>
+        <div class="field check"><input type="radio" name="trl-where" id="trl-where-inserts" value="inserts"><label for="trl-where-inserts">Autour de tous les passages insérés (génériques, photos…)</label></div>
+        <div class="field check"><input type="radio" name="trl-where" id="trl-where-all" value="all"><label for="trl-where-all">Partout : transition par défaut du projet</label></div>
+      </fieldset>
+      <div class="field check"><input id="trl-audio" type="checkbox"><label for="trl-audio">Petit fondu du son sur les coupes concernées (évite un « clic »)</label></div>
+      <p id="trl-summary" class="summary" aria-live="polite"></p>
+      <div class="actions">
+        <button type="submit" value="ok" class="primary">Appliquer</button>
+        <button type="submit" value="remove">Retirer (coupe franche) à cet endroit</button>
+        <button type="submit" value="cancel" formnovalidate>Fermer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="photos-dialog" aria-labelledby="photos-title" class="wide">
+    <form method="dialog" id="photos-form">
+      <h2 id="photos-title">Insérer des photos</h2>
+      <p class="help">Une ou plusieurs photos : en diaporama inséré (la suite est décalée) ou par-dessus la vidéo pendant qu'on parle. Chaque photo peut avoir une description (lue dans la version audiodécrite et dans le texte de l'épisode) et une légende à l'écran.</p>
+      <div class="actions"><button type="button" class="ib" id="photos-add" data-icon="images" aria-label="Ajouter des photos" data-tip="Ajouter des photos"><span class="lbl">Ajouter des photos…</span></button></div>
+      <ol id="photos-list" class="photos-list"></ol>
+      <p id="photos-empty" class="help">Aucune photo pour le moment.</p>
+      <div class="settings-grid">
+        <div class="field"><label for="photos-mode">Comment</label><select id="photos-mode"><option value="insert">Insérer : diaporama placé dans le montage (la suite est décalée)</option><option value="overlay">Superposer : par-dessus la vidéo, le son continue</option></select></div>
+        <div class="field"><label for="photos-pos">Où</label><select id="photos-pos"><option value="start">Au début</option><option value="head">À la tête de lecture</option><option value="end">À la fin</option></select></div>
+        <div class="field"><label for="photos-dur">Durée de chaque photo</label><select id="photos-dur"><option value="2">2 secondes</option><option value="3">3 secondes</option><option value="4">4 secondes</option><option value="5">5 secondes</option><option value="8">8 secondes</option><option value="10">10 secondes</option></select></div>
+        <div class="field"><label for="photos-fit">Cadrage</label><select id="photos-fit"><option value="cover">Remplir l'écran (les bords peuvent être coupés)</option><option value="blur">Photo entière sur fond flouté (photos en hauteur)</option></select></div>
+        <div class="field" id="photos-move-wrap"><label for="photos-move">Mouvement</label><select id="photos-move"><option value="none">Fixe</option><option value="in">Zoom avant lent</option><option value="out">Zoom arrière lent</option><option value="alt">Zoom avant puis arrière (alterné)</option><option value="pan">Glissement doux</option></select></div>
+        <div class="field" id="photos-tr-wrap"><label for="photos-tr">Transition entre les photos</label><select id="photos-tr"></select></div>
+        <div class="field" id="photos-place-wrap"><label for="photos-place">Place à l'écran (superposer)</label><select id="photos-place"><option value="full">Plein écran</option><option value="tr">Coin en haut à droite</option><option value="tl">Coin en haut à gauche</option><option value="br">Coin en bas à droite</option><option value="bl">Coin en bas à gauche</option></select></div>
+      </div>
+      <div id="photos-music-wrap"><p id="photos-music-name" class="help">Sans musique (silence).</p><div class="actions"><button type="button" id="photos-music-pick">Choisir une musique…</button><button type="button" id="photos-music-clear">Sans musique</button></div></div>
+      <fieldset id="photos-targets-set"><legend>Timelines qui reçoivent le diaporama</legend><div id="photos-targets"></div></fieldset>
+      <p id="photos-summary" class="summary" aria-live="polite"></p>
+      <progress id="photos-progress" max="1" value="0" hidden aria-label="Création du diaporama"></progress>
+      <div class="actions"><button type="submit" value="ok" class="primary" id="photos-go">Insérer les photos</button><button type="submit" value="cancel" formnovalidate>Annuler</button></div>
+    </form>
+  </dialog>
+
   <dialog id="addkind-dialog" aria-labelledby="addkind-title">
     <form method="dialog">
       <h2 id="addkind-title">Que voulez-vous ajouter ?</h2>
@@ -1150,8 +1210,8 @@
       <fieldset>
         <legend>Transitions et fondus au noir</legend>
         <div class="settings-grid">
-          <div class="field"><label for="tr-kind">Transition aux coupes et passages insérés</label><select id="tr-kind"><option value="none">Coupe franche</option><option value="crossfade">Fondu enchaîné</option><option value="smooth">Coupe adoucie (saut d'image presque invisible, coupes seulement)</option><option value="black">Fondu au noir</option></select></div>
-          <div class="field"><label for="tr-at">Où</label><select id="tr-at"><option value="cuts">À chaque coupe et passage inséré</option><option value="inserts">Seulement autour des passages insérés</option></select></div>
+          <div class="field"><label for="tr-kind">Transition aux coupes et passages insérés</label><select id="tr-kind"><option value="none">Coupe franche</option><option value="crossfade">Fondu enchaîné</option><option value="smooth">Coupe adoucie (saut d'image presque invisible, coupes seulement)</option><option value="black">Fondu au noir</option><option value="xfade">Autre (choisie dans la bibliothèque de transitions)</option></select></div>
+          <div class="field"><label for="tr-at">Où</label><select id="tr-at"><option value="cuts">À chaque coupe et passage inséré</option><option value="onlycuts">Seulement aux coupes</option><option value="inserts">Seulement autour des passages insérés</option></select></div>
           <div class="field"><label for="tr-dur">Durée</label><select id="tr-dur"><option value="0.3">0,3 seconde</option><option value="0.5">0,5 seconde</option><option value="1">1 seconde</option><option value="1.5">1,5 seconde</option></select></div>
           <div class="field"><label for="fade-start">Fondu au noir de l'image au début</label><select id="fade-start"><option value="0">Aucun</option><option value="0.5">0,5 seconde</option><option value="1">1 seconde</option><option value="2">2 secondes</option></select></div>
           <div class="field"><label for="fade-end">Fondu au noir de l'image à la fin</label><select id="fade-end"><option value="0">Aucun</option><option value="0.5">0,5 seconde</option><option value="1">1 seconde</option><option value="2">2 secondes</option><option value="3">3 secondes</option></select></div>
@@ -1381,6 +1441,7 @@
 <script src="../../shared/changes.js"></script>
 <script src="../../shared/sync.js"></script>
 <script src="../../shared/subtitles.js"></script>
+<script src="../../shared/transitions.js"></script>
 <script src="icons.js"></script>
 <script src="layout.js"></script>
 <script src="manual-content.js"></script>

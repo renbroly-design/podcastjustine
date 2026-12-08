@@ -30,3 +30,36 @@ test('les erreurs de Google sont expliquées avec l’étape à refaire', () => 
   assert.match(yt.explain('redirect_uri_mismatch'), /Application de bureau/);
   assert.match(yt.explain('accessNotConfigured'), /YouTube Data API v3/);
 });
+
+test('transitions : une par jonction (réglage propre) ou par défaut, coupes adoucies inchangées', () => {
+  const VG = require('../../app/lib/post/video-graph');
+  const cut = { join: 'cut', sa: 12.5, len: 3 }, ins = { join: 'insert', sa: 4, len: 3 };
+  assert.deepStrictEqual(VG.joinSpec({ joinTr: { '12.50': { name: 'wipeleft', d: 1 } } }, cut, true), { name: 'wipeleft', d: 1 });
+  assert.strictEqual(VG.joinSpec({ joinTr: { '12.50': { name: 'none' } }, transition: { kind: 'crossfade', at: 'all' } }, cut, true), null);
+  assert.deepStrictEqual(VG.joinSpec({ transition: { kind: 'xfade', name: 'circleopen', at: 'all', dur: 0.75 } }, ins, true), { name: 'circleopen', d: 0.75 });
+  assert.strictEqual(VG.joinSpec({ transition: { kind: 'xfade', name: 'circleopen', at: 'onlycuts' } }, ins, true), null);
+  assert.deepStrictEqual(VG.joinSpec({ transition: { kind: 'crossfade', at: 'cuts', dur: 0.5 } }, cut, true), { name: 'fade', d: 0.5 }); // ancien réglage : partout
+  assert.deepStrictEqual(VG.joinSpec({ transition: { kind: 'smooth' } }, cut, true), { name: 'fade', d: 0.25 });
+  assert.strictEqual(VG.joinSpec({ transition: { kind: 'smooth' } }, ins, true), null);
+  const { TransitionLib } = require('../../shared/transitions');
+  for (const t of TransitionLib.all) assert.ok(VG.XFADE.has(t.id), `transition inconnue du moteur : ${t.id}`);
+});
+
+test('petit fondu du son sur une coupe marquée (af)', () => {
+  const { Engine } = require('../../app/lib/post/engine');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acc-af-'));
+  const f = path.join(dir, 'v.wav');
+  const { WavWriter } = require('../../app/lib/wav');
+  const x = new Float32Array(48000 * 4).fill(0.5);
+  const w = new WavWriter(f, 48000); w.write(0, x); w.close();
+  const e = new Engine({ resolvePath: (p) => p });
+  const tr = { id: 'a', path: f, file: f, gainDb: 0, silences: [] };
+  const raw = (cuts) => e.renderTrackRaw(tr, cuts, [], 0.9, 9600, 48000, true);
+  const plain = raw([{ s: 1, e: 2 }]);
+  const faded = raw([{ s: 1, e: 2, af: 0.06 }]);
+  // Juste avant la coupe (t = 0,995) puis juste après (t = 1,005 dans le montage) : le son est atténué.
+  assert.ok(Math.abs(plain[Math.round(0.095 * 48000)] - 0.5) < 0.01);
+  assert.ok(faded[Math.round(0.095 * 48000)] < 0.2, `avant la coupe : ${faded[Math.round(0.095 * 48000)]}`);
+  assert.ok(faded[Math.round(0.105 * 48000)] < 0.2, `après la coupe : ${faded[Math.round(0.105 * 48000)]}`);
+  assert.ok(Math.abs(faded[Math.round(0.03 * 48000)] - 0.5) < 0.01, 'loin de la coupe : inchangé');
+});

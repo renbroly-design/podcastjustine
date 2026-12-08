@@ -1714,6 +1714,8 @@ const PostUI = (() => {
       { id: 'vfx', label: "Effets de la vidéo (flou ou fond, retouches)…", enabled: has },
       { id: 'multicam', label: 'Montage multicaméra…', enabled: camList().length > 1 },
       { id: 'smooth-cuts', label: "Coupes adoucies (saut d'image presque invisible)", checked: (V().transition || {}).kind === 'smooth', enabled: has },
+      { id: 'transitions', label: `Bibliothèque de transitions… (${mod} + Alt + Maj + T)` },
+      { id: 'photos', label: `Insérer des photos… (${mod} + Alt + I)` },
     ];
     if (multicamOn()) {
       items.push({ type: 'separator' });
@@ -1808,6 +1810,8 @@ const PostUI = (() => {
       case 'shot-grid': addShot('grid'); break;
       case 'shot-remove': removeShot(); break;
       case 'dress': openDress(); break;
+      case 'transitions': openTransitions(); break;
+      case 'photos': openPhotos(); break;
       case 'add-banner': openOverlay('banner', null, true); break;
       case 'add-image': openOverlay('image', null, true); break;
       case 'add-pip': openOverlay('pip', null, true); break;
@@ -4030,10 +4034,297 @@ const PostUI = (() => {
       shots: useMc ? (mc.shots || []) : [], grid: useMc ? mc.cams : [],
       overlays: (v.overlays || []).map((o) => ({ ...o, kind: o.kind === 'pip' ? 'pip' : 'png', rel: o.kind === 'pip' ? undefined : (o.png || o.image) })),
       logo: v.logo && v.logo.on && v.logo.image ? { ...v.logo, rel: v.logo.image } : null,
-      transition: v.transition, fade: v.fade, speed: v.speed || [],
+      transition: v.transition, fade: v.fade, speed: v.speed || [], joinTr: joinTrMap(),
     };
     delete extra.multicam;
     return { ...out, ...extra };
+  }
+
+  // ---------- Insérer des photos (diaporama ou par-dessus la vidéo) ----------
+  const ph = { items: [], music: null };
+  async function composePhoto(it, fit) {
+    const im = await loadImage(it.url);
+    const cv = document.createElement('canvas');
+    cv.width = 1920; cv.height = 1080;
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 1920, 1080);
+    const cover = Math.max(1920 / im.width, 1080 / im.height), contain = Math.min(1920 / im.width, 1080 / im.height);
+    if (fit === 'blur') {
+      ctx.save(); ctx.filter = 'blur(40px) brightness(0.6)';
+      ctx.drawImage(im, (1920 - im.width * cover) / 2 - 40, (1080 - im.height * cover) / 2 - 40, im.width * cover + 80, im.height * cover + 80);
+      ctx.restore();
+      ctx.drawImage(im, (1920 - im.width * contain) / 2, (1080 - im.height * contain) / 2, im.width * contain, im.height * contain);
+    } else ctx.drawImage(im, (1920 - im.width * cover) / 2, (1080 - im.height * cover) / 2, im.width * cover, im.height * cover);
+    if (it.caption) {
+      ctx.font = '600 54px system-ui, -apple-system, "Segoe UI", sans-serif';
+      const w = Math.min(1700, ctx.measureText(it.caption).width + 80);
+      ctx.fillStyle = 'rgba(0,0,0,0.6)';
+      ctx.fillRect((1920 - w) / 2, 1080 - 150, w, 96);
+      ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(it.caption, 960, 1080 - 102, 1640);
+    }
+    return saveCanvas(cv, 'photo ' + it.name);
+  }
+  function renderPhotos() {
+    const ol = $('photos-list');
+    ol.textContent = '';
+    $('photos-empty').hidden = ph.items.length > 0;
+    ph.items.forEach((it, i) => {
+      const dId = `ph-desc-${i}`, cId = `ph-cap-${i}`;
+      const desc = el('input', { id: dId, type: 'text', maxlength: '300', value: it.desc || '', on: { input: (e) => { it.desc = e.target.value; } } });
+      const cap = el('input', { id: cId, type: 'text', maxlength: '80', value: it.caption || '', on: { input: (e) => { it.caption = e.target.value; } } });
+      const mv = (d) => { const j = i + d; if (j < 0 || j >= ph.items.length) return; [ph.items[i], ph.items[j]] = [ph.items[j], ph.items[i]]; renderPhotos(); announce(`« ${it.name} » en position ${j + 1} sur ${ph.items.length}.`); const b = Q(`#photos-list li:nth-child(${j + 1}) button`); if (b) b.focus(); };
+      const btn = (icn, label, fn) => { const b = el('button', { type: 'button', class: 'ib', 'data-icon': icn, 'aria-label': label, 'data-tip': label, on: { click: fn } }, el('span', { class: 'lbl', text: label })); return b; };
+      ol.appendChild(el('li', {},
+        el('img', { src: it.url, alt: '' }),
+        el('div', {},
+          el('p', { class: 'summary', text: `${i + 1}. ${it.name}` }),
+          el('div', { class: 'field' }, el('label', { for: dId, text: `Description de « ${it.name} » (pour l'audiodescription)` }), desc),
+          el('div', { class: 'field' }, el('label', { for: cId, text: 'Légende à l\'écran (facultatif)' }), cap)),
+        el('div', { class: 'actions' },
+          btn('chevron-left', `Monter « ${it.name} »`, () => mv(-1)),
+          btn('chevron-right', `Descendre « ${it.name} »`, () => mv(1)),
+          btn('trash-2', `Retirer « ${it.name} » de la liste`, () => { ph.items.splice(i, 1); renderPhotos(); announce(`« ${it.name} » retirée de la liste.`); }))));
+    });
+    decorate(ol);
+    updatePhotosUi();
+  }
+  function updatePhotosUi() {
+    const mode = $('photos-mode').value;
+    $('photos-place-wrap').hidden = mode !== 'overlay';
+    $('photos-move-wrap').hidden = mode !== 'insert';
+    $('photos-tr-wrap').hidden = mode !== 'insert';
+    $('photos-music-wrap').hidden = mode !== 'insert';
+    $('photos-targets-set').hidden = mode !== 'insert';
+    const n = ph.items.length, D = +$('photos-dur').value;
+    $('photos-go').disabled = !n;
+    $('photos-summary').textContent = !n ? 'Ajoutez au moins une photo.' : `${n} photo${n > 1 ? 's' : ''}, ${T.say(n * D)} : ${mode === 'insert' ? 'diaporama inséré (la suite est décalée)' : 'par-dessus la vidéo, rien n\'est décalé'} ${{ start: 'au début', head: `à ${T.say(playhead)}`, end: 'à la fin' }[$('photos-pos').value]}.`;
+  }
+  async function openPhotos() {
+    if (!project) { announce("Ouvrez d'abord un projet."); return; }
+    const pp = prefs.photos || {};
+    ph.items = []; ph.music = null;
+    $('photos-mode').value = pp.mode || 'insert'; $('photos-pos').value = pp.pos || 'head'; $('photos-dur').value = String(pp.dur || 4);
+    $('photos-fit').value = pp.fit || 'blur'; $('photos-move').value = pp.move || 'alt'; $('photos-place').value = pp.place || 'full';
+    const trSel = $('photos-tr'); trSel.textContent = '';
+    trSel.appendChild(el('option', { value: 'none', text: 'Coupe franche' }));
+    for (const t of TransitionLib.all.filter((x) => ['fade', 'fadeblack', 'dissolve', 'slideleft', 'smoothleft', 'wipeleft', 'circleopen', 'zoomin', 'coverleft', 'pixelize'].includes(x.id))) trSel.appendChild(el('option', { value: t.id, text: t.name }));
+    trSel.value = pp.tr || 'fade';
+    $('photos-music-name').textContent = 'Sans musique (silence).';
+    const box = $('photos-targets'); box.textContent = '';
+    for (const t of tracks().filter((x) => !T.isAnchored(x) && x.included !== false)) {
+      const cid = `ph-tg-${t.id}`;
+      box.appendChild(el('div', { class: 'field check' }, el('input', { type: 'checkbox', id: cid, value: t.id, checked: true }), el('label', { for: cid, text: `${t.name}${t.kind === 'video' ? ' (image et son)' : ' (son seulement)'}` })));
+    }
+    renderPhotos();
+    $('photos-dialog').showModal();
+    $('photos-add').focus();
+  }
+  async function confirmPhotos() {
+    const mode = $('photos-mode').value, pos = $('photos-pos').value, D = +$('photos-dur').value, fit = $('photos-fit').value;
+    prefs.photos = { mode, pos, dur: D, fit, move: $('photos-move').value, place: $('photos-place').value, tr: $('photos-tr').value };
+    savePrefs();
+    const items = ph.items.slice();
+    if (!items.length) return;
+    announce(`Préparation de ${items.length} photo${items.length > 1 ? 's' : ''}…`);
+    const comp = [];
+    for (const it of items) { const g = await composePhoto(it, mode === 'overlay' && $('photos-place').value !== 'full' ? 'cover' : fit); if (!g) { announce(`Photo « ${it.name} » illisible : ignorée.`, null, true); continue; } comp.push({ ...it, png: g.rel }); }
+    if (!comp.length) return;
+    const descs = comp.map((c, i) => ({ i, name: c.name, desc: c.desc || '' }));
+    if (mode === 'overlay') {
+      const startTl = pos === 'start' ? 0 : pos === 'end' ? Math.max(0, duration() - comp.length * D) : playhead;
+      const place = $('photos-place').value;
+      commit(`${comp.length} photo${comp.length > 1 ? 's' : ''} par-dessus la vidéo à ${T.say(startTl)}`, (p) => {
+        p.vfx = p.vfx || {};
+        const ovs = p.vfx.overlays || [];
+        comp.forEach((c, i) => {
+          const a = startTl + i * D, b = Math.min(duration(), a + D);
+          ovs.push({ id: 'ph' + Date.now().toString(36) + i, kind: 'image', image: c.png, s: sOf(a), e: sOf(b), pos: place === 'full' ? 'c' : place, userSize: place === 'full' ? 100 : 35, size: place === 'full' ? 100 : 35, fadeIn: 0.3, fadeOut: 0.3, opacity: 100, border: place !== 'full', desc: c.desc || '', photoName: c.name });
+        });
+        p.vfx.overlays = ovs;
+      }, { brief: 'Photos ajoutées.' });
+      return;
+    }
+    $('photos-progress').hidden = false;
+    const res = await studio.post.slideshow({ images: comp.map((c) => c.png), dur: D, movement: $('photos-move').value, transition: $('photos-tr').value, music: ph.music && ph.music.rel, name: comp.length === 1 ? comp[0].name : `Photos (${comp.length})` });
+    $('photos-progress').hidden = true;
+    if (!res.ok) { announce('Diaporama impossible : ' + res.message, null, true); return; }
+    const prep = await studio.post.insertPrepare(res.file);
+    if (!prep.ok) { announce('Insertion impossible : ' + prep.message, null, true); return; }
+    prep.track.name = comp.length === 1 ? `Photo : ${comp[0].name}` : `Photos (${comp.length})`;
+    prep.track.photos = descs;
+    const targets = [...document.querySelectorAll('#photos-targets input:checked')].map((c) => c.value);
+    doInsert(prep, { ...DEFAULT_INSERT, mode: 'insert', pos, fill: 'black', xfade: '0', targets: targets.length ? targets : undefined });
+  }
+  function initPhotos() {
+    $('photos-add').addEventListener('click', async () => {
+      const list = await studio.post.pickImages();
+      if (!list || !list.length) return;
+      for (const x of list) ph.items.push({ ...x, desc: '', caption: '' });
+      renderPhotos();
+      announce(`${list.length} photo${list.length > 1 ? 's' : ''} ajoutée${list.length > 1 ? 's' : ''}. Total : ${ph.items.length}.`);
+    });
+    for (const id of ['photos-mode', 'photos-pos', 'photos-dur']) $(id).addEventListener('change', updatePhotosUi);
+    $('photos-music-pick').addEventListener('click', async () => {
+      const r = await studio.post.insertPrepare();
+      if (!r || !r.ok) { if (r && !r.canceled) announce('Musique impossible : ' + r.message, null, true); return; }
+      if (r.isVideo) { announce('Choisissez un fichier audio (pas une vidéo) pour la musique.', null, true); return; }
+      ph.music = { rel: r.track.convertFrom || r.track.file, name: r.track.name };
+      $('photos-music-name').textContent = `Musique : ${r.track.name}.`;
+      announce(`Musique choisie : ${r.track.name}.`);
+    });
+    $('photos-music-clear').addEventListener('click', () => { ph.music = null; $('photos-music-name').textContent = 'Sans musique (silence).'; announce('Sans musique.'); });
+    $('photos-dialog').addEventListener('close', () => { if ($('photos-dialog').returnValue === 'ok') confirmPhotos(); focusBody(focusLane); });
+  }
+
+  // ---------- Bibliothèque de transitions ----------
+  // Réglage propre à une jonction : sur la coupe (c.vtr, clé = fin de la coupe) ou sur le passage
+  // inséré (g.trIn à son début, g.trOut à sa fin). Clé = instant de la jonction (temps du projet).
+  function joinTrMap() {
+    const m = {};
+    for (const c of project.cuts || []) if (c.vtr) m[(+c.e).toFixed(2)] = c.vtr;
+    for (const g of gaps()) { if (g.trIn) m[(+g.s).toFixed(2)] = g.trIn; if (g.trOut) m[(+g.e).toFixed(2)] = g.trOut; }
+    return m;
+  }
+  // Toutes les jonctions du montage, dans l'ordre : { kind: 'cut'|'in'|'out', t (montage), ref }.
+  function allJoins() {
+    const out = [];
+    for (const c of project.cuts || []) { const t = T.toTimeline(c.s, project.cuts).t; if (t > 0.01 && t < duration() - 0.01) out.push({ kind: 'cut', t, key: 'c' + c.s }); }
+    for (const g of gaps()) {
+      const tIn = T.toTimeline(g.s, project.cuts).t, tOut = T.toTimeline(g.e, project.cuts).t;
+      if (tIn > 0.01) out.push({ kind: 'in', t: tIn, key: 'gi' + g.id, name: gapName(g) });
+      if (tOut < duration() - 0.01) out.push({ kind: 'out', t: tOut, key: 'go' + g.id, name: gapName(g) });
+    }
+    return out.sort((a, b) => a.t - b.t);
+  }
+  const trl = { names: null };
+  function trTargets(where) {
+    const js = allJoins();
+    if (where === 'here') { let best = null; for (const j of js) if (!best || Math.abs(j.t - playhead) < Math.abs(best.t - playhead)) best = j; return best ? [best] : []; }
+    if (where === 'sel') { const r = selectionRange(); return r ? js.filter((j) => j.t >= r.a - 0.05 && j.t <= r.b + 0.05) : []; }
+    if (where === 'cuts') return js.filter((j) => j.kind === 'cut');
+    if (where === 'inserts') return js.filter((j) => j.kind !== 'cut');
+    return js;
+  }
+  function trJoinText(j) { return j.kind === 'cut' ? `la coupe à ${T.say(j.t)}` : j.kind === 'in' ? `l'entrée de « ${j.name} » (${T.say(j.t)})` : `la sortie de « ${j.name} » (${T.say(j.t)})`; }
+  function trlFill() {
+    const sel = $('trl-name');
+    const cur = sel.value || prefs.trLast || 'fade';
+    sel.textContent = '';
+    const ok = (id) => !trl.names || trl.names.includes(id);
+    const opt = (t, prefix) => el('option', { value: t.id, text: `${prefix || ''}${t.name} — ${t.desc}` });
+    const fav = (prefs.trFav || []).map((id) => TransitionLib.byId(id)).filter((t) => t && ok(t.id));
+    const rec = (prefs.trRecent || []).map((id) => TransitionLib.byId(id)).filter((t) => t && ok(t.id) && !fav.includes(t));
+    if (fav.length) { const g = el('optgroup', { label: 'Favorites' }); for (const t of fav) g.appendChild(opt(t, '★ ')); sel.appendChild(g); }
+    if (rec.length) { const g = el('optgroup', { label: 'Récentes' }); for (const t of rec.slice(0, 5)) g.appendChild(opt(t)); sel.appendChild(g); }
+    for (const f of TransitionLib.families) {
+      const items = f.items.filter((t) => ok(t.id));
+      if (!items.length) continue;
+      const g = el('optgroup', { label: f.family });
+      for (const t of items) g.appendChild(opt(t));
+      sel.appendChild(g);
+    }
+    sel.value = [...sel.options].some((o) => o.value === cur) ? cur : 'fade';
+  }
+  async function trlShow() {
+    const id = $('trl-name').value;
+    const t = TransitionLib.byId(id);
+    if (!t) return;
+    const isFav = (prefs.trFav || []).includes(id);
+    setIb($('trl-fav'), isFav ? 'Retirer des favorites' : 'Ajouter aux favorites');
+    $('trl-fav').setAttribute('aria-pressed', String(isFav));
+    $('trl-desc').textContent = `${t.family} › ${t.name} : ${t.desc}.`;
+    trlSummary();
+    const r = await studio.post.trPreview(id, +$('trl-dur').value);
+    if (r.ok && $('trl-name').value === id) { const v = $('trl-anim'); v.src = r.url; v.play().catch(() => {}); }
+  }
+  function trlSummary() {
+    const where = (document.querySelector('input[name="trl-where"]:checked') || {}).value || 'here';
+    const js = where === 'all' ? null : trTargets(where);
+    $('trl-summary').textContent = where === 'all' ? 'Transition par défaut du projet : toutes les jonctions sans réglage propre.'
+      : !js.length ? 'Aucune jonction à cet endroit.' : js.length === 1 ? `Jonction : ${trJoinText(js[0])}.` : `${js.length} jonctions concernées.`;
+  }
+  async function openTransitions() {
+    if (!project) { announce("Ouvrez d'abord un projet."); return; }
+    if (!trl.names) { try { trl.names = await studio.post.xfadeList(); if (!trl.names || !trl.names.length) trl.names = null; } catch (e) { trl.names = null; } }
+    trlFill();
+    $('trl-dur').value = String(prefs.trDur || 0.75);
+    const r = selectionRange();
+    $('trl-where-sel').disabled = !r;
+    const here = trTargets('here')[0];
+    $('trl-where-here-label').textContent = here ? `À la jonction la plus proche : ${trJoinText(here)}` : 'À la jonction la plus proche (aucune)';
+    $('trl-where-here').disabled = !here;
+    const w = prefs.trWhere && !(prefs.trWhere === 'sel' && !r) && !(prefs.trWhere === 'here' && !here) ? prefs.trWhere : (here ? 'here' : 'all');
+    for (const rb of document.querySelectorAll('input[name="trl-where"]')) rb.checked = rb.value === w;
+    $('trl-audio').checked = !!prefs.trAudio;
+    $('trl-dialog').showModal();
+    $('trl-name').focus();
+    trlShow();
+  }
+  function applyTransitions(remove) {
+    const id = $('trl-name').value;
+    const d = +$('trl-dur').value;
+    const where = (document.querySelector('input[name="trl-where"]:checked') || {}).value || 'here';
+    const audio = $('trl-audio').checked;
+    prefs.trLast = id; prefs.trDur = d; prefs.trWhere = where; prefs.trAudio = audio;
+    if (!remove) prefs.trRecent = [id, ...(prefs.trRecent || []).filter((x) => x !== id)].slice(0, 8);
+    savePrefs();
+    const name = TransitionLib.label(id);
+    const val = remove ? { name: 'none' } : { name: id, d };
+    if (where === 'all') {
+      commit(remove ? 'Transition par défaut retirée (coupe franche)' : `Transition par défaut : ${name} (${T.say(d)})`, (p) => {
+        p.vfx = p.vfx || {};
+        p.vfx.transition = remove ? { kind: 'none', at: 'cuts', dur: 0.5 } : { kind: 'xfade', name: id, at: 'all', dur: d };
+        if (audio && !remove) p.cuts = p.cuts.map((c) => ({ ...c, af: 0.06 }));
+        if (remove) p.cuts = p.cuts.map((c) => { const x = { ...c }; delete x.af; return x; });
+      }, { brief: 'Transition appliquée.' });
+      return;
+    }
+    const js = trTargets(where);
+    if (!js.length) { announce('Aucune jonction à cet endroit : rien n\'a changé.', null, true); return; }
+    const keys = new Set(js.map((j) => j.key));
+    commit(`${remove ? 'Coupe franche' : `Transition ${name} (${T.say(d)})`} : ${js.length === 1 ? trJoinText(js[0]) : `${js.length} jonctions`}`, (p) => {
+      p.cuts = p.cuts.map((c) => {
+        if (!keys.has('c' + c.s)) return c;
+        const x = { ...c, vtr: val };
+        if (audio && !remove) x.af = 0.06; else if (remove) delete x.af;
+        return x;
+      });
+      for (const g of p.gaps || []) { if (keys.has('gi' + g.id)) g.trIn = val; if (keys.has('go' + g.id)) g.trOut = val; }
+    }, { brief: 'Transition appliquée.' });
+  }
+  function initTransitions() {
+    $('trl-name').addEventListener('change', trlShow);
+    $('trl-dur').addEventListener('change', trlShow);
+    for (const rb of document.querySelectorAll('input[name="trl-where"]')) rb.addEventListener('change', trlSummary);
+    $('trl-fav').addEventListener('click', () => {
+      const id = $('trl-name').value;
+      const f = prefs.trFav || [];
+      prefs.trFav = f.includes(id) ? f.filter((x) => x !== id) : [id, ...f];
+      savePrefs();
+      announce(prefs.trFav.includes(id) ? `${TransitionLib.label(id)} ajoutée aux favorites.` : `${TransitionLib.label(id)} retirée des favorites.`);
+      trlFill(); $('trl-name').value = id; trlShow();
+    });
+    $('trl-real').addEventListener('click', () => {
+      const j = trTargets('here')[0];
+      if (!j) { announce('Aucune jonction près de la tête de lecture.'); return; }
+      const c = camList();
+      if (!c.length) { announce('Pas de vidéo dans le projet.'); return; }
+      // Aperçu calculé comme si la transition choisie était appliquée à cette jonction.
+      const spec = videoSpec(multicamOn() ? V().multicam.cams[0] : (c.find((x) => x.id === previewId) || c[0]).id, { multicam: true });
+      const key = (+T.toSource(j.t + 1e-4, project.cuts)).toFixed(2);
+      spec.joinTr = { ...(spec.joinTr || {}), [key]: { name: $('trl-name').value, d: +$('trl-dur').value } };
+      if (j.kind === 'in') { const g = gaps().find((x) => 'gi' + x.id === j.key); if (g) spec.joinTr[(+g.s).toFixed(2)] = spec.joinTr[key]; }
+      if (j.kind === 'out') { const g = gaps().find((x) => 'go' + x.id === j.key); if (g) spec.joinTr[(+g.e).toFixed(2)] = spec.joinTr[key]; }
+      if (j.kind === 'cut') { const c2 = (project.cuts || []).find((x) => 'c' + x.s === j.key); if (c2) spec.joinTr[(+c2.e).toFixed(2)] = spec.joinTr[key]; }
+      previewFive(spec, { at: Math.max(0, j.t - 2) });
+    });
+    $('trl-dialog').addEventListener('close', () => {
+      const rv = $('trl-dialog').returnValue;
+      $('trl-anim').pause();
+      if (rv === 'ok') applyTransitions(false); else if (rv === 'remove') applyTransitions(true);
+      focusBody(focusLane);
+    });
   }
 
   function effectsSummary(mainId, multicam) {
@@ -4106,8 +4397,9 @@ const PostUI = (() => {
     lastPreview = { spec, opts };
     if (!(await ensureMasks(masksNeeded(spec)))) return;
     const D = previewDur();
-    const t0 = Math.max(0, Math.min(playhead, duration() - 0.5));
+    const t0 = Math.max(0, Math.min(opts.at !== undefined ? opts.at : playhead, duration() - 0.5));
     const t1 = Math.min(duration(), t0 + D);
+    opts = { ...opts }; delete opts.at;
     announce(`Préparation de l'aperçu avec les effets (${D} secondes) : comptez environ ${Math.max(5, Math.round(D * 0.8))} secondes d'attente…`);
     const res = await studio.post.videoPreview({ video: spec, t0, t1, cuts: project.cuts, gaps: gaps(), height: 480, ...opts });
     if (!res.ok) { announce("Aperçu impossible : " + res.message, null, true); return; }
@@ -4454,7 +4746,7 @@ const PostUI = (() => {
     return {
       overlays: dressState.overlays,
       logo: { on: $('logo-on').checked, image: logoImage, pos: $('logo-pos').value, size: Math.max(3, Math.min(40, +$('logo-size').value || 10)), opacity: Math.max(10, Math.min(100, +$('logo-opacity').value || 80)) },
-      transition: { kind: $('tr-kind').value, at: $('tr-at').value, dur: +$('tr-dur').value },
+      transition: { kind: $('tr-kind').value, at: $('tr-at').value, dur: +$('tr-dur').value, ...($('tr-kind').value === 'xfade' ? { name: (V().transition || {}).name || 'fade' } : {}) },
       fade: { start: +$('fade-start').value, end: +$('fade-end').value },
     };
   }
@@ -5023,12 +5315,29 @@ const PostUI = (() => {
     refreshTextSoon();
     announce(say);
   }
+  function photoDescriptions() {
+    const out = [];
+    for (const t of tracks()) {
+      if (!t.photos || !t.photos.length) continue;
+      const g = gaps().find((x) => x.clipId === t.id);
+      const t0 = g ? T.toTimeline(g.s, project.cuts).t : 0;
+      const each = g ? (g.e - g.s) / t.photos.length : 0;
+      t.photos.forEach((p, i) => out.push({ t: t0 + i * each, name: p.name, desc: p.desc }));
+    }
+    for (const o of V().overlays || []) if (o.photoName) out.push({ t: T.toTimeline(o.s, project.cuts).t, name: o.photoName, desc: o.desc });
+    return out.sort((a, b) => a.t - b.t);
+  }
   async function exportText(kind) {
     const names = $('txt-names').checked;
     prefs.txt = { names }; savePrefs();
     const title = (project.exportMeta && project.exportMeta.title) || defaultTitle();
     let text, ext = kind;
-    if (kind === 'txt') text = ST.text(ST.words(project, trObj(), { trackIds: project.tracks.filter((t) => t.included !== false && !t.ad).map((t) => t.id), dropFillers: true }), { title });
+    if (kind === 'txt') {
+      text = ST.text(ST.words(project, trObj(), { trackIds: project.tracks.filter((t) => t.included !== false && !t.ad).map((t) => t.id), dropFillers: true }), { title });
+      // Descriptions des photos insérées (à lire aussi pour l'audiodescription).
+      const ph = photoDescriptions();
+      if (ph.length) text += `\n\nPhotos (descriptions)\n${ph.map((x) => `[${T.clock(x.t)}] ${x.name}${x.desc ? ' : ' + x.desc : ''}`).join('\n')}\n`;
+    }
     else { const cues = subtitleCues({ names }); text = kind === 'srt' ? ST.srt(cues) : ST.vtt(cues); }
     const dir = exportPrefs().dirMode === 'custom' ? exportPrefs().dir : null;
     const r = await studio.post.writeText(dir, kind === 'txt' ? `${title} - texte` : `${title} - sous-titres`, ext, text);
@@ -5413,6 +5722,8 @@ const PostUI = (() => {
     initTextEdit();
     initTemplates();
     initYouTube();
+    initTransitions();
+    initPhotos();
     window.__postOutputId = config.outputId || '';
     window.__postMicId = config.micId || '';
     initTabs();

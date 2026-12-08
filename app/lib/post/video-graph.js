@@ -189,7 +189,8 @@ function camChain(G, v, cam, p, W, H, fps) {
     const g1 = G.label(), m0 = G.label();
     G.add(`[${gd}]format=gray[${g1}]`);
     G.add(`[${mi}:v]trim=start=${num(mstart)}:duration=${num(len * k + 0.1)},setpts=${pts}${padStart ? `,tpad=start_mode=clone:start_duration=${num(padStart)}` : ''},scale=${cw}:${ch}:flags=bicubic,fps=${fps},format=gray,tmix=frames=3:weights='1 2 1',lut=y='clip((val-${thr})*1.6+128\\,0\\,255)'[${m0}]`);
-    G.add(`[${m0}][${g1}]guided=radius=${radius}:eps=0.0009:mode=fast:sub=4:guidance=on,gblur=sigma=${num(sigma)},format=gbrp[${mk}]`);
+    // Ordre des entrées de « guided » : d'abord l'image qui guide, puis le masque à affiner.
+    G.add(`[${g1}][${m0}]guided=radius=${radius}:eps=0.001:mode=fast:sub=2:guidance=on,gblur=sigma=${num(sigma)},format=gbrp[${mk}]`);
     G.add(`[${bgv}][${fg}][${mk}]maskedmerge,format=yuv420p[${out}]`);
     cur = out;
   }
@@ -266,58 +267,60 @@ function pieceChain(G, v, p, W, H, fps, CW) {
   return out;
 }
 
+// Transitions disponibles (filtre « xfade » de FFmpeg), par familles, comme dans Premiere Pro.
+const XFADE = new Set(['fade', 'fadeblack', 'fadewhite', 'fadegrays', 'dissolve', 'distance', 'wipeleft', 'wiperight', 'wipeup', 'wipedown',
+  'wipetl', 'wipetr', 'wipebl', 'wipebr', 'slideleft', 'slideright', 'slideup', 'slidedown', 'smoothleft', 'smoothright', 'smoothup', 'smoothdown',
+  'coverleft', 'coverright', 'coverup', 'coverdown', 'revealleft', 'revealright', 'revealup', 'revealdown', 'circleopen', 'circleclose',
+  'circlecrop', 'rectcrop', 'horzopen', 'horzclose', 'vertopen', 'vertclose', 'diagtl', 'diagtr', 'diagbl', 'diagbr', 'hlslice', 'hrslice',
+  'vuslice', 'vdslice', 'radial', 'zoomin', 'squeezeh', 'squeezev', 'pixelize', 'hblur', 'hlwind', 'hrwind', 'vuwind', 'vdwind']);
+
+// Transition d'une jonction : réglage propre à cette jonction (v.joinTr, clé = instant de la
+// jonction dans le temps du projet), sinon la transition par défaut du projet.
+function joinSpec(v, p, withTransitions) {
+  if (!withTransitions || !p.join) return null;
+  const own = v.joinTr && v.joinTr[(+p.sa).toFixed(2)];
+  if (own) return own.name === 'none' || !XFADE.has(own.name) ? null : { name: own.name, d: Math.max(0.1, Math.min(2, +own.d || 0.5)) };
+  const t = v.transition;
+  if (!t || !t.kind || t.kind === 'none') return null;
+  if (t.kind === 'smooth') return p.join === 'cut' ? { name: 'fade', d: Math.min(0.4, +t.dur || 0.25) } : null;
+  // « cuts » (ancien réglage) = à chaque coupe ET passage inséré ; « onlycuts » = coupes seulement.
+  const at = t.at || 'inserts';
+  if (!(at === 'all' || at === 'cuts' || (at === 'onlycuts' && p.join === 'cut') || (at === 'inserts' && p.join === 'insert'))) return null;
+  const name = t.kind === 'crossfade' ? 'fade' : t.kind === 'black' ? 'fadeblack' : t.kind === 'xfade' && XFADE.has(t.name) ? t.name : null;
+  return name ? { name, d: Math.max(0.1, Math.min(2, +t.dur || 0.5)) } : null;
+}
+
 // Assemble les morceaux (avec transitions éventuelles) en un flux W×H.
 function assemble(G, v, pieces, W, H, fps, withTransitions = true, CW = 0) {
-  const tr0 = withTransitions && v.transition && v.transition.kind && v.transition.kind !== 'none' ? v.transition : null;
-  // « Coupe adoucie » : fondu enchaîné très court aux coupes seulement, pour que le saut
-  // d'image d'une coupe au milieu d'une phrase filmée se voie à peine.
-  const smooth = tr0 && tr0.kind === 'smooth';
-  const tr = smooth ? { kind: 'crossfade', dur: Math.min(0.4, +tr0.dur || 0.25), at: 'cuts' } : tr0;
-  const d = tr ? Math.max(0.1, Math.min(2, +tr.dur || 0.5)) : 0;
-  const wants = (p) => tr && p.join && (smooth ? p.join !== 'insert' : (tr.at === 'all' || tr.at === 'cuts' ? true : p.join === 'insert'));
-  // Groupes séparés par les jonctions avec transition.
+  // Groupes séparés par les jonctions qui ont une transition (chacune avec la sienne).
   const groups = [[]];
+  const bounds = [];
   pieces.forEach((p, i) => {
-    if (i > 0 && wants(p) && p.len > d && pieces[i - 1].len > d) groups.push([]);
+    const sp = i > 0 ? joinSpec(v, p, withTransitions) : null;
+    if (sp && p.len > sp.d && pieces[i - 1].len > sp.d) { groups.push([]); bounds.push(sp); }
     groups[groups.length - 1].push(p);
   });
-  const h = d / 2;
-  if (tr && tr.kind === 'crossfade') {
-    groups.forEach((g, gi) => {
-      if (gi > 0) g[0].extL = h;
-      if (gi < groups.length - 1) g[g.length - 1].extR = h;
-    });
-  }
-  const glabels = groups.map((g, gi) => {
+  groups.forEach((g, gi) => {
+    if (gi > 0) g[0].extL = bounds[gi - 1].d / 2;
+    if (gi < groups.length - 1) g[g.length - 1].extR = bounds[gi].d / 2;
+  });
+  const glabels = groups.map((g) => {
     const labels = g.map((p) => pieceChain(G, v, p, W, H, fps, CW));
     let l = labels[0];
     if (labels.length > 1) { l = G.label('g'); G.add(`${labels.map((x) => `[${x}]`).join('')}concat=n=${labels.length}:v=1:a=0[${l}]`); }
-    if (tr && tr.kind === 'black' && groups.length > 1) {
-      const L = g.reduce((s, p) => s + p.len, 0);
-      const fx = [];
-      if (gi > 0) fx.push(`fade=t=in:st=0:d=${num(h)}`);
-      if (gi < groups.length - 1) fx.push(`fade=t=out:st=${num(L - h)}:d=${num(h)}`);
-      const o = G.label('g');
-      G.add(`[${l}]${fx.join(',')}[${o}]`);
-      l = o;
-    }
-    if (tr && tr.kind === 'crossfade' && groups.length > 1) { const o = G.label('g'); G.add(`[${l}]settb=AVTB,fps=${fps}[${o}]`); l = o; }
+    if (groups.length > 1) { const o = G.label('g'); G.add(`[${l}]settb=AVTB,fps=${fps}[${o}]`); l = o; }
     return { l, len: g.reduce((s, p) => s + p.len + (p.extL || 0) + (p.extR || 0), 0) };
   });
   if (glabels.length === 1) return glabels[0].l;
-  if (tr && tr.kind === 'crossfade') {
-    let cur = glabels[0].l, R = glabels[0].len;
-    for (let i = 1; i < glabels.length; i++) {
-      const o = G.label('x');
-      G.add(`[${cur}][${glabels[i].l}]xfade=transition=fade:duration=${num(d)}:offset=${num(R - d)}[${o}]`);
-      R = R + glabels[i].len - d;
-      cur = o;
-    }
-    return cur;
+  let cur = glabels[0].l, R = glabels[0].len;
+  for (let i = 1; i < glabels.length; i++) {
+    const { name, d } = bounds[i - 1];
+    const o = G.label('x');
+    G.add(`[${cur}][${glabels[i].l}]xfade=transition=${name}:duration=${num(d)}:offset=${num(R - d)}[${o}]`);
+    R = R + glabels[i].len - d;
+    cur = o;
   }
-  const o = G.label('g');
-  G.add(`${glabels.map((g) => `[${g.l}]`).join('')}concat=n=${glabels.length}:v=1:a=0[${o}]`);
-  return o;
+  return cur;
 }
 
 // Position horizontale de la personne (0 à 1 dans l'image composée W×H), pour chaque instant.
@@ -513,4 +516,4 @@ function inputArgs(inputs, total) {
   return args;
 }
 
-module.exports = { buildGraph, buildPieces, inputArgs, adjFilters, camSize, reframeCommands, outRanges, layout };
+module.exports = { XFADE, joinSpec, buildGraph, buildPieces, inputArgs, adjFilters, camSize, reframeCommands, outRanges, layout };

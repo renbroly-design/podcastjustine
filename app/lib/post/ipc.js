@@ -349,6 +349,43 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
   ipcMain.handle('post:ytConnect', async () => {
     try { const r = await YT.connect(); return { ok: true, ...r, ...YT.status() }; } catch (err) { return fail(err, 'connexion à YouTube'); }
   });
+  // ---------- Bibliothèque de transitions ----------
+  // Transitions reconnues par le FFmpeg de cet ordinateur (les plus récentes peuvent manquer).
+  let xfadeNames = null;
+  ipcMain.handle('post:xfadeList', () => {
+    if (!xfadeNames) {
+      const r = require('node:child_process').spawnSync(require('./ffmpeg').ffmpegPath(), ['-hide_banner', '-h', 'filter=xfade'], { encoding: 'utf8' });
+      const txt = String(r.stdout || '') + String(r.stderr || '');
+      xfadeNames = [...txt.matchAll(/^\s{5,}([a-z]+)\s+-?\d+\s/gm)].map((m) => m[1]);
+    }
+    return xfadeNames;
+  });
+  // Petit aperçu animé d'une transition (2,5 s, deux images de test), gardé en cache.
+  ipcMain.handle('post:trPreview', async (_e, name, d) => {
+    try {
+      if (!/^[a-z]+$/.test(name)) throw new Error('Transition inconnue.');
+      const dur = Math.max(0.25, Math.min(2, +d || 0.75));
+      const dir = path.join(app.getPath('userData'), 'transitions-apercu');
+      fs.mkdirSync(dir, { recursive: true });
+      const out = path.join(dir, `${name}-${dur}.mp4`);
+      if (!fs.existsSync(out)) {
+        const tot = 1 + dur + 1;
+        const a = `smptebars=s=480x270:r=25:d=${tot},drawbox=x=40:y=95:w=400:h=80:c=black@0.55:t=fill,drawtext=text='A':fontsize=64:fontcolor=white:x=(w-tw)/2:y=(h-th)/2`;
+        const b = `testsrc2=s=480x270:r=25:d=${tot},drawbox=x=40:y=95:w=400:h=80:c=black@0.55:t=fill,drawtext=text='B':fontsize=64:fontcolor=white:x=(w-tw)/2:y=(h-th)/2`;
+        let r = require('node:child_process').spawnSync(require('./ffmpeg').ffmpegPath(), ['-hide_banner', '-nostdin', '-y', '-f', 'lavfi', '-i', a, '-f', 'lavfi', '-i', b,
+          '-filter_complex', `[0][1]xfade=transition=${name}:duration=${dur}:offset=1,format=yuv420p`, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26', '-movflags', '+faststart', out], { encoding: 'utf8' });
+        if (r.status !== 0) {
+          // FFmpeg sans police (drawtext) : même aperçu, sans les lettres A et B.
+          const a2 = a.split(',drawbox')[0], b2 = b.split(',drawbox')[0];
+          r = require('node:child_process').spawnSync(require('./ffmpeg').ffmpegPath(), ['-hide_banner', '-nostdin', '-y', '-f', 'lavfi', '-i', a2, '-f', 'lavfi', '-i', b2,
+            '-filter_complex', `[0][1]xfade=transition=${name}:duration=${dur}:offset=1,format=yuv420p`, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26', '-movflags', '+faststart', out], { encoding: 'utf8' });
+        }
+        if (r.status !== 0) throw new Error('aperçu impossible pour cette transition.');
+      }
+      return { ok: true, url: pathToFileURL(out).href };
+    } catch (err) { return fail(err, 'aperçu de transition'); }
+  });
+
   ipcMain.handle('post:ytConnectCancel', () => { YT.cancelConnect(); return true; });
   ipcMain.handle('post:ytDisconnect', () => { YT.disconnect(); plog('youtube : déconnecté'); return YT.status(); });
   ipcMain.handle('post:ytPickVideo', async () => {
@@ -645,6 +682,72 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
     for (let i = 2; fs.existsSync(dest) && fs.statSync(dest).size !== fs.statSync(src).size; i++) dest = path.join(dir, `${base} ${i}${ext}`);
     if (!fs.existsSync(dest)) fs.copyFileSync(src, dest);
     return { rel: P.relTo(current, dest), name: path.basename(src), url: pathToFileURL(dest).href };
+  });
+  // Plusieurs photos d'un coup (diaporama) : copiées dans « images » du projet.
+  ipcMain.handle('post:pickImages', async () => {
+    if (!current) return [];
+    const r = await dialog.showOpenDialog(win(), { title: 'Choisir des photos', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'heic'] }] });
+    if (r.canceled) return [];
+    const dir = path.join(path.dirname(current), 'images');
+    fs.mkdirSync(dir, { recursive: true });
+    return r.filePaths.map((src) => {
+      const ext = path.extname(src), base = path.basename(src, ext);
+      let dest = path.join(dir, base + ext);
+      for (let i = 2; fs.existsSync(dest) && fs.statSync(dest).size !== fs.statSync(src).size; i++) dest = path.join(dir, `${base} ${i}${ext}`);
+      if (!fs.existsSync(dest)) fs.copyFileSync(src, dest);
+      return { rel: P.relTo(current, dest), name: base, url: pathToFileURL(dest).href };
+    });
+  });
+  // Diaporama : images déjà composées (1920 × 1080), durée par photo, mouvement, transition entre
+  // les photos, musique facultative (sinon silence). Fichier MP4 rangé dans « insertions ».
+  ipcMain.handle('post:slideshow', async (e, o) => {
+    try {
+      if (!current) throw new Error('Aucun projet ouvert.');
+      const imgs = (o.images || []).map((r) => P.trackPath(current, r));
+      if (!imgs.length) throw new Error('Aucune photo.');
+      const D = Math.max(1, Math.min(60, +o.dur || 4));
+      const fps = 30;
+      const tr = /^[a-z]+$/.test(o.transition || '') && o.transition !== 'none' ? o.transition : null;
+      const td = tr ? Math.min(1, D / 3) : 0;
+      const args = ['-hide_banner', '-nostdin', '-y'];
+      for (const f of imgs) args.push('-loop', '1', '-framerate', String(fps), '-t', String(D + td), '-i', f);
+      const total = imgs.length * D + td;
+      const lines = [];
+      imgs.forEach((_, i) => {
+        const frames = Math.round((D + td) * fps);
+        const mv = o.movement || 'none';
+        const zin = `zoompan=z='1+0.12*on/${frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1920x1080:fps=${fps}`;
+        const zout = `zoompan=z='1.12-0.12*on/${frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1920x1080:fps=${fps}`;
+        const pan = `zoompan=z='1.1':x='(iw-iw/zoom)*on/${frames}':y='ih/2-(ih/zoom/2)':d=1:s=1920x1080:fps=${fps}`;
+        const move = mv === 'in' ? zin : mv === 'out' ? zout : mv === 'pan' ? pan : (i % 2 ? zout : zin);
+        const chain = mv === 'none' ? `scale=1920:1080,setsar=1,fps=${fps}` : `scale=3840:2160,${move},setsar=1`;
+        lines.push(`[${i}:v]${chain},format=yuv420p,trim=duration=${D + td},setpts=PTS-STARTPTS,settb=AVTB,fps=${fps}[p${i}]`);
+      });
+      let cur = 'p0', R = D + td;
+      for (let i = 1; i < imgs.length; i++) {
+        if (tr) { lines.push(`[${cur}][p${i}]xfade=transition=${tr}:duration=${td}:offset=${(R - td).toFixed(3)}[x${i}]`); R = R + D; }
+        else { lines.push(`[${cur}][p${i}]concat=n=2:v=1:a=0[x${i}]`); R = R + D + td; }
+        cur = `x${i}`;
+      }
+      lines.push(`[${cur}]trim=duration=${total.toFixed(3)},format=yuv420p[vout]`);
+      let ai = imgs.length;
+      if (o.music) { args.push('-i', path.isAbsolute(o.music) ? o.music : P.trackPath(current, o.music)); lines.push(`[${ai}:a]atrim=duration=${total.toFixed(3)},afade=t=out:st=${Math.max(0, total - 1.5).toFixed(3)}:d=1.5,aresample=48000[aout]`); }
+      else { args.push('-f', 'lavfi', '-t', total.toFixed(3), '-i', 'anullsrc=r=48000:cl=stereo'); lines.push(`[${ai}:a]anull[aout]`); }
+      const dir = path.join(path.dirname(current), 'insertions');
+      fs.mkdirSync(dir, { recursive: true });
+      const safe = String(o.name || 'Photos').replace(/[\\/:*?"<>|]/g, '-').slice(0, 60);
+      const out = path.join(dir, `${safe} - ${Date.now().toString(36)}.mp4`);
+      args.push('-filter_complex', lines.join(';'), '-map', '[vout]', '-map', '[aout]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', out);
+      await new Promise((resolve, reject) => {
+        const p = require('node:child_process').spawn(require('./ffmpeg').ffmpegPath(), args, { stdio: ['ignore', 'ignore', 'pipe'] });
+        let err = '';
+        p.stderr.on('data', (d) => { err = (err + d).slice(-3000); const m = /time=(\d+):(\d+):([\d.]+)/.exec(String(d)); if (m && !e.sender.isDestroyed()) e.sender.send('post:progress', 'photos', Math.min(1, (+m[1] * 3600 + +m[2] * 60 + +m[3]) / total), ''); });
+        p.on('close', (code) => (code === 0 ? resolve() : reject(new Error('FFmpeg : ' + err.split('\n').filter(Boolean).slice(-2).join(' / ')))));
+        p.on('error', reject);
+      });
+      plog(`diaporama créé : ${path.basename(out)} (${imgs.length} photo(s), ${total.toFixed(1)} s)`);
+      return { ok: true, file: out };
+    } catch (err) { return fail(err, 'diaporama'); }
   });
   ipcMain.handle('post:saveGraphic', (_e, name, bytes) => {
     if (!current) return null;

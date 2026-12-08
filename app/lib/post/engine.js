@@ -111,6 +111,18 @@ class Engine {
         const n = Math.min(frames - startI, Math.round((p.s1 - p.s0) * rate));
         if (n <= 0 || startI < 0) continue;
         const x = this.readPiece(track, p, n, rate, bypass);
+        // Petit fondu du son de part et d'autre d'une coupe qui le demande (bibliothèque de transitions).
+        const cin = (cuts || []).find((c) => c.af && Math.abs(c.e - g.src0) < 1e-4);
+        const cout = (cuts || []).find((c) => c.af && Math.abs(c.s - g.src1) < 1e-4);
+        if (cin || cout) {
+          for (let i = 0; i < n; i++) {
+            const s = p.s0 + i / rate;
+            let gn = 1;
+            if (cin && s < g.src0 + cin.af) gn = Math.max(0, (s - g.src0) / cin.af);
+            if (cout && s > g.src1 - cout.af) gn = Math.min(gn, Math.max(0, (g.src1 - s) / cout.af));
+            if (gn < 1) x[i] *= gn;
+          }
+        }
         // Fondus d'une piste ancrée (insertion, superposition, fondu enchaîné).
         if (anchored && (track.fadeIn || track.fadeOut)) {
           for (let i = 0; i < n; i++) {

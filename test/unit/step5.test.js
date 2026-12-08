@@ -172,6 +172,15 @@ test('Multicaméra, grille, retouches, ralenti, transitions, image fixe avec zoo
   j = await runJob(q, { ...job, video: sm });
   assert.strictEqual(j.state, 'done', j.message);
   assert.ok(j.results[0].ok, `durée ${j.results[0].duration}`);
+  // Bibliothèque de transitions : une transition propre à chaque jonction (balayage à la coupe,
+  // cercle à l'entrée du passage inséré), durée inchangée.
+  const cutEnd = job.cuts[0].e;
+  const own = { ...job.video, transition: null, overlays: [], logo: null, fade: null, joinTr: { [(+cutEnd).toFixed(2)]: { name: 'wipeleft', d: 0.4 }, [(+gaps[0].s).toFixed(2)]: { name: 'circleopen', d: 0.5 } } };
+  const gOwn = JSON.stringify(VG.buildGraph(own, { t0: 0, t1: 7, cuts: job.cuts, gaps }));
+  assert.ok(/xfade=transition=wipeleft/.test(gOwn) && /xfade=transition=circleopen/.test(gOwn), 'les deux transitions sont dans le graphe');
+  j = await runJob(q, { ...job, video: own });
+  assert.strictEqual(j.state, 'done', j.message);
+  assert.ok(j.results[0].ok, `durée ${j.results[0].duration}`);
   // Les morceaux suivent bien la caméra choisie à chaque instant.
   const pieces = VG.buildPieces(job.video, { t0: 0, t1: 7, cuts: job.cuts, gaps });
   const kinds = pieces.map((x) => x.kind + (x.cam ? ':' + x.cam : ''));

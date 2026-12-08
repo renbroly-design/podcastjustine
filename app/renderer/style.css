@@ -325,3 +325,15 @@ body.lanes-compact .lanes { gap: .25rem; }
 .chef-cmds li { margin: .25rem 0; }
 .chef-ask { display: flex; gap: .4rem; margin-top: .5rem; }
 .chef-ask input { flex: 1; }
+
+/* Bibliothèque de transitions */
+.trl-grid { display: grid; grid-template-columns: minmax(16rem, 1fr) minmax(14rem, 1fr); gap: .8rem; align-items: start; }
+.trl-grid select[size] { width: 100%; min-height: 16rem; }
+.trl-anim { width: 100%; max-width: 360px; aspect-ratio: 16 / 9; background: #000; border-radius: 6px; }
+@media (max-width: 640px) { .trl-grid { grid-template-columns: 1fr; } }
+
+/* Insérer des photos */
+.photos-list { list-style: none; padding: 0; margin: .4rem 0; display: grid; gap: .5rem; max-height: 22rem; overflow: auto; }
+.photos-list li { display: grid; grid-template-columns: 96px 1fr auto; gap: .6rem; align-items: start; border: 1px solid var(--border); border-radius: 6px; padding: .4rem; }
+.photos-list img { width: 96px; height: 54px; object-fit: cover; border-radius: 4px; background: #000; }
+.photos-list .field { margin: 0 0 .3rem; }
