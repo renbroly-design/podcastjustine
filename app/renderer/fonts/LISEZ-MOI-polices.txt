@@ -1,0 +1,12 @@
+Polices libres incluses dans À contre clichés Studio (studios de miniature et de générique).
+Toutes sous licence SIL Open Font License 1.1 (https://openfontlicense.org), issues de Google Fonts
+(https://github.com/google/fonts) : libres d'usage, y compris commercial, et de redistribution avec le logiciel.
+
+- Montserrat — The Montserrat Project Authors
+- Anton — The Anton Project Authors
+- Bebas Neue — Dharma Type
+- Poppins — Indian Type Foundry
+- Playfair Display — The Playfair Project Authors
+- Pacifico — The Pacifico Project Authors
+- Caveat — The Caveat Project Authors
+- Lexend — The Lexend Project Authors

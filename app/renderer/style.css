@@ -337,3 +337,17 @@ body.lanes-compact .lanes { gap: .25rem; }
 .photos-list li { display: grid; grid-template-columns: 96px 1fr auto; gap: .6rem; align-items: start; border: 1px solid var(--border); border-radius: 6px; padding: .4rem; }
 .photos-list img { width: 96px; height: 54px; object-fit: cover; border-radius: 4px; background: #000; }
 .photos-list .field { margin: 0 0 .3rem; }
+
+/* Studios de miniature et de générique */
+dialog.studio { width: min(1280px, 96vw); }
+.studio-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(16rem, 1fr); gap: .8rem; align-items: start; }
+.studio-stage { background: repeating-conic-gradient(#444 0 25%, #555 0 50%) 0 0 / 20px 20px; border-radius: 6px; padding: .4rem; }
+.studio-canvas { width: 100%; height: auto; max-height: 60vh; object-fit: contain; display: block; margin: 0 auto; touch-action: none; }
+.studio-canvas:focus-visible { outline: 3px solid #00a2ff; outline-offset: 2px; }
+.studio-side select[size] { width: 100%; }
+.studio-props { max-height: 46vh; overflow: auto; }
+.studio-props fieldset { margin: .3rem 0; }
+.studio-tools { flex-wrap: wrap; }
+.studio-mini { display: flex; gap: .6rem; align-items: flex-start; flex-wrap: wrap; }
+.studio-mini canvas { border-radius: 8px; box-shadow: 0 0 0 1px var(--border); }
+@media (max-width: 900px) { .studio-grid { grid-template-columns: 1fr; } }

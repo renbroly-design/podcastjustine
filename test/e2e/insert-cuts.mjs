@@ -51,7 +51,7 @@ const generique = mk(join(src, 'Generique.mov'), 30, 'rgbtestsrc');
 
 const userData = join(tmp, 'config', 'A contre cliche Studio');
 fs.mkdirSync(userData, { recursive: true });
-fs.writeFileSync(join(userData, 'reglages.json'), JSON.stringify({ recordingsDir: recDir, hostName: 'Justine', notesSeen: 'post-production-2026-12-c' }));
+fs.writeFileSync(join(userData, 'reglages.json'), JSON.stringify({ recordingsDir: recDir, hostName: 'Justine', notesSeen: 'post-production-2026-12-d' }));
 
 const app = spawn(join(root, 'node_modules/electron/dist/electron'), ['.', '--no-sandbox', '--remote-debugging-port=9336'], { cwd: root, env: { ...process.env, XDG_CONFIG_HOME: join(tmp, 'config') }, stdio: 'ignore' });
 let electron;

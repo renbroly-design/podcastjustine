@@ -349,6 +349,93 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
   ipcMain.handle('post:ytConnect', async () => {
     try { const r = await YT.connect(); return { ok: true, ...r, ...YT.status() }; } catch (err) { return fail(err, 'connexion à YouTube'); }
   });
+  // ---------- Studios de miniature et de générique ----------
+  // Personne détourée (fond retiré) sur une image : même IA locale que le flou d'arrière-plan.
+  ipcMain.handle('post:cutout', async (e, file) => {
+    try {
+      if (!current) throw new Error('Aucun projet ouvert.');
+      const src = path.isAbsolute(file) ? file : P.trackPath(current, file);
+      const dir = path.join(path.dirname(current), '.cache', 'detourage', String(Date.now().toString(36)));
+      fs.mkdirSync(dir, { recursive: true });
+      const vid = path.join(dir, 'image.mkv');
+      const ffp = require('./ffmpeg').ffmpegPath();
+      const cp = require('node:child_process');
+      let r = cp.spawnSync(ffp, ['-hide_banner', '-nostdin', '-y', '-loop', '1', '-i', src, '-t', '0.5', '-r', '25', '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '12', vid], { encoding: 'utf8' });
+      if (r.status !== 0) throw new Error('image illisible.');
+      const info = media.probe(vid);
+      const m = await require('./segmenter').createMask(vid, dir, { w: info.video.w, h: info.video.h, duration: 0.5 }, () => {});
+      const out = path.join(path.dirname(current), 'graphismes', `detoure-${Date.now().toString(36)}.png`);
+      fs.mkdirSync(path.dirname(out), { recursive: true });
+      // Le masque est affiné sur l'image (filtre guidé), puis sert de transparence.
+      r = cp.spawnSync(ffp, ['-hide_banner', '-nostdin', '-y', '-i', src, '-i', m.file, '-filter_complex',
+        `[0:v]scale=trunc(iw/2)*2:trunc(ih/2)*2,format=rgb24,split[c][g0];[g0]format=gray[g];[1:v]trim=start=0.2,setpts=PTS-STARTPTS,scale=trunc(${info.video.w}/2)*2:trunc(${info.video.h}/2)*2:flags=bicubic,format=gray,lut=y='clip((val-128)*1.6+128\\,0\\,255)'[m0];[g][m0]guided=radius=6:eps=0.001:guidance=on,gblur=sigma=1[m];[c][m]alphamerge,format=rgba`,
+        '-frames:v', '1', out], { encoding: 'utf8' });
+      if (r.status !== 0) throw new Error('détourage impossible.');
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch (err) { /* cache */ }
+      return { ok: true, rel: P.relTo(current, out), url: pathToFileURL(out).href };
+    } catch (err) { return fail(err, 'détourage'); }
+  });
+  // Image finale d'un studio (JPG ou PNG) dans « Exports », sous une taille maximale.
+  ipcMain.handle('post:saveExport', (_e, name, ext, bytes) => {
+    if (!current) return { ok: false, message: 'Aucun projet ouvert.' };
+    const dir = path.join(path.dirname(current), 'Exports');
+    fs.mkdirSync(dir, { recursive: true });
+    const { uniqueFile } = require('./export');
+    const out = uniqueFile(dir, String(name || 'image').replace(/[\\/:*?"<>|]/g, '-').slice(0, 90), ext === 'png' ? 'png' : 'jpg');
+    fs.writeFileSync(out, Buffer.from(bytes));
+    plog(`image enregistrée : ${path.basename(out)}`);
+    return { ok: true, file: out, url: pathToFileURL(out).href };
+  });
+  // Générique animé : la vidéo dessinée dans la fenêtre (WebM) + musique et bruitages placés.
+  ipcMain.handle('post:creditsRender', async (_e, o) => {
+    try {
+      const ffp = require('./ffmpeg').ffmpegPath();
+      const dir = path.join(app.getPath('userData'), 'generiques');
+      fs.mkdirSync(dir, { recursive: true });
+      const tmp = path.join(app.getPath('temp'), `acc-generique-${Date.now().toString(36)}.webm`);
+      fs.writeFileSync(tmp, Buffer.from(o.webm));
+      const safe = String(o.name || 'Générique').replace(/[\\/:*?"<>|]/g, '-').slice(0, 60);
+      let out = path.join(dir, `${safe}.mp4`);
+      for (let i = 2; fs.existsSync(out); i++) out = path.join(dir, `${safe} ${i}.mp4`);
+      const D = Math.max(0.5, +o.dur || 5);
+      const args = ['-hide_banner', '-nostdin', '-y', '-i', tmp];
+      const parts = [];
+      let n = 1;
+      const abs = (f) => (path.isAbsolute(f) ? f : current ? P.trackPath(current, f) : f);
+      if (o.music && o.music.file) {
+        args.push('-i', abs(o.music.file));
+        const fi = +o.music.fadeIn || 0, fo = +o.music.fadeOut || 0;
+        parts.push(`[${n}:a]atrim=duration=${D.toFixed(3)},volume=${Math.pow(10, (+o.music.gainDb || 0) / 20).toFixed(3)}${fi ? `,afade=t=in:d=${fi}` : ''}${fo ? `,afade=t=out:st=${Math.max(0, D - fo).toFixed(3)}:d=${fo}` : ''},aresample=48000,aformat=channel_layouts=stereo[a${n}]`);
+        n++;
+      }
+      for (const s of o.sounds || []) {
+        if (!s.file) continue;
+        args.push('-i', abs(s.file));
+        const ms = Math.max(0, Math.round((+s.at || 0) * 1000));
+        parts.push(`[${n}:a]volume=${Math.pow(10, (+s.gainDb || 0) / 20).toFixed(3)},aresample=48000,aformat=channel_layouts=stereo,adelay=${ms}|${ms}${+s.fadeOut ? `,afade=t=out:st=${Math.max(0, (+s.dur || 2) - s.fadeOut + ms / 1000).toFixed(3)}:d=${s.fadeOut}` : ''}[a${n}]`);
+        n++;
+      }
+      args.push('-f', 'lavfi', '-t', D.toFixed(3), '-i', 'anullsrc=r=48000:cl=stereo');
+      parts.push(`[${n}:a]anull[a${n}]`);
+      const labels = Array.from({ length: n }, (_, i) => `[a${i + 1}]`).join('');
+      parts.push(`${labels}amix=inputs=${n}:normalize=0:duration=longest,atrim=duration=${D.toFixed(3)}[aout]`);
+      parts.push(`[0:v]fps=30,scale=${o.w || 1920}:${o.h || 1080},format=yuv420p,tpad=stop_mode=clone:stop_duration=1,trim=duration=${D.toFixed(3)}[vout]`);
+      args.push('-filter_complex', parts.join(';'), '-map', '[vout]', '-map', '[aout]', '-c:v', 'libx264', '-preset', 'medium', '-crf', '17', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', out);
+      const r = require('node:child_process').spawnSync(ffp, args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+      try { fs.unlinkSync(tmp); } catch (err) { /* rien */ }
+      if (r.status !== 0) throw new Error('FFmpeg : ' + String(r.stderr).split('\n').filter(Boolean).slice(-2).join(' / '));
+      // Le projet du studio est gardé à côté, pour rouvrir et modifier le générique.
+      fs.writeFileSync(out.replace(/\.mp4$/, '.studio.json'), JSON.stringify(o.doc || {}, null, 1));
+      const info = media.probe(out);
+      const list = (config.get('generiques', []) || []).filter((g) => fs.existsSync(g.file) && g.id !== o.replaceId);
+      const item = { id: o.replaceId || 'g' + Date.now().toString(36), name: o.name || 'Générique', file: out, isVideo: true, duration: info.duration, settings: { mode: 'insert', fadeIn: '0', fadeOut: '0', xfade: '0' }, studio: out.replace(/\.mp4$/, '.studio.json') };
+      config.set({ generiques: [...list, item] });
+      plog(`générique créé dans le studio : ${item.name} (${info.duration.toFixed(1)} s)`);
+      return { ok: true, item, file: out };
+    } catch (err) { return fail(err, 'générique'); }
+  });
+  ipcMain.handle('post:readJsonFile', (_e, f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (err) { return null; } });
+
   // ---------- Bibliothèque de bruitages (sons CC0 livrés, téléchargés ou importés) ----------
   const SFX = require('../sfx');
   const sfx = SFX.create({
@@ -756,7 +843,7 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
       const td = tr ? Math.min(1, D / 3) : 0;
       const args = ['-hide_banner', '-nostdin', '-y'];
       for (const f of imgs) args.push('-loop', '1', '-framerate', String(fps), '-t', String(D + td), '-i', f);
-      const total = imgs.length * D + td;
+      const total = imgs.length * D; // chaque photo dure D (la transition empiète sur la suivante)
       const lines = [];
       imgs.forEach((_, i) => {
         const frames = Math.round((D + td) * fps);
@@ -847,7 +934,7 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
     if (!current) return { ok: false, message: 'Aucun projet ouvert.' };
     try {
       const v = resolveVideo(current, req.video);
-      const built = VG.buildGraph({ ...v, fade: null, transition: null }, { t0: req.t0, t1: req.t0 + 0.5, cuts: req.cuts, gaps: req.gaps }, { outH: 720, noTransitions: true });
+      const built = VG.buildGraph({ ...v, fade: null, transition: null }, { t0: req.t0, t1: req.t0 + 0.5, cuts: req.cuts, gaps: req.gaps }, { outH: req.outH || 720, noTransitions: true });
       const dir = req.dir || path.join(path.dirname(current), 'Exports');
       fs.mkdirSync(dir, { recursive: true });
       const { uniqueFile } = require('./export');

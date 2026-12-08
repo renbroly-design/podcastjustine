@@ -112,7 +112,7 @@ try {
   await page.waitForFunction(() => document.querySelector('#notes-dialog').open, { timeout: 15000, polling: 200 });
   check(/Post-production/.test(await page.$eval('#notes-content', (d) => d.textContent)), 'Nouveautés affichées au premier lancement');
   await page.$eval('#notes-dialog form button[value="close"]', (b) => b.click());
-  check(JSON.parse(fs.readFileSync(join(userData, 'reglages.json'), 'utf8')).notesSeen === 'post-production-2026-12-c', 'Nouveautés marquées comme vues (plus affichées ensuite)');
+  check(JSON.parse(fs.readFileSync(join(userData, 'reglages.json'), 'utf8')).notesSeen === 'post-production-2026-12-d', 'Nouveautés marquées comme vues (plus affichées ensuite)');
   await click('#tab-post');
   await wait(() => !document.querySelector('#post-panel').hidden);
   check(true, 'Onglet Post-production affiché');

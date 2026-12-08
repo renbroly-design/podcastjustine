@@ -8,7 +8,7 @@ const Help = (() => {
   const norm = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
   const isMac = navigator.platform.startsWith('Mac');
   let api = null; // { runAction, announce }
-  const NOTES_ID = 'post-production-2026-12-c';
+  const NOTES_ID = 'post-production-2026-12-d';
 
   // ---------- Manuel ----------
   let manIndex = 0;

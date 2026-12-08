@@ -2,7 +2,7 @@
 // annuler / rétablir, menus contextuels, réglages mémorisés. Tout est utilisable au clavier
 // et au lecteur d'écran (VoiceOver, NVDA) ; chaque action existe en bouton, en menu et en
 // menu contextuel.
-/* global studio, Timeline, AutoSync, Layout, icon, Changes, Keys, Help */
+/* global studio, Timeline, AutoSync, Layout, icon, Changes, Keys, Help, TransitionLib, Studios */
 /* exported PostUI */
 
 const PostUI = (() => {
@@ -1735,7 +1735,9 @@ const PostUI = (() => {
       { id: 'speed', label: 'Ralenti ou accéléré sur la sélection…', enabled: !!r && has },
       { type: 'separator' },
       { id: 'video-preview', label: `Aperçu avec les effets (${previewDur()} s) à la tête de lecture…`, enabled: has },
-      { id: 'thumbnail', label: 'Miniature YouTube à la tête de lecture…', enabled: has },
+      { id: 'thumb-studio', label: `Studio de miniature (YouTube, Shorts, TikTok, Instagram)… (${mod} + Alt + N)` },
+      { id: 'credits-studio', label: `Studio de générique (animé, musique, bruitages)… (${mod} + Alt + G)` },
+      { id: 'thumbnail', label: 'Miniature YouTube rapide à la tête de lecture…', enabled: has },
       { id: 'audiogram', label: 'Créer un audiogramme…' },
     );
     return items;
@@ -1814,6 +1816,8 @@ const PostUI = (() => {
       case 'dress': openDress(); break;
       case 'transitions': openTransitions(); break;
       case 'photos': openPhotos(); break;
+      case 'thumb-studio': openThumbStudio(); break;
+      case 'credits-studio': openCreditsStudio(); break;
       case 'sfx': openSfx(); break;
       case 'add-banner': openOverlay('banner', null, true); break;
       case 'add-image': openOverlay('image', null, true); break;
@@ -2138,7 +2142,7 @@ const PostUI = (() => {
     $('yt-captions').disabled = !transcripts.size;
     $('yt-captions').checked = transcripts.size > 0 && !(prefs.youtube && prefs.youtube.captions === false);
     $('yt-captions-label').textContent = transcripts.size ? "Envoyer les sous-titres (d'après la transcription)" : "Envoyer les sous-titres (transcrivez d'abord : menu Texte › Transcrire)";
-    $('yt-thumb').value = '';
+    $('yt-thumb').value = yt.presetThumb || '';
     $('yt-result').textContent = '';
     $('yt-open').hidden = true;
     $('yt-progress').hidden = true;
@@ -3646,6 +3650,7 @@ const PostUI = (() => {
         el('div', { class: 'actions' },
           quick('start', 'Insérer au début'), quick('head', 'Insérer à la tête de lecture'), quick('end', 'Insérer à la fin'),
           el('button', { type: 'button', text: 'Autres réglages…', 'aria-label': `Insérer ${g.name} avec d'autres réglages`, on: { click: () => { $('lib-dialog').close(); openInsert({ libId: g.id }); } } }),
+          g.studio ? el('button', { type: 'button', text: 'Modifier dans le Studio de générique', 'aria-label': `Modifier ${g.name} dans le Studio de générique`, on: { click: () => { $('lib-dialog').close(); openCreditsStudio(g); } } }) : null,
           el('button', { type: 'button', text: 'Retirer', 'aria-label': `Retirer ${g.name} de la bibliothèque`, on: { click: async () => { renderLibrary(await studio.post.libRemove(g.id)); announce(`« ${g.name} » retiré de la bibliothèque.`); } } }))));
     }
   }
@@ -3970,6 +3975,7 @@ const PostUI = (() => {
     for (const elx of document.querySelectorAll('#ins-form input, #ins-form select')) elx.addEventListener('change', updateInsertUi);
     $('ins-dialog').addEventListener('close', () => { if ($('ins-dialog').returnValue === 'ok') confirmInsert(); else focusBody(focusLane); });
     $('lib-add').addEventListener('click', addToLibrary);
+    $('lib-studio').addEventListener('click', () => { $('lib-dialog').close(); openCreditsStudio('new'); });
     $('addkind-dialog').addEventListener('close', () => {
       const rv = $('addkind-dialog').returnValue;
       if (rv === 'insert') openInsert();
@@ -4045,6 +4051,56 @@ const PostUI = (() => {
     };
     delete extra.multicam;
     return { ...out, ...extra };
+  }
+
+  // ---------- Studios de miniature et de générique ----------
+  let studios = null;
+  function studioApi() {
+    return {
+      el, decorate,
+      announce: (m, urgent) => announce(m, null, !!urgent),
+      beep,
+      prefs: () => prefs,
+      setPref: (k, v) => { prefs[k] = v; savePrefs(); },
+      title: () => (project && project.exportMeta && project.exportMeta.title) || (project ? defaultTitle() : ''),
+      durText: () => { const d = Math.round(duration()); const h = Math.floor(d / 3600), m = Math.floor((d % 3600) / 60), sec = d % 60; return `${h ? h + ':' + String(m).padStart(2, '0') : m}:${String(sec).padStart(2, '0')}`; },
+      // Image de la vidéo à la tête de lecture, en 1080 lignes, avec les effets (flou, couleurs…).
+      frameAt: async () => {
+        const c = camList();
+        if (!c.length) { announce('Pas de vidéo dans le projet.', null, true); return null; }
+        const mc = multicamOn();
+        const spec = videoSpec(mc ? V().multicam.cams[0] : (c.find((x) => x.id === previewId) || c[0]).id, { multicam: mc, aspect: '16:9', resolution: '1080' });
+        spec.overlays = []; spec.logo = null;
+        if (!(await ensureMasks(masksNeeded(spec)))) return null;
+        const res = await studio.post.thumbnail({ video: spec, t0: playhead, cuts: project.cuts, gaps: gaps(), outH: 1080, name: `image ${T.clock(playhead).replace(/:/g, '-')}` });
+        if (!res.ok) { announce('Image impossible : ' + res.message, null, true); return null; }
+        return { file: res.file, url: res.url };
+      },
+      // Vidéo de l'épisode à la tête de lecture (fond du générique).
+      videoAt: async () => {
+        const c = camList();
+        if (!c.length) return null;
+        const t = c.find((x) => x.id === previewId) || c[0];
+        const m = videoMedia.get(t.id);
+        if (!m || !m.proxyUrl) return null;
+        return { url: m.proxyUrl, t0: T.fileTime(t, T.toSource(playhead, project.cuts), gaps(), m.duration) || 0 };
+      },
+      useForYouTube: (file) => { yt.presetThumb = file; },
+      closed: () => focusBody(focusLane),
+    };
+  }
+  function getStudios() {
+    if (!studios) studios = { thumb: Studios.create('thumb', studioApi()), credits: Studios.create('credits', studioApi()) };
+    return studios;
+  }
+  async function openThumbStudio() { if (!project) { announce("Ouvrez d'abord un projet."); return; } await getStudios().thumb.open(); }
+  async function openCreditsStudio(item) {
+    if (!project) { announce("Ouvrez d'abord un projet."); return; }
+    if (item && item.studio) {
+      const d = await studio.post.readJsonFile(item.studio);
+      if (d) { await getStudios().credits.open({ doc: { ...d, name: item.name }, replaceId: item.id }); return; }
+    }
+    await getStudios().credits.open(item === 'new' ? { doc: null } : {});
   }
 
   // ---------- Bibliothèque de bruitages ----------
@@ -5905,7 +5961,7 @@ const PostUI = (() => {
     init, menu, undo, redo, showTab, setOutput, SHORTCUTS, keymap, setKey, resetKeys, runKey, FIXED_KEYS,
     isActive: () => active,
     // Pour les tests automatiques.
-    _test: { addFiles, run: (a, id) => runAction(a, id), setPref: (k, v) => { prefs[k] = v; savePrefs(); }, appendPick, setPlayhead: (t) => setPlayhead(t, false) },
+    _test: { addFiles, run: (a, id) => runAction(a, id), photosAdd: (list) => { for (const x of list) ph.items.push({ ...x, desc: x.desc || '', caption: x.caption || '' }); renderPhotos(); }, setPref: (k, v) => { prefs[k] = v; savePrefs(); }, appendPick, setPlayhead: (t) => setPlayhead(t, false) },
     _state: () => ({ project, playhead, sel, focusLane, history: { index: history.index, labels: history.stack.map((s) => s.label) }, analyses: [...analyses.entries()].map(([k, a]) => [k, !!(a && a.meta)]) }),
   };
 })();

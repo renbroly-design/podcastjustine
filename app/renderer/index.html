@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob: file:; media-src 'self' blob: mediastream: file:; connect-src 'self' https: wss: http://localhost:* ws://localhost:*; worker-src 'self' blob:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob: file:; media-src 'self' blob: mediastream: file:; connect-src 'self' https: wss: http://localhost:* ws://localhost:*; worker-src 'self' blob:; font-src 'self' file: data:">
 <title>À contre clichés Studio</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -918,6 +918,7 @@
     <div class="field"><label for="lib-new-name">Nom du nouveau générique</label><input id="lib-new-name" type="text" maxlength="80" placeholder="Générique de début"></div>
     <div class="actions">
       <button type="button" id="lib-add">Ajouter un générique…</button>
+      <button type="button" id="lib-studio">Créer un générique dans le Studio…</button>
       <form method="dialog"><button class="primary">Fermer</button></form>
     </div>
   </dialog>
@@ -1484,6 +1485,7 @@
 <script src="../../shared/assistant-search.js"></script>
 <script src="help.js"></script>
 <script src="assistant.js"></script>
+<script src="studios.js"></script>
 <script src="post.js"></script>
 <script src="app.js"></script>
 </body>
