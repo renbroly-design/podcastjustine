@@ -158,7 +158,9 @@ function create({ store, fetch, openExternal, log = () => {} }) {
         const n = Math.min(CHUNK, size - sent);
         const buf = Buffer.alloc(n);
         fs.readSync(fd, buf, 0, n, sent);
-        const r = await fetch(where, { method: 'PUT', headers: { authorization: `Bearer ${await token()}`, 'content-length': String(n), 'content-range': `bytes ${sent}-${sent + n - 1}/${size}` }, body: buf });
+        // Pas d'en-tête « content-length » : Chromium (net.fetch d'Electron) le calcule lui-même et
+        // refuse la requête s'il est donné (net::ERR_INVALID_ARGUMENT, signalé par Justine le 09/12).
+        const r = await fetch(where, { method: 'PUT', headers: { authorization: `Bearer ${await token()}`, 'content-range': `bytes ${sent}-${sent + n - 1}/${size}` }, body: buf });
         if (r.status === 308) {
           const range = r.headers.get('range');
           sent = range ? Number(range.split('-')[1]) + 1 : sent + n;

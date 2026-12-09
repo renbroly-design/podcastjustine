@@ -84,3 +84,32 @@ test('bruitages : catalogue BigSoundBank lu dans la page, recherche en français
   assert.strictEqual(lib.search('applaudissements')[0].id, '0012');
   assert.strictEqual(lib.search('clap', 'MINE')[0].name, 'Clap');
 });
+
+test('envoi YouTube : aucun en-tête interdit par Chromium (net::ERR_INVALID_ARGUMENT), envoi par morceaux complet', async () => {
+  const FORBIDDEN = ['content-length', 'host', 'connection', 'transfer-encoding', 'keep-alive', 'expect', 'te', 'upgrade', 'trailer'];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acc-ytup-'));
+  const f = path.join(dir, 'episode.mp4');
+  fs.writeFileSync(f, Buffer.alloc(9 * 1024 * 1024 + 123, 7)); // plus d'un morceau de 8 Mo
+  const calls = [];
+  let got = 0;
+  const fakeFetch = async (url, opts = {}) => {
+    const h = Object.keys(opts.headers || {}).map((k) => k.toLowerCase());
+    const bad = h.filter((k) => FORBIDDEN.includes(k));
+    if (bad.length) throw new Error('net::ERR_INVALID_ARGUMENT (' + bad.join(', ') + ')');
+    calls.push([opts.method || 'GET', url]);
+    const res = (status, json, headers = {}) => ({ status, ok: status >= 200 && status < 300, json: async () => json, text: async () => JSON.stringify(json), headers: { get: (k) => headers[k.toLowerCase()] || null } });
+    if (/oauth2|token/.test(url)) return res(200, { access_token: 'jeton', expires_in: 3600 });
+    if (opts.method === 'POST' && /uploadType=resumable/.test(url)) return res(200, {}, { location: 'https://upload.example/session' });
+    if (opts.method === 'PUT') {
+      got += opts.body.length;
+      const size = fs.statSync(f).size;
+      return got < size ? res(308, {}, { range: `bytes=0-${got - 1}` }) : res(200, { id: 'abc123' });
+    }
+    return res(200, {});
+  };
+  const yt = YT.create({ store: { get: () => ({ clientId: '1-x.apps.googleusercontent.com', clientSecret: 'GOCSPX-xxxxxxxxxxxxxxxxxxxx', refreshToken: 'r' }), set() {} }, fetch: fakeFetch, openExternal() {}, log() {} });
+  const r = await yt.upload({ file: f, title: 'Essai', privacy: 'private' });
+  assert.strictEqual(r.id, 'abc123');
+  assert.strictEqual(got, fs.statSync(f).size);
+  assert.ok(calls.filter(([m]) => m === 'PUT').length >= 2, 'envoyé en plusieurs morceaux');
+});
