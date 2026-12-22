@@ -8,7 +8,7 @@ const Help = (() => {
   const norm = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
   const isMac = navigator.platform.startsWith('Mac');
   let api = null; // { runAction, announce }
-  const NOTES_ID = 'post-production-2026-12-d';
+  const NOTES_ID = 'post-production-2026-12-e';
 
   // ---------- Manuel ----------
   let manIndex = 0;
@@ -75,7 +75,7 @@ const Help = (() => {
     'vo-dialog': 'post-inserer', 'fx-dialog': 'post-traiter', 'dn-dialog': 'post-traiter', 'sync-dialog': 'post-traiter',
     'kick-dialog': 'invitation', 'pkg-dialog': 'post-ouvrir', 'cmd-dialog': 'aide', 'keys-dialog': 'aide', 'notes-dialog': 'aide', 'shortcuts-dialog': 'aide', 'setup-dialog': 'installation',
     'chef-dialog': 'assistant', 'tpl-dialog': 'post-modeles', 'yt-dialog': 'post-youtube',
-    'ts-dialog': 'studio-miniature', 'gs-dialog': 'studio-generique', 'trl-dialog': 'transitions', 'photos-dialog': 'photos', 'sfx-dialog': 'bruitages', 'addkind-dialog': 'post-inserer',
+    'ts-dialog': 'studio-miniature', 'gs-dialog': 'studio-generique', 'trl-dialog': 'transitions', 'vfl-dialog': 'effets-video', 'afl-dialog': 'effets-audio', 'photos-dialog': 'photos', 'sfx-dialog': 'bruitages', 'addkind-dialog': 'post-inserer',
     'post-settings-dialog': 'post-fenetre', 'post-changes-dialog': 'post-timelines', 'post-append-dialog': 'post-ouvrir',
   };
   function contextSection() {
@@ -131,7 +131,7 @@ const Help = (() => {
       if (v.startsWith('key:')) PostUI.runKey(v.slice(4)); else api.runAction(v);
     }, 50);
   }
-  const ACTION_HELP = (a) => (/^post:(templates)/.test(a) ? 'post-modeles' : /^post:(youtube)/.test(a) ? 'post-youtube' : /^post:(clip|cut-fillers|toggle-text-edit|panel:text)/.test(a) ? 'post-texte-montage' : a === 'assistant' ? 'assistant' : /^post:(vfx|multicam|shot|dress|add-|card|credits|speed|video-preview|thumbnail|audiogram|export-video)/.test(a) ? 'video'
+  const ACTION_HELP = (a) => (/^post:(vfx-lib|vfx-posed)/.test(a) ? 'effets-video' : /^post:(afx-lib|afx-posed|afx-track)/.test(a) ? 'effets-audio' : /^post:(templates)/.test(a) ? 'post-modeles' : /^post:(youtube)/.test(a) ? 'post-youtube' : /^post:(clip|cut-fillers|toggle-text-edit|panel:text)/.test(a) ? 'post-texte-montage' : a === 'assistant' ? 'assistant' : /^post:(vfx|multicam|shot|dress|add-|card|credits|speed|video-preview|thumbnail|audiogram|export-video)/.test(a) ? 'video'
     : /^post:(transcribe|text|find|export-srt|export-txt|voiceover-ad)/.test(a) ? 'texte' : /^post:(insert|library|voiceover)/.test(a) ? 'post-inserer'
       : /^post:(fx|sync|denoise|compare)/.test(a) ? 'post-traiter' : /^post:export/.test(a) ? 'post-export-son' : /^(key:|post:)/.test(a) ? 'post-clavier'
         : /record|pause/.test(a) ? 'enregistrer' : /link|chat|mute/.test(a) ? 'invitation' : 'aide');
@@ -221,6 +221,13 @@ const Help = (() => {
   // ---------- Nouveautés ----------
   const NOTES_HTML = `
     <h3>Nouveau dans cette version</h3>
+    <ul><li><strong>Menu Effets</strong> : trois bibliothèques bien séparées, Transitions, Effets vidéo et Effets audio (aussi dans le menu contextuel › Effets).</li>
+    <li><strong>Bibliothèque d'effets vidéo</strong> (Cmd/Ctrl + Alt + Maj + V), comme dans After Effects : couleurs et looks, styles (VHS, glitch, dessin…), flou, mouvements de caméra (zoom lent, coup de zoom, tremblement), lumière, arrêt sur image, cadres, effets 3D ; sur toute l'image, seulement la personne ou seulement le fond ; intensité, apparition et disparition progressives, préréglages, liste des effets posés.</li>
+    <li><strong>Éléments animés et titres 3D</strong> : flammes, feux d'artifice, étincelles, confettis, neige, pluie, fumée, bulles, cœurs, étoiles, paillettes, même derrière la personne ; titre en relief qui arrive en tournant.</li>
+    <li><strong>Bibliothèque d'effets audio</strong> (Cmd/Ctrl + Alt + Maj + A) : téléphone, radio, talkie-walkie, mégaphone, robot, voix plus grave ou plus aiguë, écho, réverbérations, sous l'eau, à travers un mur, voix lointaine, distorsion, vieux disque, 8 bits, trémolo, chorus, son à l'envers ; écoute avant d'appliquer.</li>
+    <li><strong>Transitions 3D</strong> : cube, carte qui se retourne ou bascule, porte, page qui se tourne.</li>
+    <li>Envoi sur YouTube réparé (erreur « net::ERR_INVALID_ARGUMENT »).</li></ul>
+    <h3>Dans la version précédente</h3>
     <ul><li><strong>Studio de miniature</strong> (menu Vidéo, Cmd/Ctrl + Alt + N) : une miniature pour YouTube, Shorts, le podcast YouTube, TikTok et Instagram, créée une fois et déclinée dans chaque format. Textes avec effets, photos et logo incrustés, personne détourée avec contour façon autocollant, formes, flèches, émojis, retouches, zones à respecter, aperçu comme sur la plateforme, contrôle de lisibilité, 3 versions à comparer, charte du podcast, modèles.</li>
     <li><strong>Studio de générique</strong> (Cmd/Ctrl + Alt + G, ou dans la bibliothèque de génériques) : générique animé (apparition de chaque élément, mot par mot, logo, générique qui défile), fond couleur, image ou extrait de l'épisode, musique et bruitages ; enregistré dans la bibliothèque et modifiable ensuite.</li>
     <li><strong>Bibliothèque de transitions</strong> (Cmd/Ctrl + Alt + Maj + T) : une cinquantaine de transitions classées par familles, une par jonction, avec aperçu animé, favorites et petit fondu du son.</li>

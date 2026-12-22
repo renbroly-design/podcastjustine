@@ -35,7 +35,7 @@ const userData = join(tmp, 'config', 'A contre cliche Studio');
 fs.mkdirSync(join(userData, 'bruitages', 'SWSH'), { recursive: true });
 tone(join(userData, 'bruitages', 'SWSH', '1796.wav'), 1, 880);
 fs.writeFileSync(join(userData, 'bruitages', 'catalogue.json'), JSON.stringify({ sounds: [{ id: '1796', name: 'Whoosh #4', cat: 'SWSH', file: join('SWSH', '1796.wav'), source: 'BigSoundBank' }] }));
-fs.writeFileSync(join(userData, 'reglages.json'), JSON.stringify({ recordingsDir: recDir, hostName: 'Justine', notesSeen: 'post-production-2026-12-d' }));
+fs.writeFileSync(join(userData, 'reglages.json'), JSON.stringify({ recordingsDir: recDir, hostName: 'Justine', notesSeen: 'post-production-2026-12-e' }));
 
 const app = spawn(join(root, 'node_modules/electron/dist/electron'), ['.', '--no-sandbox', '--remote-debugging-port=9337', '--autoplay-policy=no-user-gesture-required'], { cwd: root, env: { ...process.env, XDG_CONFIG_HOME: join(tmp, 'config') }, stdio: 'ignore' });
 let electron;

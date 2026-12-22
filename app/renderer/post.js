@@ -117,7 +117,7 @@ const PostUI = (() => {
       roomTone: a && a.meta ? a.meta.roomTone : null,
       variant: t.variant, variants: t.variants, denoise: t.denoise || [],
       anchor: T.isAnchored(t) ? t.anchor : undefined, offset: t.offset || 0,
-      fadeIn: t.fadeIn || 0, fadeOut: t.fadeOut || 0, duck: t.duck, fx: t.fx,
+      fadeIn: t.fadeIn || 0, fadeOut: t.fadeOut || 0, duck: t.duck, fx: t.fx, afx: t.afx || [],
     };
   }
   function duration() { return project ? T.duration(sourceDuration(), project.cuts) : 0; }
@@ -1675,7 +1675,7 @@ const PostUI = (() => {
           { id: 'preview', label: "Voir cette vidéo dans l'aperçu" },
           { id: 'mix-audio', label: 'Son de la vidéo dans la timeline générale', checked: !!t.mixAudio },
           { id: 'export-track', label: `Exporter la vidéo « ${t.name} »…` },
-        ] : [{ id: 'ad-toggle', label: "Piste d'audiodescription (exportée à part)", checked: !!t.ad }, { id: 'export-track', label: `Exporter ${t.name} seule…` }]),
+        ] : [{ id: 'afx-track', label: `Effet audio sur ${t.name}…` }, { id: 'ad-toggle', label: "Piste d'audiodescription (exportée à part)", checked: !!t.ad }, { id: 'export-track', label: `Exporter ${t.name} seule…` }]),
         { id: 'exclude', label: `Exclure ${t.name} du montage et la masquer (I)` },
       );
     } else {
@@ -1696,7 +1696,7 @@ const PostUI = (() => {
         { id: 'youtube', label: `Publier sur YouTube… (${mod} + Alt + Y)` },
       );
     }
-    items.push({ type: 'separator' }, { label: 'Vidéo', submenu: videoMenuItems() }, { label: 'Texte et repérage', submenu: textMenuItems() });
+    items.push({ type: 'separator' }, { label: 'Vidéo', submenu: videoMenuItems() }, { label: 'Effets (transitions, vidéo, audio)', submenu: effectsMenuItems() }, { label: 'Texte et repérage', submenu: textMenuItems() });
     items.push(
       { type: 'separator' },
       { id: 'undo', label: u ? `Annuler : ${u}` : 'Annuler', enabled: !!u },
@@ -1707,6 +1707,21 @@ const PostUI = (() => {
     const choice = await postContext(items);
     focusBody(id);
     if (choice) runAction(choice, id);
+  }
+
+  // Trois familles bien séparées : transitions, effets vidéo, effets audio.
+  function effectsMenuItems() {
+    const nv = project ? ((V().effects || []).length + (V().anims || []).length) : 0;
+    const na = project ? tracks().reduce((n, t) => n + (t.afx || []).length, 0) : 0;
+    return [
+      { id: 'transitions', label: `Transitions : bibliothèque de transitions… (${mod} + Alt + Maj + T)` },
+      { type: 'separator' },
+      { id: 'vfx-lib', label: `Effets vidéo : bibliothèque (couleurs, styles, 3D, éléments animés)… (${mod} + Alt + Maj + V)` },
+      { id: 'vfx-posed', label: `Effets vidéo déjà posés (${nv})…` },
+      { type: 'separator' },
+      { id: 'afx-lib', label: `Effets audio : bibliothèque (voix, écho, réverbération…)… (${mod} + Alt + Maj + A)` },
+      { id: 'afx-posed', label: `Effets audio déjà posés (${na})…` },
+    ];
   }
 
   function videoMenuItems() {
@@ -1815,6 +1830,11 @@ const PostUI = (() => {
       case 'shot-remove': removeShot(); break;
       case 'dress': openDress(); break;
       case 'transitions': openTransitions(); break;
+      case 'vfx-lib': openVfxLib(); break;
+      case 'vfx-posed': openVfxLib({ posed: true }); break;
+      case 'afx-lib': openAfxLib(); break;
+      case 'afx-posed': openAfxLib({ posed: true }); break;
+      case 'afx-track': openAfxLib({ track: id }); break;
       case 'photos': openPhotos(); break;
       case 'thumb-studio': openThumbStudio(); break;
       case 'credits-studio': openCreditsStudio(); break;
@@ -4048,6 +4068,8 @@ const PostUI = (() => {
       overlays: (v.overlays || []).map((o) => ({ ...o, kind: o.kind === 'pip' ? 'pip' : 'png', rel: o.kind === 'pip' ? undefined : (o.png || o.image) })),
       logo: v.logo && v.logo.on && v.logo.image ? { ...v.logo, rel: v.logo.image } : null,
       transition: v.transition, fade: v.fade, speed: v.speed || [], joinTr: joinTrMap(),
+      effects: (v.effects || []).filter((z) => z.on !== false).map((z) => ({ ...z, params: { ...(z.params || {}) } })),
+      anims: (v.anims || []).filter((z) => z.on !== false).map((z) => ({ ...z })),
     };
     delete extra.multicam;
     return { ...out, ...extra };
@@ -4477,6 +4499,632 @@ const PostUI = (() => {
       for (const g of p.gaps || []) { if (keys.has('gi' + g.id)) g.trIn = val; if (keys.has('go' + g.id)) g.trOut = val; }
     }, { brief: 'Transition appliquée.' });
   }
+  // Petite fenêtre « Nom » (préréglages) : le focus revient là où il était.
+  function askText(title, value) {
+    const dlg = $('askname-dialog'), input = $('askname-input'), back = document.activeElement;
+    $('askname-title').textContent = title; $('askname-label').textContent = title;
+    input.value = value || '';
+    dlg.showModal();
+    input.select();
+    return new Promise((resolve) => {
+      dlg.addEventListener('close', () => {
+        const v = input.value.trim();
+        resolve(dlg.returnValue === 'ok' && v ? v.slice(0, 60) : null);
+        if (back && back.focus) back.focus();
+      }, { once: true });
+    });
+  }
+  // ---------- Bibliothèques d'effets vidéo et audio (façon After Effects) ----------
+  // Deux fenêtres bien séparées (et la bibliothèque de transitions à part) : effets vidéo (FFmpeg),
+  // éléments animés et titres 3D (dessinés ici, puis incrustés), effets audio (moteur de son).
+  const fxl = { filters: null, job: null, vEdit: null, aEdit: null, raf: 0, title: null, titleKey: '', aSrc: null };
+  const fold = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const fxOk = (it) => it.kind !== 'video' || !fxl.filters || (it.needs || []).every((f) => fxl.filters.includes(f));
+  const fxItemText = (it) => `${it.name} — ${it.desc}`;
+  function fxFill(selId, families, pre, q, cur) {
+    const sel = $(selId);
+    sel.textContent = '';
+    const f = fold(q).trim();
+    const match = (it) => !f || f.split(/\s+/).every((w) => fold(`${it.name} ${it.desc} ${it.family}`).includes(w));
+    const all = families.flatMap((x) => x.items).filter((it) => fxOk(it) && match(it));
+    const byId = (id) => all.find((x) => x.id === id);
+    const fav = (prefs[pre + 'Fav'] || []).map(byId).filter(Boolean);
+    const rec = (prefs[pre + 'Recent'] || []).map(byId).filter((x) => x && !fav.includes(x)).slice(0, 5);
+    if (fav.length) { const g = el('optgroup', { label: 'Favoris' }); for (const it of fav) g.appendChild(el('option', { value: it.id, text: '★ ' + fxItemText(it) })); sel.appendChild(g); }
+    if (rec.length) { const g = el('optgroup', { label: 'Récents' }); for (const it of rec) g.appendChild(el('option', { value: it.id, text: fxItemText(it) })); sel.appendChild(g); }
+    for (const fam of families) {
+      const items = fam.items.filter((it) => all.includes(it));
+      if (!items.length) continue;
+      const g = el('optgroup', { label: fam.family });
+      for (const it of items) g.appendChild(el('option', { value: it.id, text: fxItemText(it) }));
+      sel.appendChild(g);
+    }
+    const opts = [...sel.options];
+    sel.value = opts.some((o) => o.value === cur) ? cur : opts.length ? opts[0].value : '';
+    return opts.length;
+  }
+  // Réglages propres à un effet, construits à partir de la bibliothèque (étiquettes lues au lecteur d'écran).
+  function fxParamsUi(boxId, item, values, pre) {
+    const box = $(boxId);
+    box.textContent = '';
+    for (const p of item.params || []) {
+      const id = `${pre}-p-${p.k}`;
+      const v = values && values[p.k] !== undefined ? values[p.k] : p.def;
+      const f = el('div', { class: 'field' });
+      if (p.type === 'range') {
+        const lab = el('label', { for: id });
+        const inp = el('input', { id, type: 'range', min: String(p.min), max: String(p.max), step: String(p.step || 1), value: String(v) });
+        inp.dataset.k = p.k;
+        const say = () => { const t = `${String(inp.value).replace('.', ',')}${p.unit || ''}`; lab.textContent = `${p.label} : ${t}`; inp.setAttribute('aria-valuetext', t); };
+        inp.addEventListener('input', () => { say(); fxParamsChanged(pre); });
+        say();
+        f.append(lab, inp);
+      } else if (p.type === 'select') {
+        const s = el('select', { id });
+        s.dataset.k = p.k;
+        for (const [ov, ol] of p.options) s.appendChild(el('option', { value: ov, text: ol }));
+        s.value = String(v);
+        s.addEventListener('change', () => fxParamsChanged(pre));
+        f.append(el('label', { for: id, text: p.label }), s);
+      } else if (p.type === 'color') {
+        const inp = el('input', { id, type: 'color', value: /^#[0-9a-f]{6}$/i.test(v || '') ? v : '#ffcc66' });
+        inp.dataset.k = p.k;
+        inp.addEventListener('input', () => fxParamsChanged(pre));
+        f.append(el('label', { for: id, text: p.label }), inp);
+        if (p.def === '') {
+          const cb = el('input', { id: id + '-auto', type: 'checkbox' });
+          cb.checked = !v;
+          inp.disabled = cb.checked;
+          cb.addEventListener('change', () => { inp.disabled = cb.checked; fxParamsChanged(pre); });
+          const c2 = el('div', { class: 'field check' });
+          c2.append(cb, el('label', { for: id + '-auto', text: 'Couleurs automatiques (variées)' }));
+          f.append(c2);
+        }
+      } else if (p.type === 'text') {
+        const inp = el('input', { id, type: 'text', value: String(v || '') });
+        inp.dataset.k = p.k;
+        inp.addEventListener('input', () => fxParamsChanged(pre));
+        f.append(el('label', { for: id, text: p.label + ' (un « | » passe à la ligne)' }), inp);
+      } else if (p.type === 'file') {
+        const name = el('span', { id: id + '-name', text: v ? String(v).split('/').pop() : 'aucun fichier' });
+        const b = el('button', { type: 'button', id, text: 'Choisir un fichier .cube…' });
+        b.dataset.k = p.k;
+        b.dataset.value = v || '';
+        b.addEventListener('click', async () => {
+          const r = await studio.post.pickLut();
+          if (r) { b.dataset.value = r.rel; name.textContent = r.name; announce(`Fichier choisi : ${r.name}.`); fxParamsChanged(pre); }
+        });
+        f.append(el('span', { class: 'help', text: p.label + ' : ' }), name, b);
+      }
+      box.appendChild(f);
+    }
+    $(pre + '-params').hidden = !(item.params || []).length;
+  }
+  function fxParamsRead(boxId, item) {
+    const o = {};
+    for (const p of item.params || []) {
+      const n = document.getElementById(`${boxId.split('-')[0]}-p-${p.k}`);
+      if (!n) continue;
+      if (p.type === 'range') o[p.k] = +n.value;
+      else if (p.type === 'color') { const a = document.getElementById(n.id + '-auto'); o[p.k] = a && a.checked ? '' : n.value; }
+      else if (p.type === 'file') o[p.k] = n.dataset.value || '';
+      else o[p.k] = n.value;
+    }
+    return o;
+  }
+  function fxParamsChanged(pre) { if (pre === 'vfl') { vflSummary(); vflLive(); } else aflSummary(); }
+  function fxPresetsFill(pre, item) {
+    const s = $(pre + '-preset');
+    const list = ((prefs[pre + 'Presets'] || {})[item.id]) || [];
+    s.textContent = '';
+    s.appendChild(el('option', { value: '', text: list.length ? 'Choisir un préréglage…' : 'Aucun préréglage enregistré' }));
+    list.forEach((x, i) => s.appendChild(el('option', { value: String(i), text: x.name })));
+    $(pre + '-preset-field').hidden = !list.length;
+  }
+  async function fxPresetSave(pre, item, params) {
+    const name = await askText('Nom du préréglage', `${item.name} ${(((prefs[pre + 'Presets'] || {})[item.id]) || []).length + 1}`);
+    if (!name) return;
+    const all = prefs[pre + 'Presets'] || {};
+    all[item.id] = [...(all[item.id] || []).filter((x) => x.name !== name), { name, params }];
+    prefs[pre + 'Presets'] = all;
+    savePrefs();
+    fxPresetsFill(pre, item);
+    announce(`Préréglage « ${name} » enregistré pour ${item.name}.`);
+  }
+  function fxRemember(pre, id) {
+    prefs[pre + 'Recent'] = [id, ...(prefs[pre + 'Recent'] || []).filter((x) => x !== id)].slice(0, 8);
+    savePrefs();
+  }
+  function fxToggleFav(pre, id, label) {
+    const f = prefs[pre + 'Fav'] || [];
+    prefs[pre + 'Fav'] = f.includes(id) ? f.filter((x) => x !== id) : [id, ...f];
+    savePrefs();
+    announce(prefs[pre + 'Fav'].includes(id) ? `${label} ajouté aux favoris.` : `${label} retiré des favoris.`);
+  }
+  // Intervalle (temps du projet) choisi dans « Où l'appliquer ».
+  function fxRange(pre, edit) {
+    const where = (document.querySelector(`input[name="${pre}-where"]:checked`) || {}).value || 'head';
+    if (where === 'keep' && edit) return { s: edit.s, e: edit.e, where };
+    if (where === 'sel') { const r = selectionRange(); return r ? { s: sOf(r.a), e: sOf(r.b), where } : null; }
+    if (where === 'gap') { const g = nearestGap(); return g ? { s: g.s, e: g.e, where } : null; }
+    if (where === 'all') return { s: 0, e: sOf(duration()) + 0.01, where };
+    const d = +$(pre + '-dur').value || 3;
+    return { s: sOf(playhead), e: sOf(Math.min(duration(), playhead + d)), where };
+  }
+  function nearestGap() {
+    const S = sOf(playhead);
+    let best = null;
+    for (const g of gaps()) { const dd = S < g.s ? g.s - S : S > g.e ? S - g.e : 0; if (!best || dd < best.dd) best = { g, dd }; }
+    return best ? best.g : null;
+  }
+  const rangeText = (s, e) => (e - s > duration() - 0.05 ? 'sur tout le montage' : `de ${T.say(tlOf(s))} à ${T.say(tlOf(e))}`);
+  function fxWhereSetup(pre, edit) {
+    const r = selectionRange();
+    $(pre + '-where-sel').disabled = !r;
+    $(pre + '-where-sel-label').textContent = r ? `Sur la sélection (de ${T.say(r.a)} à ${T.say(r.b)})` : 'Sur la sélection (aucune sélection)';
+    $(pre + '-where-head-label').textContent = `À la tête de lecture (${T.say(playhead)})`;
+    if (pre === 'vfl') { const g = nearestGap(); $('vfl-where-gap').disabled = !g; $('vfl-where-gap-label').textContent = g ? `Sur le passage inséré le plus proche (« ${gapName(g)} »)` : 'Sur le passage inséré le plus proche (aucun)'; }
+    $(pre + '-keep-field').hidden = !edit;
+    if (edit) $(pre + '-where-keep-label').textContent = `Au même endroit (${rangeText(edit.s, edit.e)})`;
+    let w = edit ? 'keep' : prefs[pre + 'Where'] || (r ? 'sel' : 'head');
+    if ((w === 'sel' && !r) || (w === 'gap' && $('vfl-where-gap') && $('vfl-where-gap').disabled) || (w === 'keep' && !edit)) w = r ? 'sel' : 'head';
+    for (const rb of document.querySelectorAll(`input[name="${pre}-where"]`)) rb.checked = rb.value === w;
+  }
+
+  // ----- Effets vidéo -----
+  const vflFamilies = () => [...EffectsLib.video, ...EffectsLib.anim];
+  const vflItem = () => EffectsLib.videoById($('vfl-name').value);
+  function mainVideoSize() {
+    const c = camList();
+    const m = c.length ? videoMedia.get(c[0].id) : null;
+    let w = m && m.w ? m.w : 1280, h = m && m.h ? m.h : 720;
+    if (h > 1080) { w = Math.round(w * 1080 / h); h = 1080; }
+    return { w: Math.max(2, Math.round(w / 2) * 2), h: Math.max(2, Math.round(h / 2) * 2), fps: Math.max(15, Math.min(60, Math.round((m && m.fps) || 30))) };
+  }
+  function vflList() {
+    const v = V();
+    const out = [];
+    (v.effects || []).forEach((z, i) => out.push({ list: 'effects', z, i }));
+    (v.anims || []).forEach((z, i) => out.push({ list: 'anims', z, i }));
+    return out;
+  }
+  function vflPosedFill(keep) {
+    const s = $('vfl-posed');
+    const cur = keep || s.value;
+    s.textContent = '';
+    const list = vflList();
+    list.forEach(({ list: l, z }, n) => {
+      const it = EffectsLib.videoById(z.fx);
+      const where = z.target === 'person' ? ', sur la personne' : z.target === 'background' ? ', sur le fond' : z.behind ? ', derrière la personne' : '';
+      s.appendChild(el('option', { value: `${l}:${z.id}`, text: `${n + 1}. ${it ? it.name : z.fx} ${rangeText(z.s, z.e)}${where}${z.on === false ? ' (désactivé)' : ''}` }));
+    });
+    if (!list.length) s.appendChild(el('option', { value: '', text: 'Aucun effet vidéo posé pour le moment.' }));
+    if ([...s.options].some((o) => o.value === cur)) s.value = cur;
+    $('vfl-posed-label').textContent = `Effets vidéo déjà posés (${list.length}), dans l'ordre où ils s'appliquent`;
+  }
+  function vflShow() {
+    const it = vflItem();
+    if (!it) { $('vfl-desc').textContent = 'Aucun effet ne correspond à la recherche.'; return; }
+    const isFav = (prefs.vflFav || []).includes(it.id);
+    setIb($('vfl-fav'), isFav ? 'Retirer des favoris' : 'Ajouter aux favoris');
+    $('vfl-fav').setAttribute('aria-pressed', String(isFav));
+    $('vfl-desc').textContent = `${it.family} › ${it.name} : ${it.desc}.${it.kind === 'anim' ? ' Dessiné par l’app sur fond transparent, puis incrusté.' : ''}`;
+    const editing = fxl.vEdit && fxl.vEdit.z.fx === it.id ? fxl.vEdit.z.params : null;
+    fxParamsUi('vfl-params', it, editing || ((prefs.vflParams || {})[it.id]), 'vfl');
+    $('vfl-params-legend').textContent = `Réglages de l'effet « ${it.name} »`;
+    fxPresetsFill('vfl', it);
+    $('vfl-target-field').hidden = !(it.kind === 'video' && it.maskable);
+    $('vfl-behind-field').hidden = it.kind !== 'anim';
+    vflSummary();
+    vflLive();
+  }
+  function vflSummary() {
+    const it = vflItem();
+    if (!it) return;
+    const rg = fxRange('vfl', fxl.vEdit && fxl.vEdit.z);
+    const tg = it.kind === 'video' && it.maskable ? $('vfl-target').value : 'all';
+    $('vfl-summary').textContent = !rg ? 'Choisissez où appliquer l’effet (aucune sélection ni passage inséré).'
+      : `${fxl.vEdit ? 'Modification : ' : ''}« ${it.name} » ${rangeText(rg.s, rg.e)}${tg === 'person' ? ', seulement sur la personne' : tg === 'background' ? ', seulement sur le fond' : ''}${it.kind === 'anim' && $('vfl-behind').checked ? ', derrière la personne' : ''}.${it.maxLen && rg.e - rg.s > it.maxLen ? ` Limité aux ${it.maxLen} premières secondes.` : ''}`;
+  }
+  // Aperçu animé dans la fenêtre : éléments animés et titres 3D dessinés en direct.
+  async function vflLive() {
+    cancelAnimationFrame(fxl.raf);
+    const it = vflItem();
+    const cv = $('vfl-canvas');
+    $('vfl-video').hidden = true;
+    if (!it || it.kind !== 'anim') { cv.hidden = true; return; }
+    cv.hidden = false;
+    const P = fxParamsRead('vfl-params', it);
+    const ctx = cv.getContext('2d');
+    let draw;
+    if (it.id === 'title3d') {
+      const key = JSON.stringify(P);
+      if (fxl.titleKey !== key) {
+        if (fxl.title) fxl.title.dispose();
+        fxl.title = null; fxl.titleKey = key;
+        try {
+          const mod = await import('./title3d.js');
+          const bytes = await studio.post.fontBytes(P.font || 'Anton');
+          if (fxl.titleKey !== key) return;
+          fxl.title = await mod.createTitle3D({ W: 480, H: 270, P, fontName: P.font || 'Anton', fontBytes: bytes });
+        } catch (e) { $('vfl-desc').textContent += ' (Aperçu 3D impossible sur cet ordinateur : ' + e.message + ')'; return; }
+      }
+      const tt = fxl.title;
+      draw = (t) => { ctx.clearRect(0, 0, 480, 270); ctx.drawImage(tt.render(t % 5, 5), 0, 0); };
+    } else draw = (t) => Particles.draw(ctx, it.id, P, t, 480, 270);
+    const t0 = performance.now();
+    const loop = () => { if (!$('vfl-dialog').open) return; draw((performance.now() - t0) / 1000); fxl.raf = requestAnimationFrame(loop); };
+    loop();
+  }
+  // Rend un élément animé (images PNG transparentes → vidéo sans perte dans « effets » du projet).
+  async function renderAnimFile(it, P, dur, temp) {
+    const { w: W, h: H, fps } = mainVideoSize();
+    if (dur > 120) { announce('Un élément animé dure au plus 2 minutes : réduisez la durée.', null, true); return null; }
+    const N = Math.max(1, Math.ceil(dur * fps));
+    const b = await studio.post.animBegin({ w: W, h: H, fps, name: it.id, temp: !!temp });
+    if (!b.ok) { announce('Effet impossible : ' + b.message, null, true); return null; }
+    const canvas = document.createElement('canvas');
+    canvas.width = W; canvas.height = H;
+    let drawer = null;
+    try {
+      if (it.id === 'title3d') {
+        const mod = await import('./title3d.js');
+        drawer = await mod.createTitle3D({ W, H, P, fontName: P.font || 'Anton', fontBytes: await studio.post.fontBytes(P.font || 'Anton'), canvas });
+      } else { const ctx = canvas.getContext('2d'); drawer = { render: (t) => Particles.draw(ctx, it.id, P, t, W, H) }; }
+    } catch (e) { await studio.post.animEnd(b.id, true); announce('Effet impossible sur cet ordinateur : ' + e.message, null, true); return null; }
+    const job = fxl.job = { cancel: false };
+    const pr = $('vfl-progress');
+    pr.hidden = false; pr.value = 0;
+    announce(`Préparation de « ${it.name} » : ${N} images, comptez environ ${Math.max(2, Math.round(N / 25))} secondes…`);
+    let said = 0;
+    for (let i = 0; i < N; i++) {
+      if (job.cancel) { await studio.post.animEnd(b.id, true); pr.hidden = true; announce('Préparation de l’effet annulée.'); return null; }
+      drawer.render(i / fps, dur);
+      const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
+      await studio.post.animFrame(b.id, await blob.arrayBuffer());
+      pr.value = (i + 1) / N;
+      const q = Math.floor(((i + 1) / N) * 4);
+      if (q > said && q < 4) { said = q; announce(`Préparation : ${q * 25} %.`); }
+    }
+    if (drawer.dispose) drawer.dispose();
+    fxl.job = null;
+    const r = await studio.post.animEnd(b.id);
+    pr.hidden = true;
+    if (!r.ok) { announce('Effet impossible : ' + r.message, null, true); return null; }
+    return r;
+  }
+  async function openVfxLib(opts = {}) {
+    if (!project) { announce("Ouvrez d'abord un projet."); return; }
+    if (!fxl.filters) { try { fxl.filters = await studio.post.fxFilterList(); if (!fxl.filters || !fxl.filters.length) fxl.filters = null; } catch (e) { fxl.filters = null; } }
+    fxl.vEdit = null;
+    $('vfl-q').value = '';
+    const n = fxFill('vfl-name', vflFamilies(), 'vfl', '', prefs.vflLast || 'cinema');
+    $('vfl-amount').value = String(prefs.vflAmount ?? 100);
+    $('vfl-fadein').value = String(prefs.vflFadeIn ?? 0.3);
+    $('vfl-fadeout').value = String(prefs.vflFadeOut ?? 0.3);
+    $('vfl-dur').value = String(prefs.vflDur || 5);
+    $('vfl-target').value = prefs.vflTarget || 'all';
+    $('vfl-behind').checked = !!prefs.vflBehind;
+    fxWhereSetup('vfl', null);
+    vflPosedFill();
+    $('vfl-dialog').showModal();
+    (opts.posed ? $('vfl-posed') : $('vfl-name')).focus();
+    vflShow();
+    announce(`Bibliothèque d'effets vidéo : ${n} effets. ${vflList().length} déjà posé${vflList().length > 1 ? 's' : ''}.`, 'Effets vidéo.');
+  }
+  async function applyVfxLib() {
+    const it = vflItem();
+    if (!it) return;
+    const rg = fxRange('vfl', fxl.vEdit && fxl.vEdit.z);
+    if (!rg || rg.e - rg.s < 0.05) { announce('Choisissez où appliquer l’effet : sélection, tête de lecture, passage inséré ou tout le montage.', null, true); return; }
+    const params = fxParamsRead('vfl-params', it);
+    if (it.id === 'lut' && !params.file) { announce('Choisissez d’abord un fichier LUT (.cube).', null, true); return; }
+    const z = { fx: it.id, s: rg.s, e: rg.e, params, amount: +$('vfl-amount').value, fadeIn: +$('vfl-fadein').value, fadeOut: +$('vfl-fadeout').value };
+    prefs.vflLast = it.id; prefs.vflAmount = z.amount; prefs.vflFadeIn = z.fadeIn; prefs.vflFadeOut = z.fadeOut; prefs.vflDur = +$('vfl-dur').value;
+    if (rg.where !== 'keep') prefs.vflWhere = rg.where;
+    prefs.vflParams = { ...(prefs.vflParams || {}), [it.id]: params };
+    fxRemember('vfl', it.id);
+    const list = it.kind === 'anim' ? 'anims' : 'effects';
+    if (it.kind === 'anim') {
+      z.behind = $('vfl-behind').checked; prefs.vflBehind = z.behind;
+      const r = await renderAnimFile(it, params, rg.e - rg.s);
+      if (!r) return;
+      z.rel = r.rel;
+    } else { z.target = it.maskable ? $('vfl-target').value : 'all'; prefs.vflTarget = z.target; }
+    savePrefs();
+    if ((z.target && z.target !== 'all') || z.behind) {
+      if (!camList().length) announce('Pas de vidéo dans le projet : le détourage de la personne est impossible, l’effet s’appliquera à toute l’image.', null, true);
+    }
+    const ed = fxl.vEdit;
+    const id = ed ? ed.z.id : 'fx' + Date.now().toString(36);
+    commit(`${ed ? 'Effet vidéo modifié' : 'Effet vidéo'} « ${it.name} » ${rangeText(z.s, z.e)}`, (p) => {
+      p.vfx = p.vfx || {};
+      if (ed) p.vfx[ed.list] = (p.vfx[ed.list] || []).filter((x) => x.id !== ed.z.id || ed.list === list);
+      p.vfx[list] = p.vfx[list] || [];
+      const i = p.vfx[list].findIndex((x) => x.id === id);
+      if (i >= 0) p.vfx[list][i] = { id, ...z }; else p.vfx[list].push({ id, ...z });
+    }, { brief: 'Effet appliqué.' });
+    fxl.vEdit = null;
+    fxWhereSetup('vfl', null);
+    vflPosedFill(`${list}:${id}`);
+    if ((z.target && z.target !== 'all') || z.behind) announce('La personne sera détourée par l’IA à l’aperçu ou à l’export (la première fois, cela prend environ la moitié de la durée de la vidéo).');
+  }
+  function vflPosedCur() {
+    const v = $('vfl-posed').value;
+    if (!v) return null;
+    const [list, id] = v.split(':');
+    const z = ((V()[list]) || []).find((x) => x.id === id);
+    return z ? { list, z } : null;
+  }
+  async function vflPreviewReal() {
+    const it = vflItem();
+    if (!it) return;
+    const c = camList();
+    if (!c.length) { announce('Pas de vidéo dans le projet : l’aperçu sur la vraie vidéo est impossible.', null, true); return; }
+    const t0 = Math.max(0, Math.min(playhead, duration() - 3));
+    const s = sOf(t0), e = sOf(Math.min(duration(), t0 + 3));
+    const P = fxParamsRead('vfl-params', it);
+    const z = { id: 'apercu', fx: it.id, s, e, params: P, amount: +$('vfl-amount').value, fadeIn: +$('vfl-fadein').value, fadeOut: +$('vfl-fadeout').value };
+    const extra = {};
+    if (it.kind === 'anim') {
+      const r = await renderAnimFile(it, P, e - s, true);
+      if (!r) return;
+      extra.anims = [...(V().anims || []).filter((x) => x.on !== false), { ...z, rel: r.rel, behind: $('vfl-behind').checked }];
+    } else extra.effects = [...(V().effects || []).filter((x) => x.on !== false), { ...z, target: it.maskable ? $('vfl-target').value : 'all' }];
+    const spec = videoSpec(multicamOn() ? V().multicam.cams[0] : (c.find((x) => x.id === previewId) || c[0]).id, { multicam: true, ...extra });
+    previewFive(spec, { at: t0, dur: 3 });
+  }
+  function initVfxLib() {
+    $('vfl-q').addEventListener('input', () => { fxFill('vfl-name', vflFamilies(), 'vfl', $('vfl-q').value, $('vfl-name').value); vflShow(); });
+    $('vfl-q').addEventListener('keydown', (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); $('vfl-name').focus(); } });
+    $('vfl-name').addEventListener('change', vflShow);
+    $('vfl-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyVfxLib(); } });
+    for (const id of ['vfl-amount', 'vfl-fadein', 'vfl-fadeout', 'vfl-target', 'vfl-behind', 'vfl-dur']) $(id).addEventListener('change', vflSummary);
+    for (const rb of document.querySelectorAll('input[name="vfl-where"]')) rb.addEventListener('change', vflSummary);
+    $('vfl-fav').addEventListener('click', () => { const it = vflItem(); if (!it) return; fxToggleFav('vfl', it.id, it.name); fxFill('vfl-name', vflFamilies(), 'vfl', $('vfl-q').value, it.id); vflShow(); });
+    $('vfl-preview').addEventListener('click', vflPreviewReal);
+    $('vfl-preset-save').addEventListener('click', () => { const it = vflItem(); if (it) fxPresetSave('vfl', it, fxParamsRead('vfl-params', it)); });
+    $('vfl-preset').addEventListener('change', () => {
+      const it = vflItem(); const i = $('vfl-preset').value;
+      if (!it || i === '') return;
+      const ps = ((prefs.vflPresets || {})[it.id] || [])[+i];
+      if (ps) { fxParamsUi('vfl-params', it, ps.params, 'vfl'); vflSummary(); vflLive(); announce(`Préréglage « ${ps.name} » chargé.`); }
+    });
+    $('vfl-apply').addEventListener('click', applyVfxLib);
+    $('vfl-posed').addEventListener('keydown', (e) => { if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); $('vfl-del').click(); } else if (e.key === 'Enter') { e.preventDefault(); $('vfl-goto').click(); } });
+    $('vfl-goto').addEventListener('click', () => { const c = vflPosedCur(); if (!c) return; setPlayhead(tlOf(c.z.s)); announce(`Tête de lecture au début de l'effet, ${T.say(tlOf(c.z.s))}.`); });
+    $('vfl-edit').addEventListener('click', () => {
+      const c = vflPosedCur(); if (!c) { announce('Choisissez d’abord un effet posé.'); return; }
+      fxl.vEdit = c;
+      $('vfl-q').value = '';
+      fxFill('vfl-name', vflFamilies(), 'vfl', '', c.z.fx);
+      $('vfl-amount').value = String(c.z.amount ?? 100); $('vfl-fadein').value = String(c.z.fadeIn ?? 0); $('vfl-fadeout').value = String(c.z.fadeOut ?? 0);
+      if (c.z.target) $('vfl-target').value = c.z.target;
+      $('vfl-behind').checked = !!c.z.behind;
+      fxWhereSetup('vfl', c.z);
+      vflShow();
+      $('vfl-name').focus();
+      announce(`Modification de « ${EffectsLib.label(c.z.fx)} » : changez les réglages puis « Appliquer l'effet ».`);
+    });
+    const move = (d) => {
+      const c = vflPosedCur(); if (!c) return;
+      const arr = V()[c.list] || [];
+      const i = arr.findIndex((x) => x.id === c.z.id), j = i + d;
+      if (j < 0 || j >= arr.length) { announce(d < 0 ? 'Déjà le premier.' : 'Déjà le dernier.'); return; }
+      commit(`Ordre des effets : « ${EffectsLib.label(c.z.fx)} » ${d < 0 ? 'plus tôt' : 'plus tard'}`, (p) => { const a = p.vfx[c.list]; [a[i], a[j]] = [a[j], a[i]]; });
+      vflPosedFill(`${c.list}:${c.z.id}`);
+    };
+    $('vfl-up').addEventListener('click', () => move(-1));
+    $('vfl-down').addEventListener('click', () => move(1));
+    $('vfl-toggle').addEventListener('click', () => {
+      const c = vflPosedCur(); if (!c) return;
+      const on = c.z.on === false;
+      commit(`Effet « ${EffectsLib.label(c.z.fx)} » ${on ? 'réactivé' : 'désactivé'}`, (p) => { const x = p.vfx[c.list].find((y) => y.id === c.z.id); if (on) delete x.on; else x.on = false; });
+      vflPosedFill(`${c.list}:${c.z.id}`);
+    });
+    $('vfl-del').addEventListener('click', () => {
+      const c = vflPosedCur(); if (!c) return;
+      commit(`Effet vidéo retiré : « ${EffectsLib.label(c.z.fx)} »`, (p) => { p.vfx[c.list] = p.vfx[c.list].filter((y) => y.id !== c.z.id); });
+      if (fxl.vEdit && fxl.vEdit.z.id === c.z.id) { fxl.vEdit = null; fxWhereSetup('vfl', null); }
+      vflPosedFill();
+      $('vfl-posed').focus();
+    });
+    $('vfl-dialog').addEventListener('close', () => {
+      cancelAnimationFrame(fxl.raf);
+      if (fxl.job) fxl.job.cancel = true;
+      if (fxl.title) { fxl.title.dispose(); fxl.title = null; fxl.titleKey = ''; }
+      fxl.vEdit = null;
+      focusBody(focusLane);
+    });
+  }
+
+  // ----- Effets audio -----
+  const aflItem = () => EffectsLib.audioById($('afl-name').value);
+  function aflTracksFill(pre) {
+    const s = $('afl-track');
+    const cur = pre || s.value || prefs.aflTrack || 'all';
+    s.textContent = '';
+    s.appendChild(el('option', { value: 'all', text: 'Toutes les pistes entendues (timeline générale)' }));
+    for (const t of masterTracks()) s.appendChild(el('option', { value: t.id, text: t.name }));
+    s.value = [...s.options].some((o) => o.value === cur) ? cur : 'all';
+  }
+  const aflIds = () => ($('afl-track').value === 'all' ? masterTracks().map((t) => t.id) : [$('afl-track').value]);
+  function aflList() {
+    const out = [];
+    for (const t of tracks()) (t.afx || []).forEach((z) => out.push({ t, z }));
+    return out;
+  }
+  function aflPosedFill(keep) {
+    const s = $('afl-posed');
+    const cur = keep || s.value;
+    s.textContent = '';
+    const list = aflList();
+    list.forEach(({ t, z }, n) => s.appendChild(el('option', { value: `${t.id}:${z.id}`, text: `${n + 1}. ${EffectsLib.label(z.fx)} sur ${t.name}, ${rangeText(z.s, z.e)}${z.on === false ? ' (désactivé)' : ''}` })));
+    if (!list.length) s.appendChild(el('option', { value: '', text: 'Aucun effet audio posé pour le moment.' }));
+    if ([...s.options].some((o) => o.value === cur)) s.value = cur;
+  }
+  function aflShow() {
+    const it = aflItem();
+    if (!it) { $('afl-desc').textContent = 'Aucun effet ne correspond à la recherche.'; return; }
+    const isFav = (prefs.aflFav || []).includes(it.id);
+    setIb($('afl-fav'), isFav ? 'Retirer des favoris' : 'Ajouter aux favoris');
+    $('afl-fav').setAttribute('aria-pressed', String(isFav));
+    $('afl-desc').textContent = `${it.family} › ${it.name} : ${it.desc}.`;
+    const editing = fxl.aEdit && fxl.aEdit.z.fx === it.id ? fxl.aEdit.z.params : null;
+    fxParamsUi('afl-params', it, editing || ((prefs.aflParams || {})[it.id]), 'afl');
+    fxPresetsFill('afl', it);
+    aflSummary();
+  }
+  function aflSummary() {
+    const it = aflItem();
+    if (!it) return;
+    const rg = fxRange('afl', fxl.aEdit && fxl.aEdit.z);
+    const who = $('afl-track').value === 'all' ? 'toutes les pistes entendues' : (trackById($('afl-track').value) || {}).name;
+    $('afl-summary').textContent = !rg ? 'Choisissez où appliquer l’effet (aucune sélection).'
+      : `${fxl.aEdit ? 'Modification : ' : ''}« ${it.name} » sur ${who}, ${rangeText(rg.s, rg.e)}.${it.id === 'reverse' && rg.e - rg.s > 20 ? ' Le son à l’envers est limité à 20 secondes.' : ''}`;
+  }
+  function aflStop() { if (fxl.aSrc) { try { fxl.aSrc.stop(); } catch (e) { /* déjà arrêté */ } fxl.aSrc = null; } setIb($('afl-play'), "Écouter 5 secondes avec l'effet, à la tête de lecture (Espace dans la liste)", 'play'); }
+  async function aflListen() {
+    if (fxl.aSrc) { aflStop(); announce('Écoute arrêtée.'); return; }
+    const it = aflItem();
+    if (!it || !project) return;
+    stopPlayback(true);
+    const t0 = Math.max(0, Math.min(playhead, duration() - 0.5)), t1 = Math.min(duration(), t0 + 5);
+    const z = { id: 'ecoute', fx: it.id, s: sOf(t0), e: sOf(t1), params: fxParamsRead('afl-params', it), amount: +$('afl-amount').value, fadeIn: +$('afl-fadein').value, fadeOut: +$('afl-fadeout').value };
+    const ids = aflIds();
+    const reqs = masterTracks().map((t) => { const r = trackReq(t); if (ids.includes(t.id)) r.afx = [...(r.afx || []), z]; return r; });
+    if (!reqs.length) { announce('Aucune piste entendue à écouter.'); return; }
+    announce(`Écoute de « ${it.name} », de ${T.say(t0)} à ${T.say(t1)}…`, 'Écoute.');
+    const buf = new Float32Array(await studio.post.render({ tracks: reqs, cuts: project.cuts, gaps: gaps(), t0, frames: Math.round((t1 - t0) * RATE), rate: RATE, key: 'ecoute-effet' }));
+    const p = ensurePlayer();
+    if (p.ctx.state === 'suspended') await p.ctx.resume();
+    const ab = p.ctx.createBuffer(1, buf.length, RATE);
+    ab.copyToChannel(buf, 0);
+    const src = p.ctx.createBufferSource();
+    src.buffer = ab;
+    src.connect(p.gain);
+    src.onended = () => { if (fxl.aSrc === src) aflStop(); };
+    fxl.aSrc = src;
+    setIb($('afl-play'), "Arrêter l'écoute", 'pause');
+    src.start();
+  }
+  async function openAfxLib(opts = {}) {
+    if (!project) { announce("Ouvrez d'abord un projet."); return; }
+    fxl.aEdit = null;
+    $('afl-q').value = '';
+    const n = fxFill('afl-name', EffectsLib.audio, 'afl', '', prefs.aflLast || 'phone');
+    $('afl-amount').value = String(prefs.aflAmount ?? 100);
+    $('afl-fadein').value = String(prefs.aflFadeIn ?? 0.2);
+    $('afl-fadeout').value = String(prefs.aflFadeOut ?? 0.2);
+    $('afl-dur').value = String(prefs.aflDur || 5);
+    aflTracksFill(opts.track);
+    fxWhereSetup('afl', null);
+    aflPosedFill();
+    $('afl-dialog').showModal();
+    (opts.posed ? $('afl-posed') : $('afl-name')).focus();
+    aflShow();
+    const k = aflList().length;
+    announce(`Bibliothèque d'effets audio : ${n} effets. ${k} déjà posé${k > 1 ? 's' : ''}.`, 'Effets audio.');
+  }
+  function applyAfx() {
+    const it = aflItem();
+    if (!it) return;
+    const rg = fxRange('afl', fxl.aEdit && fxl.aEdit.z);
+    if (!rg || rg.e - rg.s < 0.05) { announce('Choisissez où appliquer l’effet : sélection, tête de lecture ou toute la piste.', null, true); return; }
+    let e = rg.e;
+    if (it.id === 'reverse' && e - rg.s > 20) { e = rg.s + 20; announce('Le son à l’envers est limité à 20 secondes.', null, true); }
+    const params = fxParamsRead('afl-params', it);
+    const z = { fx: it.id, s: rg.s, e, params, amount: +$('afl-amount').value, fadeIn: +$('afl-fadein').value, fadeOut: +$('afl-fadeout').value };
+    prefs.aflLast = it.id; prefs.aflAmount = z.amount; prefs.aflFadeIn = z.fadeIn; prefs.aflFadeOut = z.fadeOut; prefs.aflDur = +$('afl-dur').value; prefs.aflTrack = $('afl-track').value;
+    if (rg.where !== 'keep') prefs.aflWhere = rg.where;
+    prefs.aflParams = { ...(prefs.aflParams || {}), [it.id]: params };
+    fxRemember('afl', it.id);
+    savePrefs();
+    const ed = fxl.aEdit;
+    const ids = ed ? [ed.t.id] : aflIds();
+    if (!ids.length) { announce('Aucune piste entendue : rien n’a changé.', null, true); return; }
+    const who = ids.length === 1 ? (trackById(ids[0]) || {}).name : `${ids.length} pistes`;
+    let firstId = '';
+    commit(`${ed ? 'Effet audio modifié' : 'Effet audio'} « ${it.name} » sur ${who}, ${rangeText(z.s, z.e)}`, (p) => {
+      for (const tid of ids) {
+        const t = p.tracks.find((x) => x.id === tid);
+        if (!t) continue;
+        t.afx = t.afx || [];
+        const id = ed ? ed.z.id : 'af' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+        if (!firstId) firstId = `${tid}:${id}`;
+        const i = t.afx.findIndex((x) => x.id === id);
+        if (i >= 0) t.afx[i] = { id, ...z }; else t.afx.push({ id, ...z });
+      }
+    }, { brief: 'Effet appliqué.' });
+    fxl.aEdit = null;
+    fxWhereSetup('afl', null);
+    aflPosedFill(firstId);
+  }
+  function aflPosedCur() {
+    const v = $('afl-posed').value;
+    if (!v) return null;
+    const [tid, id] = v.split(':');
+    const t = trackById(tid);
+    const z = t && (t.afx || []).find((x) => x.id === id);
+    return z ? { t, z } : null;
+  }
+  function initAfxLib() {
+    $('afl-q').addEventListener('input', () => { fxFill('afl-name', EffectsLib.audio, 'afl', $('afl-q').value, $('afl-name').value); aflShow(); });
+    $('afl-q').addEventListener('keydown', (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); $('afl-name').focus(); } });
+    $('afl-name').addEventListener('change', () => { aflStop(); aflShow(); });
+    $('afl-name').addEventListener('keydown', (e) => { if (e.key === ' ') { e.preventDefault(); aflListen(); } else if (e.key === 'Enter') { e.preventDefault(); applyAfx(); } });
+    for (const id of ['afl-amount', 'afl-fadein', 'afl-fadeout', 'afl-track', 'afl-dur']) $(id).addEventListener('change', aflSummary);
+    for (const rb of document.querySelectorAll('input[name="afl-where"]')) rb.addEventListener('change', aflSummary);
+    $('afl-play').addEventListener('click', aflListen);
+    $('afl-fav').addEventListener('click', () => { const it = aflItem(); if (!it) return; fxToggleFav('afl', it.id, it.name); fxFill('afl-name', EffectsLib.audio, 'afl', $('afl-q').value, it.id); aflShow(); });
+    $('afl-preset-save').addEventListener('click', () => { const it = aflItem(); if (it) fxPresetSave('afl', it, fxParamsRead('afl-params', it)); });
+    $('afl-preset').addEventListener('change', () => {
+      const it = aflItem(); const i = $('afl-preset').value;
+      if (!it || i === '') return;
+      const ps = ((prefs.aflPresets || {})[it.id] || [])[+i];
+      if (ps) { fxParamsUi('afl-params', it, ps.params, 'afl'); aflSummary(); announce(`Préréglage « ${ps.name} » chargé.`); }
+    });
+    $('afl-apply').addEventListener('click', applyAfx);
+    $('afl-posed').addEventListener('keydown', (e) => { if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); $('afl-del').click(); } else if (e.key === 'Enter') { e.preventDefault(); $('afl-goto').click(); } });
+    $('afl-goto').addEventListener('click', () => { const c = aflPosedCur(); if (!c) return; setPlayhead(tlOf(c.z.s)); announce(`Tête de lecture au début de l'effet, ${T.say(tlOf(c.z.s))}.`); });
+    $('afl-edit').addEventListener('click', () => {
+      const c = aflPosedCur(); if (!c) { announce('Choisissez d’abord un effet posé.'); return; }
+      fxl.aEdit = c;
+      $('afl-q').value = '';
+      fxFill('afl-name', EffectsLib.audio, 'afl', '', c.z.fx);
+      $('afl-amount').value = String(c.z.amount ?? 100); $('afl-fadein').value = String(c.z.fadeIn ?? 0); $('afl-fadeout').value = String(c.z.fadeOut ?? 0);
+      aflTracksFill(c.t.id);
+      fxWhereSetup('afl', c.z);
+      aflShow();
+      $('afl-name').focus();
+      announce(`Modification de « ${EffectsLib.label(c.z.fx)} » sur ${c.t.name} : changez les réglages puis « Appliquer l'effet ».`);
+    });
+    const move = (d) => {
+      const c = aflPosedCur(); if (!c) return;
+      const arr = c.t.afx;
+      const i = arr.findIndex((x) => x.id === c.z.id), j = i + d;
+      if (j < 0 || j >= arr.length) { announce(d < 0 ? 'Déjà le premier sur cette piste.' : 'Déjà le dernier sur cette piste.'); return; }
+      commit(`Ordre des effets audio : « ${EffectsLib.label(c.z.fx)} » ${d < 0 ? 'plus tôt' : 'plus tard'}`, (p) => { const a = p.tracks.find((x) => x.id === c.t.id).afx; [a[i], a[j]] = [a[j], a[i]]; });
+      aflPosedFill(`${c.t.id}:${c.z.id}`);
+    };
+    $('afl-up').addEventListener('click', () => move(-1));
+    $('afl-down').addEventListener('click', () => move(1));
+    $('afl-toggle').addEventListener('click', () => {
+      const c = aflPosedCur(); if (!c) return;
+      const on = c.z.on === false;
+      commit(`Effet audio « ${EffectsLib.label(c.z.fx)} » ${on ? 'réactivé' : 'désactivé'}`, (p) => { const x = p.tracks.find((y) => y.id === c.t.id).afx.find((y) => y.id === c.z.id); if (on) delete x.on; else x.on = false; });
+      aflPosedFill(`${c.t.id}:${c.z.id}`);
+    });
+    $('afl-del').addEventListener('click', () => {
+      const c = aflPosedCur(); if (!c) return;
+      commit(`Effet audio retiré : « ${EffectsLib.label(c.z.fx)} » sur ${c.t.name}`, (p) => { const t = p.tracks.find((y) => y.id === c.t.id); t.afx = t.afx.filter((y) => y.id !== c.z.id); });
+      if (fxl.aEdit && fxl.aEdit.z.id === c.z.id) { fxl.aEdit = null; fxWhereSetup('afl', null); }
+      aflPosedFill();
+      $('afl-posed').focus();
+    });
+    $('afl-dialog').addEventListener('close', () => { aflStop(); fxl.aEdit = null; focusBody(focusLane); });
+  }
+
   function initTransitions() {
     $('trl-name').addEventListener('change', trlShow);
     $('trl-dur').addEventListener('change', trlShow);
@@ -4569,7 +5217,9 @@ const PostUI = (() => {
     const shown = spec.shots && spec.shots.length ? [...new Set([...(spec.grid || []), ...spec.shots.map((s) => s.cam)])] : [spec.trackId];
     for (const id of Object.keys(spec.cams || {})) if (spec.cams[id].bg) ids.push(id);
     if ((spec.aspect === '9:16' || spec.aspect === '1:1') && spec.reframe === 'face') ids.push(...shown.filter((x) => x !== 'grid' && spec.cams[x]));
-    return ids;
+    // Effets limités à la personne ou au fond, éléments animés derrière la personne : détourage.
+    if ((spec.effects || []).some((z) => z.target === 'person' || z.target === 'background') || (spec.anims || []).some((a) => a.behind)) ids.push(...Object.keys(spec.cams || {}));
+    return [...new Set(ids)];
   }
 
   // Aperçu de quelques secondes (sans son) avec tous les effets.
@@ -4580,17 +5230,17 @@ const PostUI = (() => {
     if (!project) return;
     lastPreview = { spec, opts };
     if (!(await ensureMasks(masksNeeded(spec)))) return;
-    const D = previewDur();
+    const D = opts.dur || previewDur();
     const t0 = Math.max(0, Math.min(opts.at !== undefined ? opts.at : playhead, duration() - 0.5));
     const t1 = Math.min(duration(), t0 + D);
-    opts = { ...opts }; delete opts.at;
+    opts = { ...opts }; delete opts.at; delete opts.dur;
     announce(`Préparation de l'aperçu avec les effets (${D} secondes) : comptez environ ${Math.max(5, Math.round(D * 0.8))} secondes d'attente…`);
     const res = await studio.post.videoPreview({ video: spec, t0, t1, cuts: project.cuts, gaps: gaps(), height: 480, ...opts });
     if (!res.ok) { announce("Aperçu impossible : " + res.message, null, true); return; }
     const vid = $('vprev-video');
     vid.src = res.url;
     $('vprev-help').textContent = `De ${T.clock(t0)} à ${T.clock(t1)}${opts.audioRel ? '' : ', sans le son'}. Le fichier exporté sera en pleine qualité.`;
-    $('vprev-dur').value = String(D);
+    if ([5, 10, 15, 30].includes(D)) $('vprev-dur').value = String(D);
     if (!$('vprev-dialog').open) $('vprev-dialog').showModal();
     vid.play().catch(() => {});
     announce(`Aperçu prêt, de ${T.say(t0)} à ${T.say(t1)}. Il se répète ; Échap pour fermer.`, 'Aperçu prêt.');
@@ -5912,6 +6562,8 @@ const PostUI = (() => {
     initTemplates();
     initYouTube();
     initTransitions();
+    initVfxLib();
+    initAfxLib();
     initPhotos();
     initSfx();
     window.__postOutputId = config.outputId || '';

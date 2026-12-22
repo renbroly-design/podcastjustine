@@ -47,6 +47,8 @@ const AssistantSearch = (() => {
     ['miniature', 'miniature miniatures vignette vignettes couverture thumbnail affiche'],
     ['studio-generique', 'generique generiques credits credit defilant defile anime animation logo'],
     ['photo', 'photo photos diaporama image images diapo diapos slideshow'],
+    ['effet-video', 'effet effets video image after effects look couleur couleurs etalonnage filtre filtres noir blanc sepia vintage vhs glitch zoom tremblement flamme flammes feu feux artifice neige pluie confettis fumee bulles coeurs etoiles paillettes titre 3d relief particule particules lut'],
+    ['effet-audio', 'effet effets audio voix telephone radio robot echo reverberation reverb mégaphone megaphone talkie grave aigue sous eau mur lointaine distorsion disque vinyle 8 bits tremolo chorus envers'],
     ['bruitage', 'bruitage bruitages effet effets sonore sonores son sons applaudissement applaudissements whoosh cloche sonnette'],
     ['police', 'police polices ecriture typographie font contour ombre lueur degrade'],
     ['hesitation', 'hesitation hesitations euh hum heu tics'],

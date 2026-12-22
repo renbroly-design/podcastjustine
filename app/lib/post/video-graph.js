@@ -5,6 +5,7 @@
 // fondus au noir, et audiogramme. Tout est facultatif : sans réglage, l'image est celle d'origine.
 'use strict';
 const { Timeline } = require('../../../shared/timeline');
+const { EffectsLib } = require('../../../shared/effects');
 
 const EPS = 1e-6;
 const even = (x) => Math.max(2, Math.round(x / 2) * 2);
@@ -75,6 +76,7 @@ function buildPieces(v, { t0, t1, cuts, gaps }, force) {
     for (const sh of shots) add(sh.s);
     for (const z of speeds) { add(z.s); add(z.e); }
     for (const c of Object.values(cams)) if (c.bg && c.bg.mode !== 'none' && c.bg.zones) for (const x of zoneBounds(c.bg.zones)) add(x);
+    for (const z of maskedFx(v)) { add(z.s); add(z.e); }
     const list = [...pts].sort((a, b) => a - b);
     for (let k = 0; k + 1 < list.length; k++) {
       const a = list[k], b = list[k + 1];
@@ -145,6 +147,47 @@ class Graph {
   add(s) { this.lines.push(s); }
 }
 
+// ---------- Bibliothèque d'effets vidéo ----------
+// Effets limités à la personne ou au fond, et éléments animés placés derrière la personne :
+// ils passent par le détourage (masque) de chaque caméra.
+function maskedFx(v) {
+  const ok = (z) => z && z.on !== false && Number.isFinite(+z.s) && Number.isFinite(+z.e) && z.e > z.s;
+  const fx = (v.effects || []).filter((z) => ok(z) && (z.target === 'person' || z.target === 'background') && EffectsLib.videoById(z.fx));
+  const an = (v.anims || []).filter((z) => ok(z) && z.behind && z.path).map((z) => ({ ...z, isAnim: true }));
+  return [...fx, ...an];
+}
+// Applique un effet sur la fenêtre [a0, a1) d'un flux (temps de ce flux) : l'effet est calculé sur
+// la fenêtre seulement, puis posé par-dessus avec son intensité et ses fondus d'entrée et de sortie.
+function fxWindow(G, base, z, a0, a1, ctx, o = {}) {
+  const item = EffectsLib.videoById(z.fx);
+  const len = a1 - a0;
+  if (!item || !item.build || len < 1 / ctx.fps) return base;
+  const m = G.label('e'), f = G.label('e'), f0 = G.label('e'), f1 = G.label('e'), f2 = G.label('e'), out = G.label('e');
+  G.add(`[${base}]split[${m}][${f}]`);
+  G.add(`[${f}]trim=start=${num(a0)}:end=${num(a1)},setpts=PTS-STARTPTS${o.pre ? ',' + o.pre : ''}[${f0}]`);
+  const P = { ...(z.params || {}), filePath: z.filePath };
+  G.add(EffectsLib.videoGraph(z.fx, P, { W: ctx.W, H: ctx.H, fps: ctx.fps, len }, f0, f1, () => G.label('e')));
+  const amt = Math.max(0, Math.min(1, z.amount === undefined ? 1 : +z.amount / 100));
+  const fi = o.noFadeIn ? 0 : Math.min(len / 2, Math.max(0, +z.fadeIn || 0)), fo = o.noFadeOut ? 0 : Math.min(len / 2, Math.max(0, +z.fadeOut || 0));
+  const al = [`scale=${ctx.W}:${ctx.H}`, 'setsar=1', 'format=yuva420p'];
+  if (amt < 1) al.push(`lut=a='val*${num(amt)}'`);
+  if (fi > 0) al.push(`fade=t=in:st=0:d=${num(fi)}:alpha=1`);
+  if (fo > 0) al.push(`fade=t=out:st=${num(Math.max(0, len - fo))}:d=${num(fo)}:alpha=1`);
+  al.push(`trim=duration=${num(len)}`, `setpts=PTS+${num(a0)}/TB`);
+  G.add(`[${f1}]${al.join(',')}[${f2}]`);
+  G.add(`[${m}][${f2}]overlay=eof_action=pass:format=auto,format=${o.fmt || 'yuv420p'}[${out}]`);
+  return out;
+}
+// Élément animé (vidéo transparente rendue par l'app) posé sur un flux, à partir de l'instant a0.
+function animLayer(G, base, an, a0, len, W, H, fps, off = 0, fmt = 'yuv420p') {
+  const ai = G.input(an.path);
+  const x = G.label('n'), out = G.label('n');
+  const skip = Math.max(0, off), pad = Math.max(0, -off);
+  G.add(`[${ai}:v]trim=start=${num(skip)}:duration=${num(len)},setpts=PTS-STARTPTS+${num(a0 + pad)}/TB,scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1,format=yuva420p[${x}]`);
+  G.add(`[${base}][${x}]overlay=eof_action=pass:format=auto,format=${fmt}[${out}]`);
+  return out;
+}
+
 // Une caméra pour un morceau : extrait, flou / fond, retouches, mise au format W×H.
 function camChain(G, v, cam, p, W, H, fps) {
   const k = p.k || 1;
@@ -157,9 +200,11 @@ function camChain(G, v, cam, p, W, H, fps) {
   const pts = k === 1 ? 'PTS-STARTPTS' : `(PTS-STARTPTS)/${num(k)}`;
   let cur = G.label();
   G.add(`[${src}:v]trim=start=${num(F0)}:duration=${num(len * k + 0.1)},setpts=${pts}${padStart ? `,tpad=start_mode=clone:start_duration=${num(padStart)}` : ''}[${cur}]`);
-  if (p.bg && cam.mask) {
+  // Effets limités à la personne ou au fond, éléments animés derrière la personne, sur ce morceau.
+  const local = cam.mask ? maskedFx(v).filter((z) => z.s < p.sa + p.len - 1e-3 && z.e > p.sa + 1e-3) : [];
+  if ((p.bg || local.length) && cam.mask) {
     const cw = even(cam.w || 1280), ch = even(cam.h || 720);
-    const bg = cam.bg;
+    const bg = p.bg ? cam.bg : { mode: 'keep' };
     const fg = G.label(), b0 = G.label(), bgv = G.label(), mk = G.label(), out = G.label();
     const prep = `scale=${cw}:${ch},setsar=1,fps=${fps},format=gbrp`;
     // L'image nette sert aussi de guide pour affiner le bord du masque sur les vrais contours.
@@ -172,11 +217,25 @@ function camChain(G, v, cam, p, W, H, fps) {
       const ii = G.input('IMG:' + bg.path);
       G.add(`[${cur}]${prep},split=2[${fg0}][${gd}]`);
       G.add(`[${ii}:v]scale=${cw}:${ch}:force_original_aspect_ratio=increase,crop=${cw}:${ch},setsar=1,fps=${fps},trim=duration=${num(len + 0.1)},setpts=PTS-STARTPTS,format=gbrp[${bgv}]`);
+    } else if (bg.mode === 'keep') {
+      // Pas de fond remplacé : le fond est l'image elle-même (pour les effets sur le fond).
+      G.add(`[${cur}]${prep},split=3[${fg0}][${b0}][${gd}]`);
+      G.add(`[${b0}]null[${bgv}]`);
     } else {
       G.add(`[${cur}]${prep},split=2[${fg0}][${gd}]`);
       G.add(`color=c=${ffColor(bg.color || '#1e3a5f')}:s=${cw}x${ch}:r=${fps}:d=${num(len + 0.1)},format=gbrp[${bgv}]`);
     }
     G.add(`[${fg0}]null[${fg}]`);
+    // Effets du morceau, en temps de ce morceau (il commence extL secondes avant p.sa).
+    let bgL = bgv, fgL = fg;
+    const ctx = { W: cw, H: ch, fps };
+    for (const z of local) {
+      const a0 = Math.max(0, z.s - p.sa) + extL, a1 = Math.min(p.len, z.e - p.sa) + extL;
+      if (!z.isAnim) {
+        const o = { fmt: 'gbrp', noFadeIn: z.s < p.sa - 1e-3, noFadeOut: z.e > p.sa + p.len + 1e-3 };
+        if (z.target === 'person') fgL = fxWindow(G, fgL, z, a0, a1, ctx, o); else bgL = fxWindow(G, bgL, z, a0, a1, ctx, o);
+      } else bgL = animLayer(G, bgL, z, a0, a1 - a0, cw, ch, fps, p.sa - extL + a0 - z.s, 'gbrp');
+    }
     const mi = G.input(cam.mask);
     const mstart = Math.max(0, p.f0 - extL * k);
     // Bord : lissé dans le temps (moins de scintillement), resserré ou élargi, puis affiné par le
@@ -191,7 +250,7 @@ function camChain(G, v, cam, p, W, H, fps) {
     G.add(`[${mi}:v]trim=start=${num(mstart)}:duration=${num(len * k + 0.1)},setpts=${pts}${padStart ? `,tpad=start_mode=clone:start_duration=${num(padStart)}` : ''},scale=${cw}:${ch}:flags=bicubic,fps=${fps},format=gray,tmix=frames=3:weights='1 2 1',lut=y='clip((val-${thr})*1.6+128\\,0\\,255)'[${m0}]`);
     // Ordre des entrées de « guided » : d'abord l'image qui guide, puis le masque à affiner.
     G.add(`[${g1}][${m0}]guided=radius=${radius}:eps=0.001:mode=fast:sub=2:guidance=on,gblur=sigma=${num(sigma)},format=gbrp[${mk}]`);
-    G.add(`[${bgv}][${fg}][${mk}]maskedmerge,format=yuv420p[${out}]`);
+    G.add(`[${bgL}][${fgL}][${mk}]maskedmerge,format=yuv420p[${out}]`);
     cur = out;
   }
   const adj = adjFilters(cam.adj);
@@ -279,14 +338,14 @@ const XFADE = new Set(['fade', 'fadeblack', 'fadewhite', 'fadegrays', 'dissolve'
 function joinSpec(v, p, withTransitions) {
   if (!withTransitions || !p.join) return null;
   const own = v.joinTr && v.joinTr[(+p.sa).toFixed(2)];
-  if (own) return own.name === 'none' || !XFADE.has(own.name) ? null : { name: own.name, d: Math.max(0.1, Math.min(2, +own.d || 0.5)) };
+  if (own) return own.name === 'none' || !(XFADE.has(own.name) || EffectsLib.is3dTransition(own.name)) ? null : { name: own.name, d: Math.max(0.1, Math.min(2, +own.d || 0.5)) };
   const t = v.transition;
   if (!t || !t.kind || t.kind === 'none') return null;
   if (t.kind === 'smooth') return p.join === 'cut' ? { name: 'fade', d: Math.min(0.4, +t.dur || 0.25) } : null;
   // « cuts » (ancien réglage) = à chaque coupe ET passage inséré ; « onlycuts » = coupes seulement.
   const at = t.at || 'inserts';
   if (!(at === 'all' || at === 'cuts' || (at === 'onlycuts' && p.join === 'cut') || (at === 'inserts' && p.join === 'insert'))) return null;
-  const name = t.kind === 'crossfade' ? 'fade' : t.kind === 'black' ? 'fadeblack' : t.kind === 'xfade' && XFADE.has(t.name) ? t.name : null;
+  const name = t.kind === 'crossfade' ? 'fade' : t.kind === 'black' ? 'fadeblack' : t.kind === 'xfade' && (XFADE.has(t.name) || EffectsLib.is3dTransition(t.name)) ? t.name : null;
   return name ? { name, d: Math.max(0.1, Math.min(2, +t.dur || 0.5)) } : null;
 }
 
@@ -316,7 +375,19 @@ function assemble(G, v, pieces, W, H, fps, withTransitions = true, CW = 0) {
   for (let i = 1; i < glabels.length; i++) {
     const { name, d } = bounds[i - 1];
     const o = G.label('x');
-    G.add(`[${cur}][${glabels[i].l}]xfade=transition=${name}:duration=${num(d)}:offset=${num(R - d)}[${o}]`);
+    if (EffectsLib.is3dTransition(name)) {
+      // Transition 3D : la fin de l'image et le début de la suivante tournent dans l'espace.
+      const c1 = G.label('x'), c2 = G.label('x'), ah = G.label('x'), at = G.label('x'), n1 = G.label('x'), n2 = G.label('x'), bh = G.label('x'), bt = G.label('x'), mx = G.label('x'), mx2 = G.label('x');
+      G.add(`[${cur}]split[${c1}][${c2}]`);
+      G.add(`[${c1}]trim=end=${num(R - d)},setpts=PTS-STARTPTS[${ah}]`);
+      G.add(`[${c2}]trim=start=${num(R - d)},setpts=PTS-STARTPTS,trim=duration=${num(d)}[${at}]`);
+      G.add(`[${glabels[i].l}]split[${n1}][${n2}]`);
+      G.add(`[${n1}]trim=end=${num(d)},setpts=PTS-STARTPTS[${bh}]`);
+      G.add(`[${n2}]trim=start=${num(d)},setpts=PTS-STARTPTS[${bt}]`);
+      G.add(EffectsLib.transition3d(name, at, bh, mx, W, H, fps, d, () => G.label('x')));
+      G.add(`[${mx}]trim=duration=${num(d)},setpts=PTS-STARTPTS,settb=AVTB,fps=${fps}[${mx2}]`);
+      G.add(`[${ah}][${mx2}][${bt}]concat=n=3:v=1:a=0,settb=AVTB,fps=${fps}[${o}]`);
+    } else G.add(`[${cur}][${glabels[i].l}]xfade=transition=${name}:duration=${num(d)}:offset=${num(R - d)}[${o}]`);
     R = R + glabels[i].len - d;
     cur = o;
   }
@@ -443,6 +514,27 @@ function buildGraph(v, range, opts = {}) {
       base = o;
     }
   }
+  // Bibliothèque d'effets vidéo (toute l'image), puis éléments animés et titres 3D par-dessus.
+  if (!v.audiogram) {
+    const ctx = { W: FW, H: FH, fps };
+    for (const z of v.effects || []) {
+      if (z.on === false || !EffectsLib.videoById(z.fx) || !Number.isFinite(+z.s) || !Number.isFinite(+z.e)) continue;
+      if ((z.target === 'person' || z.target === 'background') && Object.values(v.cams || {}).some((c) => c.mask)) continue;
+      const it = EffectsLib.videoById(z.fx);
+      const rs = outRanges(pieces, z.s, z.e);
+      rs.forEach(([a0, a1], i) => {
+        const b1 = it.maxLen ? Math.min(a1, a0 + it.maxLen) : a1;
+        base = fxWindow(G, base, z, a0, b1, ctx, { noFadeIn: i > 0, noFadeOut: i < rs.length - 1 });
+      });
+    }
+    for (const an of v.anims || []) {
+      if (an.on === false || !an.path || !Number.isFinite(+an.s) || !Number.isFinite(+an.e) || (an.behind && Object.values(v.cams || {}).some((c) => c.mask))) continue;
+      const rs = outRanges(pieces, an.s, an.e);
+      if (!rs.length) continue;
+      const a0 = rs[0][0], a1 = rs[rs.length - 1][1];
+      base = animLayer(G, base, an, a0, a1 - a0, FW, FH, fps, Math.max(0, range.t0 - an.s));
+    }
+  }
   // Habillage : images dans l'image, bandeaux, images, logo.
   const margin = Math.round(Math.min(FW, FH) * 0.04);
   for (const ov of v.overlays || []) {
@@ -516,4 +608,4 @@ function inputArgs(inputs, total) {
   return args;
 }
 
-module.exports = { XFADE, joinSpec, buildGraph, buildPieces, inputArgs, adjFilters, camSize, reframeCommands, outRanges, layout };
+module.exports = { XFADE, fxWindow, maskedFx, joinSpec, buildGraph, buildPieces, inputArgs, adjFilters, camSize, reframeCommands, outRanges, layout };

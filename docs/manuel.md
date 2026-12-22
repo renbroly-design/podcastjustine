@@ -192,14 +192,35 @@ casque), version filtrée (anti-bruit, volume) créée automatiquement. « Comme
 « Arrêter et placer la voix off ».
 
 ## Bibliothèque de transitions {#transitions}
-Menu Vidéo › « Bibliothèque de transitions… » (Cmd/Ctrl + Alt + Maj + T), menu contextuel › Vidéo.
-- Une cinquantaine de transitions classées par familles, comme dans Premiere Pro : fondus (enchaîné, au noir, au blanc, en noir et blanc, dissolution), balayages, glissements, recouvrements et dévoilements, formes (cercle, iris, rideaux, diagonales), volets, zoom et mouvement, effets (pixelisation, flou, coups de vent). Chacune a un nom clair et une description lue par le lecteur d'écran ; seules celles que l'ordinateur sait faire sont proposées.
+Menu Effets › Transitions › « Bibliothèque de transitions… » (Cmd/Ctrl + Alt + Maj + T), aussi dans le menu Vidéo et le menu contextuel › Effets. Les transitions, les effets vidéo et les effets audio sont trois bibliothèques bien séparées.
+- Une soixantaine de transitions classées par familles, comme dans Premiere Pro : fondus (enchaîné, au noir, au blanc, en noir et blanc, dissolution), balayages, glissements, recouvrements et dévoilements, formes (cercle, iris, rideaux, diagonales), volets, zoom et mouvement, effets (pixelisation, flou, coups de vent), et 3D (cube vers la gauche ou la droite, carte qui se retourne, carte qui bascule, porte qui s'ouvre, page qui se tourne). Chacune a un nom clair et une description lue par le lecteur d'écran ; seules celles que l'ordinateur sait faire sont proposées.
 - Aperçu animé de la transition choisie (deux images de test A et B), et « Aperçu sur la vraie jonction » (avec les effets).
 - Durée : 0,25 à 2 secondes. La durée du son ne change jamais.
 - Où : à la jonction la plus proche de la tête de lecture, aux jonctions de la sélection, à toutes les coupes, autour de tous les passages insérés (génériques, photos), ou partout (transition par défaut du projet). Une transition propre à une jonction l'emporte sur celle par défaut. « Retirer (coupe franche) à cet endroit ».
 - Option « Petit fondu du son sur les coupes concernées » : évite un « clic » à la coupe.
 - Favorites (étoile) et récentes en haut de la liste. Les modèles d'épisode reprennent la transition par défaut.
 - Si un morceau entre deux jonctions est plus court que la transition, celle-ci est sautée (coupe franche).
+
+## Bibliothèque d'effets vidéo {#effets-video}
+Menu Effets › Effets vidéo › « Bibliothèque d'effets vidéo… » (Cmd/Ctrl + Alt + Maj + V), menu contextuel › Effets. Comme dans After Effects, avec des noms clairs et une description de chaque effet lue par le lecteur d'écran. Seuls les effets que l'ordinateur sait faire sont proposés.
+- Familles : couleur et étalonnage (look cinéma, teal & orange, chaud, froid, vintage, sépia, noir et blanc, bichromie, luminosité/contraste/saturation, développement croisé, couleurs délavées, négatif, LUT .cube importée) ; stylisation (grain, vignette, VHS, glitch, aberration chromatique, pixelisation, postérisation, dessin animé, croquis, miroir) ; flou et netteté (flou, flou de mouvement, netteté, peau adoucie, rêve) ; mouvement de caméra (zoom avant ou arrière lent, coup de zoom, tremblement, légère rotation, miroir, à l'envers) ; lumière (lueur, flash blanc, fuites de lumière, surexposition, nuit) ; temps (arrêt sur image, lecture à l'envers, traînées, saccades) ; cadre (bandes cinéma, bordure, cadre flottant, photo instantanée) ; 3D (inclinaison vers la gauche ou la droite, bascule vers l'arrière, rotation complète, carte flottante, avec la vidéo floutée ou du noir derrière).
+- Éléments animés : flammes, feux d'artifice, étincelles, confettis, neige, pluie, fumée, bulles, cœurs, étoiles, paillettes (où, densité, taille, vitesse, couleur). Titre en 3D : texte en relief éclairé (police, couleurs de face et du relief, épaisseur, taille, position) qui arrive en tournant, de loin, en se redressant, se balance ou tourne. Ils sont dessinés par l'app sur fond transparent : aperçu animé directement dans la fenêtre ; en les appliquant, l'app prépare leur vidéo (annoncé en pourcentage), rangée dans « effets » du projet.
+- Recherche (« zoom », « 3D », « flammes »…), favoris (étoile) et récents en haut. Dans la liste : Entrée = appliquer.
+- Réglages propres à l'effet (curseurs lus avec leur valeur, listes, couleurs), préréglages enregistrés et rechargés, intensité (20 à 100 %), apparition et disparition progressives.
+- Sur quoi : toute l'image, seulement la personne, ou seulement le fond (détourage par l'IA sur l'ordinateur, préparé à l'aperçu ou à l'export). Éléments animés : « Derrière la personne » (la neige ou les feux d'artifice passent derrière elle).
+- Où : sur la sélection, à la tête de lecture pendant 2 à 30 secondes, sur le passage inséré le plus proche (générique, intro, photos) ou sur tout le montage.
+- « Aperçu sur la vraie vidéo » : 3 secondes à la tête de lecture, avec les autres effets. « Aperçu avec les effets » (menu Vidéo) montre tout le montage.
+- « Effets vidéo déjà posés » : dans l'ordre où ils s'appliquent ; Aller à (Entrée), Modifier (les réglages reviennent dans la fenêtre, « au même endroit » ; puis « Appliquer l'effet »), Monter et Descendre (ordre), Activer ou désactiver sans retirer, Retirer (Suppr). Tout est annulable.
+- Les effets restent à leur place quand on insère un passage avant eux. Le son n'est jamais modifié ici.
+
+## Bibliothèque d'effets audio {#effets-audio}
+Menu Effets › Effets audio › « Bibliothèque d'effets audio… » (Cmd/Ctrl + Alt + Maj + A), menu contextuel › Effets, ou menu contextuel d'une piste › « Effet audio sur… ». Séparée du filtre anti-bruit et des traitements de la voix.
+- Voix : téléphone, vieille radio, talkie-walkie, mégaphone, robot, voix plus grave ou plus aiguë (le rythme ne change pas). Espace : écho, réverbération (petite pièce, grande salle, cathédrale), sous l'eau, à travers un mur, voix lointaine. Style : distorsion, vieux disque, jeu vidéo 8 bits, trémolo, chorus, son à l'envers (20 secondes au plus).
+- Les effets qui saturent gardent le même volume que la voix d'origine ; les échos et réverbérations continuent un peu après la zone, comme dans une vraie pièce.
+- Sur quelle piste : une personne, un bruitage ou une musique, ou toutes les pistes entendues. Où : sélection, tête de lecture pendant 2 à 30 secondes, ou toute la piste. Intensité (mélange avec le son d'origine), fondus d'entrée et de sortie de l'effet, réglages propres (délai et répétitions de l'écho, demi-tons…), préréglages.
+- « Écouter » (Espace dans la liste) : 5 secondes à la tête de lecture, avec l'effet ; appuyer de nouveau arrête. Les effets s'entendent ensuite à la lecture et dans tous les exports.
+- « Effets audio déjà posés » : Aller à, Modifier, Monter, Descendre, Activer ou désactiver, Retirer. Tout est annulable.
+- Le ralenti ou l'accéléré du son ne sont pas proposés ici : ils décaleraient tout le reste du montage (voir « Ralenti ou accéléré sur la sélection » pour l'image).
 
 ## Insérer des photos {#photos}
 Menu Vidéo › « Insérer des photos… » (Cmd/Ctrl + Alt + I), menu contextuel.

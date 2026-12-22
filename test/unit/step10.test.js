@@ -42,7 +42,8 @@ test('transitions : une par jonction (réglage propre) ou par défaut, coupes ad
   assert.deepStrictEqual(VG.joinSpec({ transition: { kind: 'smooth' } }, cut, true), { name: 'fade', d: 0.25 });
   assert.strictEqual(VG.joinSpec({ transition: { kind: 'smooth' } }, ins, true), null);
   const { TransitionLib } = require('../../shared/transitions');
-  for (const t of TransitionLib.all) assert.ok(VG.XFADE.has(t.id), `transition inconnue du moteur : ${t.id}`);
+  const { EffectsLib } = require('../../shared/effects');
+  for (const t of TransitionLib.all) assert.ok(VG.XFADE.has(t.id) || EffectsLib.is3dTransition(t.id), `transition inconnue du moteur : ${t.id}`);
 });
 
 test('petit fondu du son sur une coupe marquée (af)', () => {

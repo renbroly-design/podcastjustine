@@ -243,7 +243,7 @@ function buildMenu() {
       { label: 'Montrer tout le monde (grille) à partir de la tête de lecture', click: postAction('shot-grid') },
       { label: 'Retirer le changement de plan le plus proche', click: postAction('shot-remove') },
       { label: "Coupes adoucies (saut d'image presque invisible) : activer ou désactiver", click: postAction('smooth-cuts') },
-      { label: 'Bibliothèque de transitions…', accelerator: acc('post:transitions', 'CmdOrCtrl+Alt+Shift+T'), click: postAction('transitions') },
+      { label: 'Bibliothèque de transitions (aussi dans le menu Effets)…', click: postAction('transitions') },
       { label: 'Insérer des photos…', accelerator: acc('post:photos', 'CmdOrCtrl+Alt+I'), click: postAction('photos') },
       { label: 'Bibliothèque de bruitages…', accelerator: acc('post:sfx', 'CmdOrCtrl+Alt+U'), click: postAction('sfx') },
       { type: 'separator' },
@@ -261,6 +261,25 @@ function buildMenu() {
       { label: 'Miniature YouTube rapide…', click: postAction('thumbnail') },
       { label: 'Créer un audiogramme…', click: postAction('audiogram') },
       { label: 'Exporter une vidéo…', click: postAction('export-video') },
+    ],
+  });
+  // Effets : trois familles bien séparées (transitions, effets vidéo, effets audio).
+  template.push({
+    label: 'Effets',
+    submenu: [
+      { label: 'Transitions', submenu: [
+        { label: 'Bibliothèque de transitions…', accelerator: acc('post:transitions', 'CmdOrCtrl+Alt+Shift+T'), click: postAction('transitions') },
+      ] },
+      { type: 'separator' },
+      { label: 'Effets vidéo', submenu: [
+        { label: "Bibliothèque d'effets vidéo (couleurs, styles, 3D, éléments animés)…", accelerator: acc('post:vfx-lib', 'CmdOrCtrl+Alt+Shift+V'), click: postAction('vfx-lib') },
+        { label: 'Effets vidéo déjà posés…', click: postAction('vfx-posed') },
+      ] },
+      { type: 'separator' },
+      { label: 'Effets audio', submenu: [
+        { label: "Bibliothèque d'effets audio (voix, écho, réverbération…)…", accelerator: acc('post:afx-lib', 'CmdOrCtrl+Alt+Shift+A'), click: postAction('afx-lib') },
+        { label: 'Effets audio déjà posés…', click: postAction('afx-posed') },
+      ] },
     ],
   });
   template.push({
@@ -529,7 +548,7 @@ function showLicenses() {
   dialog.showMessageBox(win, {
     type: 'info',
     message: 'Logiciels libres inclus',
-    detail: "À contre clichés Studio utilise notamment FFmpeg (https://ffmpeg.org), sous licence GNU GPL version 3, pour encoder les fichiers exportés, RNNoise (licence BSD) pour le filtre anti-bruit, MediaPipe Selfie Segmentation (licence Apache 2.0) pour détecter la personne à l'image, et whisper.cpp (licence MIT) avec les modèles Whisper d'OpenAI (licence MIT) pour la transcription. Le code source de FFmpeg est disponible sur https://ffmpeg.org/download.html. Le bouton ci-dessous ouvre le texte complet de la licence.",
+    detail: "À contre clichés Studio utilise notamment FFmpeg (https://ffmpeg.org), sous licence GNU GPL version 3, pour encoder les fichiers exportés, RNNoise (licence BSD) pour le filtre anti-bruit, MediaPipe Selfie Segmentation (licence Apache 2.0) pour détecter la personne à l'image, whisper.cpp (licence MIT) avec les modèles Whisper d'OpenAI (licence MIT) pour la transcription, three.js et opentype.js (licence MIT) pour les titres en 3D, les icônes Lucide (licence ISC) et des polices libres (SIL OFL). Le code source de FFmpeg est disponible sur https://ffmpeg.org/download.html. Le bouton ci-dessous ouvre le texte complet de la licence.",
     buttons: ['Ouvrir le texte de la licence', 'Fermer'],
     defaultId: 1,
   }).then((r) => { if (r.response === 0) shell.openPath(p); });

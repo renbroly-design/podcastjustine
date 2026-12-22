@@ -489,13 +489,15 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
       const r = require('node:child_process').spawnSync(require('./ffmpeg').ffmpegPath(), ['-hide_banner', '-h', 'filter=xfade'], { encoding: 'utf8' });
       const txt = String(r.stdout || '') + String(r.stderr || '');
       xfadeNames = [...txt.matchAll(/^\s{5,}([a-z]+)\s+-?\d+\s/gm)].map((m) => m[1]);
+      // Transitions 3D : faites avec le filtre « perspective », présent partout.
+      if (fxFilters().includes('perspective')) xfadeNames.push(...require('../../../shared/effects').EffectsLib.T3D.map((x) => x[0]));
     }
     return xfadeNames;
   });
   // Petit aperçu animé d'une transition (2,5 s, deux images de test), gardé en cache.
   ipcMain.handle('post:trPreview', async (_e, name, d) => {
     try {
-      if (!/^[a-z]+$/.test(name)) throw new Error('Transition inconnue.');
+      if (!/^[a-z0-9]+$/.test(name)) throw new Error('Transition inconnue.');
       const dur = Math.max(0.25, Math.min(2, +d || 0.75));
       const dir = path.join(app.getPath('userData'), 'transitions-apercu');
       fs.mkdirSync(dir, { recursive: true });
@@ -504,6 +506,18 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
         const tot = 1 + dur + 1;
         const a = `smptebars=s=480x270:r=25:d=${tot},drawbox=x=40:y=95:w=400:h=80:c=black@0.55:t=fill,drawtext=text='A':fontsize=64:fontcolor=white:x=(w-tw)/2:y=(h-th)/2`;
         const b = `testsrc2=s=480x270:r=25:d=${tot},drawbox=x=40:y=95:w=400:h=80:c=black@0.55:t=fill,drawtext=text='B':fontsize=64:fontcolor=white:x=(w-tw)/2:y=(h-th)/2`;
+        const E3 = require('../../../shared/effects').EffectsLib;
+        if (E3.is3dTransition(name)) {
+          // Transition 3D : même principe que dans le montage (fin de A et début de B qui tournent).
+          let n = 0;
+          const uq = () => 'q' + n++;
+          const g = (sa, sb) => `[0]split[a1][a2];[a1]trim=end=1,setpts=PTS-STARTPTS[ah];[a2]trim=start=1:duration=${dur},setpts=PTS-STARTPTS[at];[1]split[b1][b2];[b1]trim=end=${dur},setpts=PTS-STARTPTS[bh];[b2]trim=start=${dur}:duration=1,setpts=PTS-STARTPTS[bt];${E3.transition3d(name, 'at', 'bh', 'mx', 480, 270, 25, dur, uq)};[mx]trim=duration=${dur},setpts=PTS-STARTPTS[mx2];[ah][mx2][bt]concat=n=3:v=1:a=0,format=yuv420p`;
+          const run = (sa, sb) => require('node:child_process').spawnSync(require('./ffmpeg').ffmpegPath(), ['-hide_banner', '-nostdin', '-y', '-f', 'lavfi', '-i', sa, '-f', 'lavfi', '-i', sb, '-filter_complex', g(sa, sb), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26', '-movflags', '+faststart', out], { encoding: 'utf8' });
+          let r3 = run(a, b);
+          if (r3.status !== 0) r3 = run(a.split(',drawbox')[0], b.split(',drawbox')[0]);
+          if (r3.status !== 0) throw new Error('aperçu impossible pour cette transition.');
+          return { ok: true, url: pathToFileURL(out).href };
+        }
         let r = require('node:child_process').spawnSync(require('./ffmpeg').ffmpegPath(), ['-hide_banner', '-nostdin', '-y', '-f', 'lavfi', '-i', a, '-f', 'lavfi', '-i', b,
           '-filter_complex', `[0][1]xfade=transition=${name}:duration=${dur}:offset=1,format=yuv420p`, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26', '-movflags', '+faststart', out], { encoding: 'utf8' });
         if (r.status !== 0) {
@@ -773,6 +787,8 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
       if (c.bg && c.bg.imageRel) c.bg.path = P.trackPath(projectFile, c.bg.imageRel);
     }
     for (const o of v.overlays || []) if (o.rel) o.path = P.trackPath(projectFile, o.rel);
+    for (const z of v.effects || []) if (z.params && z.params.file) z.filePath = P.trackPath(projectFile, z.params.file);
+    for (const a of v.anims || []) { a.path = a.rel ? P.trackPath(projectFile, a.rel) : null; if (a.path && !fs.existsSync(a.path)) a.path = null; }
     if (v.logo) v.logo.path = resolveRel(projectFile, v.logo.rel);
     if (v.audiogram && v.audiogram.imageRel) v.audiogram.image = P.trackPath(projectFile, v.audiogram.imageRel);
     return v;
@@ -915,6 +931,74 @@ function setup({ getWin, config, log, app, onUndoLabels, onTab }) {
       });
     });
   }
+  // ---------- Bibliothèques d'effets vidéo et audio ----------
+  // Filtres que le FFmpeg de cet ordinateur connaît (un effet n'est proposé que s'il est possible).
+  let fxFilterNames = null;
+  function fxFilters() {
+    if (!fxFilterNames) {
+      const r = require('node:child_process').spawnSync(require('./ffmpeg').ffmpegPath(), ['-hide_banner', '-filters'], { encoding: 'utf8' });
+      fxFilterNames = [...String(r.stdout || '').matchAll(/^\s[.TSC|]{2,3}\s+(\w+)\s/gm)].map((m) => m[1]);
+    }
+    return fxFilterNames;
+  }
+  ipcMain.handle('post:fxFilterList', () => fxFilters());
+  // Police d'un titre 3D (fichier .ttf livré avec l'app).
+  ipcMain.handle('post:fontBytes', (_e, name) => {
+    if (!/^[\w-]+$/.test(String(name))) return null;
+    try { const b = fs.readFileSync(path.join(__dirname, '..', '..', 'renderer', 'fonts', `${name}.ttf`)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); } catch (e) { return null; }
+  });
+  // Fichier LUT (.cube) copié dans le dossier « effets » du projet.
+  ipcMain.handle('post:pickLut', async () => {
+    if (!current) return null;
+    const r = await dialog.showOpenDialog(win(), { title: 'Choisir un fichier LUT (.cube)', properties: ['openFile'], filters: [{ name: 'LUT', extensions: ['cube', '3dl'] }] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    const dir = path.join(path.dirname(current), 'effets');
+    fs.mkdirSync(dir, { recursive: true });
+    const dest = path.join(dir, path.basename(r.filePaths[0]));
+    if (!fs.existsSync(dest)) fs.copyFileSync(r.filePaths[0], dest);
+    return { rel: P.relTo(current, dest), name: path.basename(dest) };
+  });
+  // Éléments animés et titres 3D : les images dessinées dans la fenêtre (PNG transparents) sont
+  // assemblées en une vidéo transparente sans perte (FFV1), rangée dans « effets » du projet.
+  const animJobs = new Map();
+  ipcMain.handle('post:animBegin', (_e, o) => {
+    if (!current) return { ok: false, message: 'Aucun projet ouvert.' };
+    // Aperçu : fichier provisoire, les précédents sont effacés.
+    const dir = o.temp ? path.join(path.dirname(current), '.cache', 'effets-apercu') : path.join(path.dirname(current), 'effets');
+    fs.mkdirSync(dir, { recursive: true });
+    if (o.temp) for (const f of fs.readdirSync(dir)) { try { fs.unlinkSync(path.join(dir, f)); } catch (e) { /* utilisé */ } }
+    const safe = String(o.name || 'effet').replace(/[^\w-]+/g, '-').slice(0, 40);
+    const file = path.join(dir, `${safe}-${Date.now().toString(36)}.mkv`);
+    const fps = Math.max(10, Math.min(60, Math.round(+o.fps || 30)));
+    const proc = require('node:child_process').spawn(require('./ffmpeg').ffmpegPath(), ['-hide_banner', '-nostdin', '-y', '-f', 'image2pipe', '-c:v', 'png', '-framerate', String(fps), '-i', '-', '-c:v', 'ffv1', '-level', '3', '-pix_fmt', 'yuva420p', '-g', '1', file], { stdio: ['pipe', 'ignore', 'pipe'] });
+    let err = '';
+    proc.stderr.on('data', (d) => { err = (err + d).slice(-3000); });
+    const id = 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const job = { proc, file, done: new Promise((resolve) => proc.on('close', (code) => resolve(code))), err: () => err, frames: 0 };
+    proc.stdin.on('error', () => { /* FFmpeg arrêté */ });
+    animJobs.set(id, job);
+    return { ok: true, id };
+  });
+  ipcMain.handle('post:animFrame', async (_e, id, bytes) => {
+    const job = animJobs.get(id);
+    if (!job) return false;
+    const ok = job.proc.stdin.write(Buffer.from(bytes));
+    job.frames++;
+    if (!ok) await new Promise((r) => job.proc.stdin.once('drain', r));
+    return true;
+  });
+  ipcMain.handle('post:animEnd', async (_e, id, cancel) => {
+    const job = animJobs.get(id);
+    if (!job) return { ok: false, message: 'Rendu introuvable.' };
+    animJobs.delete(id);
+    if (cancel) { try { job.proc.kill(); } catch (e) { /* rien */ } await job.done; try { fs.unlinkSync(job.file); } catch (e) { /* rien */ } return { ok: false, canceled: true }; }
+    job.proc.stdin.end();
+    const code = await job.done;
+    if (code !== 0) { plog('FFmpeg (élément animé) : ' + job.err()); return { ok: false, message: 'Vidéo de l’effet impossible à fabriquer.' }; }
+    plog(`élément animé rendu : ${path.basename(job.file)} (${job.frames} images)`);
+    return { ok: true, file: job.file, rel: P.relTo(current, job.file), url: pathToFileURL(job.file).href };
+  });
+
   ipcMain.handle('post:videoPreview', async (_e, req) => {
     if (!current) return { ok: false, message: 'Aucun projet ouvert.' };
     try {

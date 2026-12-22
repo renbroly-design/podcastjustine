@@ -12,6 +12,7 @@
 const { Timeline } = require('../../../shared/timeline');
 const { AudioFile } = require('./audio-file');
 const { FxChain, fxActive } = require('./fx');
+const AFX = require('./afx');
 
 const SILENCE_FADE = 0.01; // 10 ms de fondu à l'entrée et à la sortie d'un silence
 const JOIN_FADE = 0.005; // 5 ms de part et d'autre d'une coupe
@@ -23,6 +24,7 @@ class Engine {
     this.tones = new Map(); // chemin -> Float32Array (ambiance de la pièce)
     this.chains = new Map(); // piste -> { chain, next } (continuité des traitements)
     this.ducks = new Map(); // piste -> { env, next }
+    this.afx = new Map(); // piste -> état des effets audio (bibliothèque d'effets)
   }
 
   file(p) {
@@ -37,6 +39,7 @@ class Engine {
     this.tones.clear();
     this.chains.clear();
     this.ducks.clear();
+    this.afx.clear();
   }
 
   // Lit [f0, f0 + n/rate) d'un fichier (en secondes du fichier), rééchantillonné à `rate` si besoin.
@@ -186,6 +189,55 @@ class Engine {
     return buf;
   }
 
+  // Temps du projet de chaque échantillon de [t0, t0 + frames/rate) du montage (NaN avant 0).
+  srcTimes(cuts, t0, frames, rate) {
+    const S = new Float64Array(frames).fill(NaN);
+    for (const g of Timeline.segments(Math.max(0, t0), t0 + frames / rate, cuts)) {
+      const a = Math.max(0, Math.round((g.tl0 - t0) * rate)), n = Math.round((g.src1 - g.src0) * rate);
+      for (let i = 0; i < n && a + i < frames; i++) S[a + i] = g.src0 + i / rate;
+    }
+    return S;
+  }
+
+  // Bibliothèque d'effets audio (zones de la piste, en temps du projet).
+  applyAfx(track, buf, cuts, gaps, t0, frames, rate, key) {
+    const zones = AFX.active(track.afx);
+    if (!zones.length) return buf;
+    const k = key + ':afx:' + track.id;
+    let st = this.afx.get(k);
+    if (!st || Math.abs(st.next - t0) > 1 / rate) {
+      st = { units: new Map() };
+      // Amorce après un saut de lecture : les échos et réverbérations déjà lancés continuent.
+      const S0 = Timeline.toSource(Math.max(0, t0), cuts);
+      const pre = zones.some((z) => z.fx !== 'reverse' && z.s < S0 && z.e + 8 > S0) ? Math.min(3, Math.max(0, t0)) : 0;
+      if (pre > 0) {
+        const n = Math.round(pre * rate);
+        const pb = this.renderTrackRaw(track, cuts, gaps, t0 - pre, n, rate, false);
+        const S = this.srcTimes(cuts, t0 - pre, n, rate);
+        AFX.applyZones(st, zones, pb, (i) => (Number.isNaN(S[i]) ? null : S[i]), rate);
+      }
+      this.afx.set(k, st);
+    }
+    const S = this.srcTimes(cuts, t0, frames, rate);
+    AFX.applyZones(st, zones, buf, (i) => (Number.isNaN(S[i]) ? null : S[i]), rate);
+    // Son à l'envers : la zone (20 s au plus) est lue de la fin vers le début.
+    for (const z of zones.filter((x) => x.fx === 'reverse')) {
+      const e = Math.min(z.e, z.s + AFX.MAX_REVERSE);
+      const zs = Timeline.toTimeline(z.s, cuts).t, ze = Timeline.toTimeline(e, cuts).t;
+      const a = Math.max(t0, zs), b = Math.min(t0 + frames / rate, ze);
+      if (b - a < 1 / rate) continue;
+      const n = Math.round((b - a) * rate), i0 = Math.round((a - t0) * rate);
+      const m = this.renderTrackRaw(track, cuts, gaps, zs + ze - b, n, rate, false);
+      const amt = Math.max(0, Math.min(1, z.amount === undefined ? 1 : +z.amount / 100));
+      for (let i = 0; i < n && i0 + i < frames; i++) {
+        const w = Number.isNaN(S[i0 + i]) ? 0 : AFX.envelope({ ...z, e }, S[i0 + i]) * amt;
+        buf[i0 + i] = buf[i0 + i] * (1 - w) + m[n - 1 - i] * w;
+      }
+    }
+    st.next = t0 + frames / rate;
+    return buf;
+  }
+
   // Rend [t0, t0 + frames/rate) du montage pour les pistes demandées, mixées en mono.
   render({ tracks, cuts, gaps, t0, frames, rate = 48000, bypass = false, key = 'lecture' }) {
     const out = new Float32Array(frames);
@@ -196,6 +248,7 @@ class Engine {
     for (const track of tracks) {
       let x = this.renderTrackRaw(track, cutList, gapList, t0, frames, rate, bypass);
       if (!bypass) x = this.applyFx(track, x, cutList, gapList, t0, frames, rate, key);
+      if (!bypass && track.afx && track.afx.length) x = this.applyAfx(track, x, cutList, gapList, t0, frames, rate, key);
       const gain = bypass ? 1 : Math.pow(10, (track.gainDb || 0) / 20);
       if (!bypass && track.duck && track.duck.on) { ducked.push({ track, x, gain }); continue; }
       for (let i = 0; i < frames; i++) { const v = x[i] * gain; out[i] += v; voices[i] += v; }

@@ -838,6 +838,127 @@
     </form>
   </dialog>
 
+  <dialog id="vfl-dialog" aria-labelledby="vfl-title" class="wide">
+    <form method="dialog" id="vfl-form">
+      <h2 id="vfl-title">Bibliothèque d'effets vidéo</h2>
+      <p class="help">Effets sur l'image, comme dans After Effects : couleurs, styles, flou, mouvements de caméra, lumière, temps, cadre, 3D, éléments animés (flammes, feux d'artifice…) et titres en 3D. Le son n'est jamais modifié ici (voir la bibliothèque d'effets audio).</p>
+      <div class="trl-grid">
+        <div>
+          <div class="field"><label for="vfl-q">Rechercher un effet</label><input id="vfl-q" type="search" placeholder="noir et blanc, zoom, flammes, 3D…" autocomplete="off"></div>
+          <div class="field"><label for="vfl-name">Effet (favoris et récents en haut)</label><select id="vfl-name" size="12"></select></div>
+        </div>
+        <div>
+          <video id="vfl-video" class="trl-anim" muted loop playsinline aria-hidden="true" hidden></video>
+          <canvas id="vfl-canvas" class="trl-anim fx-canvas" width="480" height="270" aria-hidden="true" hidden></canvas>
+          <p id="vfl-desc" class="summary" aria-live="polite"></p>
+          <div class="actions">
+            <button type="button" class="ib" id="vfl-fav" data-icon="star" aria-label="Ajouter aux favoris" data-tip="Ajouter aux favoris" aria-pressed="false"><span class="lbl">Favori</span></button>
+            <button type="button" class="ib" id="vfl-preview" data-icon="monitor-play" aria-label="Aperçu sur la vraie vidéo (3 secondes)" data-tip="Aperçu sur la vraie vidéo"><span class="lbl">Aperçu sur la vraie vidéo</span></button>
+            <button type="button" class="ib" id="vfl-preset-save" data-icon="save" aria-label="Enregistrer ces réglages comme préréglage" data-tip="Enregistrer comme préréglage"><span class="lbl">Enregistrer comme préréglage</span></button>
+          </div>
+        </div>
+      </div>
+      <fieldset>
+        <legend id="vfl-params-legend">Réglages de l'effet</legend>
+        <div class="field" id="vfl-preset-field"><label for="vfl-preset">Préréglage</label><select id="vfl-preset"></select></div>
+        <div class="settings-grid" id="vfl-params"></div>
+        <div class="settings-grid">
+          <div class="field"><label for="vfl-amount">Intensité</label><select id="vfl-amount"><option value="100">100 % (pleine)</option><option value="80">80 %</option><option value="60">60 %</option><option value="40">40 %</option><option value="20">20 % (légère)</option></select></div>
+          <div class="field"><label for="vfl-fadein">Apparition progressive</label><select id="vfl-fadein"><option value="0">Aucune</option><option value="0.3">0,3 seconde</option><option value="0.5">0,5 seconde</option><option value="1">1 seconde</option><option value="2">2 secondes</option></select></div>
+          <div class="field"><label for="vfl-fadeout">Disparition progressive</label><select id="vfl-fadeout"><option value="0">Aucune</option><option value="0.3">0,3 seconde</option><option value="0.5">0,5 seconde</option><option value="1">1 seconde</option><option value="2">2 secondes</option></select></div>
+          <div class="field" id="vfl-target-field"><label for="vfl-target">Sur quoi</label><select id="vfl-target"><option value="all">Toute l'image</option><option value="person">Seulement la personne (détourée)</option><option value="background">Seulement le fond (derrière la personne)</option></select></div>
+        </div>
+        <div class="field check" id="vfl-behind-field"><input id="vfl-behind" type="checkbox"><label for="vfl-behind">Derrière la personne (la personne reste devant, grâce au détourage)</label></div>
+      </fieldset>
+      <fieldset>
+        <legend>Où l'appliquer</legend>
+        <div class="field check" id="vfl-keep-field" hidden><input type="radio" name="vfl-where" id="vfl-where-keep" value="keep"><label for="vfl-where-keep" id="vfl-where-keep-label">Au même endroit (modification de l'effet)</label></div>
+        <div class="field check"><input type="radio" name="vfl-where" id="vfl-where-sel" value="sel"><label for="vfl-where-sel" id="vfl-where-sel-label">Sur la sélection</label></div>
+        <div class="field check"><input type="radio" name="vfl-where" id="vfl-where-head" value="head"><label for="vfl-where-head" id="vfl-where-head-label">À la tête de lecture</label></div>
+        <div class="field" id="vfl-dur-field"><label for="vfl-dur">Durée depuis la tête de lecture</label><select id="vfl-dur"><option value="2">2 secondes</option><option value="3">3 secondes</option><option value="5">5 secondes</option><option value="10">10 secondes</option><option value="20">20 secondes</option><option value="30">30 secondes</option></select></div>
+        <div class="field check"><input type="radio" name="vfl-where" id="vfl-where-gap" value="gap"><label for="vfl-where-gap" id="vfl-where-gap-label">Sur le passage inséré le plus proche</label></div>
+        <div class="field check"><input type="radio" name="vfl-where" id="vfl-where-all" value="all"><label for="vfl-where-all">Sur tout le montage</label></div>
+      </fieldset>
+      <progress id="vfl-progress" max="1" value="0" hidden aria-label="Préparation de l'effet animé"></progress>
+      <p id="vfl-summary" class="summary" aria-live="polite"></p>
+      <div class="field"><label for="vfl-posed" id="vfl-posed-label">Effets vidéo déjà posés</label><select id="vfl-posed" size="5"></select></div>
+      <div class="actions">
+        <button type="button" class="ib" id="vfl-goto" data-icon="locate" aria-label="Aller à cet effet" data-tip="Aller à cet effet"><span class="lbl">Aller à</span></button>
+        <button type="button" class="ib" id="vfl-edit" data-icon="pencil" aria-label="Modifier cet effet (ses réglages reviennent dans la fenêtre)" data-tip="Modifier cet effet"><span class="lbl">Modifier</span></button>
+        <button type="button" class="ib" id="vfl-up" data-icon="arrow-up" aria-label="Appliquer plus tôt (ordre des effets)" data-tip="Monter dans l'ordre"><span class="lbl">Monter</span></button>
+        <button type="button" class="ib" id="vfl-down" data-icon="arrow-down" aria-label="Appliquer plus tard (ordre des effets)" data-tip="Descendre dans l'ordre"><span class="lbl">Descendre</span></button>
+        <button type="button" class="ib" id="vfl-toggle" data-icon="eye-off" aria-label="Désactiver cet effet (sans le retirer)" data-tip="Activer ou désactiver"><span class="lbl">Activer ou désactiver</span></button>
+        <button type="button" class="ib" id="vfl-del" data-icon="trash" aria-label="Retirer cet effet" data-tip="Retirer cet effet"><span class="lbl">Retirer</span></button>
+      </div>
+      <div class="actions">
+        <button type="button" class="primary" id="vfl-apply">Appliquer l'effet</button>
+        <button type="submit" value="cancel" formnovalidate>Fermer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="afl-dialog" aria-labelledby="afl-title" class="wide">
+    <form method="dialog" id="afl-form">
+      <h2 id="afl-title">Bibliothèque d'effets audio</h2>
+      <p class="help">Effets sur le son : voix (téléphone, radio, robot, plus grave ou plus aiguë), espace (écho, réverbération, sous l'eau) et style (distorsion, vieux disque…). Ils s'entendent à l'écoute et à l'export. Le filtre anti-bruit et les traitements de la voix restent à part.</p>
+      <div class="trl-grid">
+        <div>
+          <div class="field"><label for="afl-q">Rechercher un effet</label><input id="afl-q" type="search" placeholder="téléphone, écho, robot…" autocomplete="off"></div>
+          <div class="field"><label for="afl-name">Effet audio (favoris et récents en haut)</label><select id="afl-name" size="12"></select></div>
+        </div>
+        <div>
+          <p id="afl-desc" class="summary" aria-live="polite"></p>
+          <div class="actions">
+            <button type="button" class="ib" id="afl-play" data-icon="play" aria-label="Écouter 5 secondes avec l'effet, à la tête de lecture (Espace dans la liste)" data-tip="Écouter avec l'effet"><span class="lbl">Écouter</span></button>
+            <button type="button" class="ib" id="afl-fav" data-icon="star" aria-label="Ajouter aux favoris" data-tip="Ajouter aux favoris" aria-pressed="false"><span class="lbl">Favori</span></button>
+            <button type="button" class="ib" id="afl-preset-save" data-icon="save" aria-label="Enregistrer ces réglages comme préréglage" data-tip="Enregistrer comme préréglage"><span class="lbl">Enregistrer comme préréglage</span></button>
+          </div>
+        </div>
+      </div>
+      <fieldset>
+        <legend>Réglages de l'effet</legend>
+        <div class="field" id="afl-preset-field"><label for="afl-preset">Préréglage</label><select id="afl-preset"></select></div>
+        <div class="settings-grid" id="afl-params"></div>
+        <div class="settings-grid">
+          <div class="field"><label for="afl-amount">Intensité (mélange avec le son d'origine)</label><select id="afl-amount"><option value="100">100 % (pleine)</option><option value="80">80 %</option><option value="60">60 %</option><option value="40">40 %</option><option value="20">20 % (légère)</option></select></div>
+          <div class="field"><label for="afl-fadein">Fondu d'entrée de l'effet</label><select id="afl-fadein"><option value="0">Aucun</option><option value="0.2">0,2 seconde</option><option value="0.5">0,5 seconde</option><option value="1">1 seconde</option><option value="2">2 secondes</option></select></div>
+          <div class="field"><label for="afl-fadeout">Fondu de sortie de l'effet</label><select id="afl-fadeout"><option value="0">Aucun</option><option value="0.2">0,2 seconde</option><option value="0.5">0,5 seconde</option><option value="1">1 seconde</option><option value="2">2 secondes</option></select></div>
+          <div class="field"><label for="afl-track">Sur quelle piste</label><select id="afl-track"></select></div>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Où l'appliquer</legend>
+        <div class="field check" id="afl-keep-field" hidden><input type="radio" name="afl-where" id="afl-where-keep" value="keep"><label for="afl-where-keep" id="afl-where-keep-label">Au même endroit (modification de l'effet)</label></div>
+        <div class="field check"><input type="radio" name="afl-where" id="afl-where-sel" value="sel"><label for="afl-where-sel" id="afl-where-sel-label">Sur la sélection</label></div>
+        <div class="field check"><input type="radio" name="afl-where" id="afl-where-head" value="head"><label for="afl-where-head" id="afl-where-head-label">À la tête de lecture</label></div>
+        <div class="field"><label for="afl-dur">Durée depuis la tête de lecture</label><select id="afl-dur"><option value="2">2 secondes</option><option value="3">3 secondes</option><option value="5">5 secondes</option><option value="10">10 secondes</option><option value="20">20 secondes</option><option value="30">30 secondes</option></select></div>
+        <div class="field check"><input type="radio" name="afl-where" id="afl-where-all" value="all"><label for="afl-where-all">Sur toute la piste</label></div>
+      </fieldset>
+      <p id="afl-summary" class="summary" aria-live="polite"></p>
+      <div class="field"><label for="afl-posed">Effets audio déjà posés</label><select id="afl-posed" size="5"></select></div>
+      <div class="actions">
+        <button type="button" class="ib" id="afl-goto" data-icon="locate" aria-label="Aller à cet effet" data-tip="Aller à cet effet"><span class="lbl">Aller à</span></button>
+        <button type="button" class="ib" id="afl-edit" data-icon="pencil" aria-label="Modifier cet effet (ses réglages reviennent dans la fenêtre)" data-tip="Modifier cet effet"><span class="lbl">Modifier</span></button>
+        <button type="button" class="ib" id="afl-up" data-icon="arrow-up" aria-label="Appliquer plus tôt (ordre des effets)" data-tip="Monter dans l'ordre"><span class="lbl">Monter</span></button>
+        <button type="button" class="ib" id="afl-down" data-icon="arrow-down" aria-label="Appliquer plus tard (ordre des effets)" data-tip="Descendre dans l'ordre"><span class="lbl">Descendre</span></button>
+        <button type="button" class="ib" id="afl-toggle" data-icon="eye-off" aria-label="Désactiver cet effet (sans le retirer)" data-tip="Activer ou désactiver"><span class="lbl">Activer ou désactiver</span></button>
+        <button type="button" class="ib" id="afl-del" data-icon="trash" aria-label="Retirer cet effet" data-tip="Retirer cet effet"><span class="lbl">Retirer</span></button>
+      </div>
+      <div class="actions">
+        <button type="button" class="primary" id="afl-apply">Appliquer l'effet</button>
+        <button type="submit" value="cancel" formnovalidate>Fermer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="askname-dialog" aria-labelledby="askname-title">
+    <form method="dialog">
+      <h2 id="askname-title">Nom</h2>
+      <div class="field"><label for="askname-input" id="askname-label">Nom</label><input id="askname-input" type="text" autocomplete="off"></div>
+      <div class="actions"><button type="submit" value="ok" class="primary">Enregistrer</button><button type="submit" value="cancel" formnovalidate>Annuler</button></div>
+    </form>
+  </dialog>
+
   <dialog id="photos-dialog" aria-labelledby="photos-title" class="wide">
     <form method="dialog" id="photos-form">
       <h2 id="photos-title">Insérer des photos</h2>
@@ -1479,6 +1600,8 @@
 <script src="../../shared/sync.js"></script>
 <script src="../../shared/subtitles.js"></script>
 <script src="../../shared/transitions.js"></script>
+<script src="../../shared/effects.js"></script>
+<script src="particles.js"></script>
 <script src="icons.js"></script>
 <script src="layout.js"></script>
 <script src="manual-content.js"></script>

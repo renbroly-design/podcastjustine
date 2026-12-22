@@ -74,6 +74,14 @@ const TransitionLib = (() => {
       ['vuwind', 'Coup de vent vers le haut', "l'image est balayée par des traînées, vers le haut"],
       ['vdwind', 'Coup de vent vers le bas', "l'image est balayée par des traînées, vers le bas"],
     ]],
+    ['3D', [
+      ['cube3dl', 'Cube 3D vers la gauche', "l'image tourne comme la face d'un cube et la suivante arrive par la droite"],
+      ['cube3dr', 'Cube 3D vers la droite', "l'image tourne comme la face d'un cube et la suivante arrive par la gauche"],
+      ['flip3d', 'Carte qui se retourne', "l'image se retourne comme une carte et montre la suivante au dos"],
+      ['flip3dv', 'Carte qui bascule', "l'image bascule de haut en bas et montre la suivante au dos"],
+      ['door3d', 'Porte qui s’ouvre', "l'image s'ouvre comme une porte sur la suivante"],
+      ['page3d', 'Page qui se tourne', "l'image se soulève comme une page et découvre la suivante"],
+    ]],
   ];
   const families = F.map(([family, list]) => ({ family, items: list.map(([id, name, desc]) => ({ id, name, desc, family })) }));
   const all = families.flatMap((f) => f.items);

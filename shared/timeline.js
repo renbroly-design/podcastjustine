@@ -212,6 +212,7 @@ const Timeline = (() => {
       t.silences = (t.silences || []).map(shiftRange);
       if (t.denoise) t.denoise = t.denoise.map(shiftRange);
       if (isAnchored(t) && t.anchor >= x - EPS) t.anchor += d;
+      if (t.afx) t.afx = t.afx.map(shiftRange);
     }
     // Traitement de l'image : changements de plan, habillage, ralentis, zones de fond.
     const vfx = project.vfx;
@@ -219,6 +220,8 @@ const Timeline = (() => {
       if (vfx.multicam && vfx.multicam.shots) vfx.multicam.shots = vfx.multicam.shots.map((s) => ({ ...s, s: s.s > EPS ? sh(s.s) : s.s }));
       if (vfx.overlays) vfx.overlays = vfx.overlays.map(shiftRange);
       if (vfx.speed) vfx.speed = vfx.speed.map(shiftRange);
+      if (vfx.effects) vfx.effects = vfx.effects.map(shiftRange);
+      if (vfx.anims) vfx.anims = vfx.anims.map(shiftRange);
       for (const c of Object.values(vfx.cams || {})) if (c.bg && c.bg.zones) c.bg.zones = c.bg.zones.map(shiftRange);
     }
   }

@@ -331,6 +331,9 @@ body.lanes-compact .lanes { gap: .25rem; }
 .trl-grid select[size] { width: 100%; min-height: 16rem; }
 .trl-anim { width: 100%; max-width: 360px; aspect-ratio: 16 / 9; background: #000; border-radius: 6px; }
 @media (max-width: 640px) { .trl-grid { grid-template-columns: 1fr; } }
+/* Bibliothèques d'effets : aperçu des éléments animés sur un damier (zones transparentes visibles). */
+.fx-canvas { background: repeating-conic-gradient(#2a2f3a 0% 25%, #1c2029 0% 50%) 50% / 24px 24px; }
+#vfl-params input[type="range"], #afl-params input[type="range"] { width: 100%; }
 
 /* Insérer des photos */
 .photos-list { list-style: none; padding: 0; margin: .4rem 0; display: grid; gap: .5rem; max-height: 22rem; overflow: auto; }
